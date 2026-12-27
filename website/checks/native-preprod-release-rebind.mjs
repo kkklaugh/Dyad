@@ -16,7 +16,8 @@ const oldPair=envp(old),oldStp=envs(oldStake);
 const initial={shops:[{mustPreserve:'yes'}],payWallets:[{walletId:h('b'),policy:originalPreviewPayWalletPin.policy}],nativePayProductRelease:oldPair,nativeStpProductRelease:oldStp,nativePayProductReleaseFloor:productReleaseFloor(oldPair),nativeStpProductReleaseFloor:stpReleaseFloor(oldStp)};
 function body(p=next,s=nextStake){const pair=envp(p),stp=envs(s),manifest={version:productRebindVersion,oldPairDigest:productReleaseFloor(oldPair).digest,oldStpDigest:stpReleaseFloor(oldStp).digest,newPairDigest:productReleaseFloor(pair).digest,newStpDigest:stpReleaseFloor(stp).digest,issuedAt:now,expiresAt:now+500000};return {version:productRebindVersion,pair,stp,transition:{manifest,pairSignature:sign(null,productRebindBytes(manifest),pk.privateKey).toString('hex'),stpSignature:sign(null,productRebindBytes(manifest),sk.privateKey).toString('hex')}};}
 let state=structuredClone(initial),version=1,denyCAS=false;const store={read:async()=>({state:structuredClone(state),version}),write:async(v,s)=>{if(denyCAS||v!==version)return false;state=structuredClone(s);version++;return true;}};
-const api=()=>createProductReleaseParent({env,origin:productParent,store,operatorPublicKey,stpPublicKey,clock:()=>now,fetcher:async()=>{throw Error('network forbidden');}});
+let provider=async()=>{throw Error('network forbidden');};
+const api=()=>createProductReleaseParent({env,origin:productParent,store,operatorPublicKey,stpPublicKey,clock:()=>now,fetcher:(...args)=>provider(...args)});
 const call=(x)=>api().release(new Request(productParent+productReleasePath,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(x)}));
 let x=body();x.transition.stpSignature=h('0',128);assert.equal((await call(x)).status,403);
 x=body({...next,ownerScopeCommitment:h('1')},nextStake);assert.equal((await call(x)).status,403);
@@ -27,3 +28,22 @@ assert.equal((await call(body())).status,200);assert.equal(state.nativePayProduc
 assert.equal((await call(body())).status,403);assert.equal(state.nativePreprodReleaseRebindHistory.length,1);
 const oldPublish={version:'dyad-native-pay-product-release-publish-v1',pair:oldPair,stp:oldStp,firstCharge:null};assert.equal((await call(oldPublish)).status,403);
 console.log('PASS empty Preprod exact dual-signature rebind, historical floor preservation, owner/revision/forgery/journal/row/CAS/replay denials; no network.');
+
+// Actual existing terminal verifier, mocked read-only official Koios replies.
+const quoted={kind:'stake-to-perk',version:'dyad-native-stp-product-v1',ownerDigest,ownerKey:h('a'),release:oldStake.release,nonce:h('b'),scopeDigest:h('c'),ticketDigest:h('d'),txHash:h('e'),action:'join',refs:{normalRefs:[h('f')+'#0'],collateralRefs:[],validFromSlot:8800,expiresAtSlot:9000},requestDigest:h('8'),phase:'quoted',reservationId:null,displayDigest:null,challengeDigest:null,consentDigest:null,witnessDigest:null,signedDigest:null,journalDigest:null,proof:null};
+let reads=0,spent=false,fail=false;
+provider=async(url,opts)=>{
+ reads++;if(fail)throw Error('provider outage');assert(url.startsWith('https://preprod.koios.rest/api/v1/'));const path=url.split('/').at(-1);
+ if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet',systemstart:1654041600}]);
+ if(path==='tip')return Response.json([{block_no:1000,abs_slot:10000,block_time:now/1000}]);
+ const input=JSON.parse(opts.body);
+ if(path==='tx_info'){const ids=input._tx_hashes;if(ids[0]===quoted.txHash)return Response.json([]);assert.deepEqual(ids,[h('f')]);return Response.json([{tx_hash:h('f'),block_height:900,absolute_slot:8000,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);}
+ if(path==='utxo_info'){assert.deepEqual(input._utxo_refs,quoted.refs.normalRefs);return Response.json([{tx_hash:h('f'),tx_index:0,is_spent:spent}]);}
+ throw Error('unexpected request');
+};
+state={...structuredClone(initial),nativeProductIntents:[structuredClone(quoted)]};
+assert.equal((await call(body())).status,200);assert.deepEqual(state.nativeProductIntents[0],{...quoted,phase:'absent-never-reserved',proof:{state:'expired-unconfirmed',txHash:quoted.txHash,verified:true,observedAtSlot:10000,block:null,confirmedDepth:null,collateralSpent:false}});assert.equal(state.nativePreprodReleaseRebindHistory.length,1);assert.equal(reads,8);
+for(const bad of [{...quoted,ownerDigest:h('0')},{...quoted,phase:'reserved',reservationId:h('1'),displayDigest:h('2'),challengeDigest:h('3'),consentDigest:h('4')}]){state={...structuredClone(initial),nativeProductIntents:[bad]};reads=0;assert.equal((await call(body())).status,403);assert.equal(reads,0);assert.deepEqual(state.nativeProductIntents,[bad]);}
+state={...structuredClone(initial),nativeProductIntents:[quoted]};spent=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);spent=false;fail=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);fail=false;
+state={...structuredClone(initial),nativeProductIntents:[quoted]};denyCAS=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);denyCAS=false;
+console.log('PASS expired unreserved STP quote preserved and finalized atomically with real terminal verifier; wrong owner/reserved/spent/outage/CAS loss unchanged.');

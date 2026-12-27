@@ -3,6 +3,9 @@ import {createStpReleaseReader,stpOperatorPin,validStpReleaseEnvelope,validStpRe
 // Only operator-signed publication may update these records.
 // All normal writers preserve unknown catalog fields. This detects
 // races/replay, not a privileged wholesale rollback of BOTH catalog and floor.
+import {createNativeOwnerTerminal} from './native-owner-terminal.mjs';
+import {validTerminal} from './native-manual-owner-schema.mjs';
+import {validStpProductRow} from './native-stp-product-schema.mjs';
 import {reviewedPublicFinitePayWalletPin,validReviewedPublicFinitePayWalletPin} from './pay-wallet-v3-pins.mjs';
 import {firstChargeOperatorPin,verifyFirstChargePermit,validFirstChargeState} from './native-pay-first-charge.mjs';
 import {createHmac,timingSafeEqual,createPublicKey,verify} from 'node:crypto';
@@ -31,9 +34,9 @@ function verifyRebindHistory(r,pairKey,stakeKey){
   m.issuedAt>=Math.max(a.manifest.expiresAt,b.manifest.expiresAt)&&c.manifest.issuedAt>=m.issuedAt&&d.manifest.issuedAt>=m.issuedAt&&m.expiresAt>=Math.max(c.manifest.expiresAt,d.manifest.expiresAt);
 }
 function emptyNativeForRebind(s){
- // No historical quote, reservation, signed attempt or new-policy vault may
- // cross an empty test rollover. Reject unknown/malformed rows, never delete.
- return validReviewedPublicFinitePayWalletPin(reviewedPublicFinitePayWalletPin)&&(s.nativeProductIntents??[]).length===0&&
+ // No reservation, signed attempt or new-policy vault may cross an empty
+ // test rollover. The exact unreserved STP quote is reconciled below.
+ return validReviewedPublicFinitePayWalletPin(reviewedPublicFinitePayWalletPin)&&
   !(s.nativeManualIntents??[]).some(r=>!r||!['confirmed','confirmed-invalid','expired-unconfirmed'].includes(r.phase))&&
   !(s.walletPreparations??[]).some(r=>!r||!['confirmed','expired-unconfirmed'].includes(r.state))&&
   !(s.payWallets??[]).some(r=>!r?.walletId||r.policy===reviewedPublicFinitePayWalletPin.policy)&&
@@ -173,14 +176,26 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
   const af=productReleaseFloor(record.oldPair),bf=stpReleaseFloor(record.oldStp),cf=productReleaseFloor(x.pair),df=stpReleaseFloor(x.stp),m=x.transition.manifest;
   need(same(af,s.nativePayProductReleaseFloor)&&same(bf,s.nativeStpProductReleaseFloor));
   const history=s.nativePreprodReleaseRebindHistory??[];need(history.length<16&&!history.some(r=>r.transition.manifest.oldPairDigest===m.oldPairDigest||r.transition.manifest.newPairDigest===m.newPairDigest));
-  const pr=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>x.pair,admitFloor:async()=>true}),pair=await pr?.read();need(pair&&productTransportConfig(env,'parent',pair.manifest));
+  const pr=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>x.pair,admitFloor:async()=>true}),pair=await pr?.read();const config=pair&&productTransportConfig(env,'parent',pair.manifest);need(config);
   const sr=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:pr.read,readEnvelope:async()=>x.stp,admitFloor:async()=>true}),stake=await sr?.read();need(stake&&stake.pairDigest===pair.digest);
   const current=()=>m.issuedAt<=clock()&&m.expiresAt>clock()&&clock()>=Math.max(record.oldPair.manifest.expiresAt,record.oldStp.manifest.expiresAt);
   need(current());
-  const state={...s,nativePayProductRelease:x.pair,nativeStpProductRelease:x.stp,nativePayProductReleaseFloor:cf,nativeStpProductReleaseFloor:df,nativePreprodReleaseRebindHistory:[...history,record]};
+  // Prior release expired, new pair and both operator signatures verified.
+  // Reuse the ordinary status proof before retiring exactly one abandoned
+  // pre-witness STP quote; no owner proof, hash, scope, or record is removed.
+  const rows=s.nativeProductIntents??[];
+  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&r.release===record.oldStp.manifest.release&&['quoted','absent-never-reserved'].includes(r.phase))&&rows.filter(r=>r.phase==='quoted').length<=1);
+  const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=[];
+  for(const r of rows){
+   if(r.phase==='absent-never-reserved'){nextRows.push(r);continue;}
+   const proof=await prove({...r.refs,txHash:r.txHash});
+   need(validTerminal(proof)&&proof.state==='expired-unconfirmed'&&proof.txHash===r.txHash&&proof.collateralSpent===false&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
+   const next={...r,phase:'absent-never-reserved',proof};need(validStpProductRow(next));nextRows.push(next);
+  }
+  const state={...s,...(s.nativeProductIntents===undefined?{}:{nativeProductIntents:nextRows}),nativePayProductRelease:x.pair,nativeStpProductRelease:x.stp,nativePayProductReleaseFloor:cf,nativeStpProductReleaseFloor:df,nativePreprodReleaseRebindHistory:[...history,record]};
   need(validProductReleaseCatalog(state,operatorPublicKey,stpPublicKey)&&Buffer.byteLength(JSON.stringify(state))<=196608&&await pr.assertRecord(pair)&&(await sr.read())?.digest===stake.digest&&current());
   need(await store.write(c.version,state)===true);
-  const fresh=await store.read();need(same(fresh.state.nativePayProductReleaseFloor,cf)&&same(fresh.state.nativeStpProductReleaseFloor,df)&&same(fresh.state.nativePreprodReleaseRebindHistory,state.nativePreprodReleaseRebindHistory));
+  const fresh=await store.read();need(same(fresh.state.nativePayProductReleaseFloor,cf)&&same(fresh.state.nativeStpProductReleaseFloor,df)&&same(fresh.state.nativePreprodReleaseRebindHistory,state.nativePreprodReleaseRebindHistory)&&same(fresh.state.nativeProductIntents??[],nextRows));
   return Response.json({rebound:true,revision:cf.revision,stpRevision:df.revision},{headers});
  }
  async function release(req){
