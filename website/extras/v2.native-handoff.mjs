@@ -11,7 +11,7 @@ const sig=x=>typeof x==='string'&&/^[a-f0-9]{128}$/.test(x);
 const api='/api/v2/evergreen/native-handoff-',hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),addr=x=>typeof x==='string'&&/^00[a-f0-9]{112}$/.test(x),int=x=>Number.isSafeInteger(x)&&x>=0;
 const shape=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(n=>Object.hasOwn(x,n));
 const signature=x=>shape(x,['signature','key'])&&typeof x.signature==='string'&&/^(?:[a-f0-9]{2}){1,4096}$/.test(x.signature)&&typeof x.key==='string'&&/^(?:[a-f0-9]{2}){1,1024}$/.test(x.key);
-const viewSet=new Set(['catalog','subscriptions','merchant','settings','technology']);
+const viewSet=new Set(['catalog','subscriptions','merchant','settings','technology','wallet']);
 const need=x=>{if(!x)throw Error('native-handoff-invalid');};
 const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x))),b=>b.toString(16).padStart(2,'0')).join('');

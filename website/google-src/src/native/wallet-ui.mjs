@@ -67,7 +67,7 @@ function lockUi(){trustedStpClock.clear();resetManualEstimate();manualVerifiedAt
 function lock(){controller.lock();}
 function expired(){lockUi();if(identity?.passkeysEnabled===true){showPasskeyLanding();status(manualMode&&identity?.bound?'Google account remains connected. Wallet signing is locked; use your passkey to check any pending transaction. '+safePendingDetails():'Wallet locked. Unlock with your registered passkey.');}
 else if(identity?.bound){render('unlock');status('Wallet locked. Return to Dyad and reconnect to continue using it.');}else{render('login');status('Wallet locked. Continue to restore or create the wallet.');}}
-function render(...visible){for(const id of sections)show(id,visible.includes(id));}
+function render(...visible){for(const id of sections)show(id,visible.includes(id)&&!(id==='ready'&&document.body.classList.contains('transaction-popup')));}
 const trustedStpClock=createStpServerClock();
 const api=async(path,data,opSignal)=>{
  const startedAt=performance.now();
@@ -128,14 +128,21 @@ const publicTransactionRpc=nativeRpc({pin:publicReadPin,typedOnly:true,getApi:()
  payProduct:()=>authViaPasskey&&identity?.passkeySessionVerified===true&&productCapability(identity?.nativePayProduct)?identity.nativePayProduct:null,
  stpProduct:()=>authViaPasskey&&identity?.passkeySessionVerified===true&&stpCapability(identity?.nativeStpProduct)?identity.nativeStpProduct:null,lock,
  onPhase:phase=>{
-  const text={connected:'Connected to Dyad. Review your requested subscription securely here.','receipt-check':'Checking previous transactions...','product-review-preparing':'Verifying the selected subscription and chain data. Please keep this window open.','product-unavailable':'Your wallet is verified, but this subscription is temporarily unavailable. Return to Dyad.'};
+  const text={connected:'Preparing your transaction…','receipt-check':'Checking transaction status…','product-review-preparing':'Verifying transaction details…','product-unavailable':'This transaction is temporarily unavailable. Return to Dyad.','product-submitted':'Transaction submitted. Returning to Dyad…','product-pending':'Transaction result pending. Returning to Dyad…','product-declined':'Transaction declined. Returning to Dyad…','product-status-ready':'Transaction status checked. Returning to Dyad…'};
   // Only a successfully authenticated, exact-origin public transaction
   // channel switches to signing-only. Standalone management and first
   // enrollment/recovery retain their existing wallet sections.
+  if(phase==='transaction-channel'){
+   document.body.classList.add('transaction-popup');
+   document.querySelector('.wallet-heading h1').textContent='Confirm transaction';
+   document.querySelector('.wallet-heading p').textContent='Cardano Preprod · Dyad Wallet';
+   show('ready',false);show('logout',false);
+  }
   if(phase==='connected'){
    render();show('logout',false);
   }
-  if(text[phase])status(text[phase]);
+  if(text[phase]&&!(phase==='receipt-check'&&document.body.dataset.transactionOutcome==='1'))status(text[phase]);
+  if(['product-submitted','product-pending','product-declined','product-status-ready'].includes(phase))document.body.dataset.transactionOutcome='1';
  }});
 const storageKey=s=>'dyad-native-v1:'+s;
 function readBackup(s){try{return JSON.parse(localStorage.getItem(storageKey(s)));}catch{return null;}}
@@ -206,7 +213,7 @@ function showReady(old,viaPasskey){
   show('verify-backup',passkeys.length>1);show('manage-passkeys',passkeys.length>1&&count>=1);
  }
  show('manual-owner-panel',manualMode&&!handoffFlow&&viaPasskey&&(identity.manualOwnerEnabled===true||identity.manualOwnerStatusEnabled===true));if(manualMode&&!handoffFlow&&viaPasskey)manualRender();
- render('ready');status(identity.signingEnabled!==true||identity.passkeysEnabled===true&&(!ready||identity.passkeySessionVerified!==true)?'Recovery verified. Signing is disabled for this acceptance stage.':window.opener?'Recovery verified. Keep this window open while Dyad connects; review the read-only membership proof if requested.':'Recovery verified. Connect through Dyad when ready.');previouslyUnlocked=true;
+ render('ready');status(document.body.classList.contains('transaction-popup')?'Wallet verified. Preparing transaction…':identity.signingEnabled!==true||identity.passkeysEnabled===true&&(!ready||identity.passkeySessionVerified!==true)?'Recovery verified. Signing is disabled for this acceptance stage.':window.opener?'Recovery verified. Keep this window open while Dyad connects; review the read-only membership proof if requested.':'Recovery verified. Connect through Dyad when ready.');previouslyUnlocked=true;
  // Notify the exact opener immediately after Passkey verification. Its
  // background timer need not run again for the retained hello to finish.
  publicTransactionRpc.ready?.();

@@ -40,7 +40,7 @@ export function nativeRpc({getApi,lock,onPhase=()=>{},payProduct=()=>null,stpPro
    // publish ready explicitly when the authenticated handle becomes usable.
    const rail=typedOnly?(d.rail??null):null;
    if(channel!==null&&(channel!==d.channel||requestedRail!==rail))return;
-   if(channel===null){channel=d.channel;requestedRail=rail;}
+   if(channel===null){channel=d.channel;requestedRail=rail;if(typedOnly)onPhase('transaction-channel');}
    offerReady();return;
   }
   if(d.type!=='dyad-native-request'||d.channel!==channel||!requestId.test(d.id)||!allowed.has(d.method)||!Array.isArray(d.args))return;
@@ -79,6 +79,7 @@ export function nativeRpc({getApi,lock,onPhase=()=>{},payProduct=()=>null,stpPro
    send({type:'dyad-native-result',id:d.id,ok:true,value});
    if(d.method==='getUtxos')onPhase('chain-ready');
    if(d.method==='signData')onPhase('message-ready');
+   if(typedOnly&&['executeStpProduct','executePayProduct','stpProductStatus','payProductStatus'].includes(d.method))onPhase(value.status==='submitted'?'product-submitted':value.status==='declined'?'product-declined':value.status==='pending'?'product-pending':'product-status-ready');
   }catch(e){
    // Only fixed operation-safe classes cross the origin boundary. Never
    // expose arbitrary exception text, wallet identity, or provider payloads.

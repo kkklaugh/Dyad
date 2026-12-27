@@ -1,3 +1,4 @@
+import {walletStakeDirectoryPath,createWalletStakeDirectory} from './wallet-stake-directory.mjs';
 import {firstChargeRoute} from './native-pay-first-charge.mjs';
 import {productPath} from './native-pay-product-rail.mjs';
 import {productReleaseRoute,productReleaseStage} from './native-pay-product-release-parent.mjs';
@@ -34,6 +35,7 @@ export default {async fetch(req,env,ctx){
   const proof=createBootstrapParent({env:process.env,pin:reviewedBootstrapParentPin,diagnostic:recordBootstrapParentFailure});
   return proof?proof(req):Response.json({code:'probe-off'},{status:404,headers:{'cache-control':'no-store'}});
  }
+ if(url.pathname===walletStakeDirectoryPath)return createWalletStakeDirectory()(req);
  if(url.pathname===parentChainReadPath)return createParentChainRead()(req);
  if(nativeHandoffRoute.test(url.pathname)||nativeEvergreenRoute.test(url.pathname))return evergreen(req);
  if(walletPreparationPath.test(url.pathname)||payWalletPath.test(url.pathname)||partnerPath.test(url.pathname)||autopayPath.test(url.pathname))return evergreen(req);

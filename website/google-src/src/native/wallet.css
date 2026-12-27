@@ -1,6 +1,103 @@
-:root{font:16px/1.6 system-ui,sans-serif;color:#173a31;background:#f3f5ed}body{margin:0}main{max-width:680px;margin:auto;padding:clamp(1rem,5vw,3rem);box-sizing:border-box}h1{font-size:2.2rem;margin:0}section{padding:1rem 0}label{display:block;margin:1rem 0}textarea,input{font:inherit;display:block;width:100%;box-sizing:border-box;border:1px solid #adbdad;border-radius:12px;padding:.8rem;color:#173a31;background:white}button{font:inherit;background:#173a31;color:white;border:none;border-radius:24px;padding:.7rem 1.2rem;margin:.5rem .4rem .5rem 0;cursor:pointer}button:disabled{opacity:.5;cursor:wait}code{overflow-wrap:anywhere;display:block;padding:.75rem;background:#dbe6d7;border-radius:14px}p{margin:.5rem 0}[hidden]{display:none!important}button:focus-visible{outline:2px solid #4c9f82;outline-offset:3px}
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #153d2f;
+  background: #e8efe2;
+  --ink:#153d2f; --muted:#587065; --surface:#f5f8ef; --quiet:#e7eee1;
+  --green:#1b4939; --lime:#d4edb7; --mint:#83bba4;
+  -webkit-font-smoothing: antialiased;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-width:0;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at 10% 0%,#d7e7ce 0,transparent 53%),linear-gradient(145deg,#ecf2e6,#dfeadf)}
+.wallet-shell{width:min(100%,1100px);min-height:100vh;min-height:100dvh;margin:0 auto;padding:clamp(18px,4vw,42px) clamp(16px,4vw,32px) max(28px,env(safe-area-inset-bottom));display:grid;grid-template-rows:auto 1fr;gap:clamp(30px,5vh,68px)}
+.wallet-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;align-self:start}
+.brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:24px;font-weight:750;letter-spacing:-1.2px}
+.dyad-mark{display:inline-grid;grid-template-columns:1fr 1fr;width:28px;height:28px;flex:none;transform-origin:center}
+.dyad-mark i{display:block;width:100%;height:100%;transform-origin:center}
+.dyad-mark i:first-child{background:#a6cc87;border-radius:100% 0 0 100%/50% 0 0 50%}
+.dyad-mark i:last-child{background:#69a891;border-radius:0 100% 100% 0/0 50% 50% 0}
+.brand .dyad-mark i:first-child{animation:logo-in-left .65s cubic-bezier(.2,.72,.24,1) both}
+.brand .dyad-mark i:last-child{animation:logo-in-right .65s cubic-bezier(.2,.72,.24,1) both}
+.network{display:flex;align-items:center;gap:7px;border-radius:99px;background:#dce9d6;padding:7px 12px;color:#3c5d48;font-size:.75rem;font-weight:700}
+.network>span{width:7px;height:7px;border-radius:50%;background:#659e74}
+.wallet-card{width:min(100%,520px);align-self:start;justify-self:center;background:var(--surface);border-radius:32px;padding:clamp(21px,5vw,38px);box-shadow:0 22px 65px -35px #23433057;min-width:0;animation:card-in .52s cubic-bezier(.2,.72,.24,1) both}
+.wallet-heading{margin-bottom:20px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(2rem,5vw,2.6rem);letter-spacing:-.065em;line-height:1.13;font-weight:760}
+h2{font-size:clamp(1.12rem,3.6vw,1.38rem);letter-spacing:-.038em;line-height:1.3;font-weight:740;margin-bottom:.5rem}
+p{font-size:.91rem;line-height:1.58;color:var(--muted);overflow-wrap:anywhere}
+.wallet-heading p{margin-top:10px}
+.status-island{background:#dce9d8;border-radius:21px;display:flex;align-items:center;gap:11px;padding:12px 14px;margin:0 0 24px;color:var(--ink);min-width:0}
+.status-island p{font-size:.82rem;font-weight:590;color:#34584a;min-width:0}
+.status-mark{width:25px;height:25px}
+.status-mark i:first-child{background:#a6cc87}.status-mark i:last-child{background:#69a891}
+.wallet-shell:not(:has(.wallet-content>section:not([hidden]))) .status-mark,
+.wallet-shell:has(.wallet-content>section:not([hidden]) button:disabled) .status-mark,
+.wallet-shell:has(#cancel-device-prompt:not([hidden])) .status-mark{animation:status-spin 1.35s cubic-bezier(.42,0,.58,1) infinite}
+.wallet-shell:has(.wallet-content>section:not([hidden]) button:disabled) .status-mark i:first-child,
+.wallet-shell:has(#cancel-device-prompt:not([hidden])) .status-mark i:first-child{animation:split-left 1.35s ease-in-out infinite}
+.wallet-shell:has(.wallet-content>section:not([hidden]) button:disabled) .status-mark i:last-child,
+.wallet-shell:has(#cancel-device-prompt:not([hidden])) .status-mark i:last-child{animation:split-right 1.35s ease-in-out infinite}
+.wallet-content{min-width:0}.wallet-content>section{padding:0;animation:section-in .36s cubic-bezier(.2,.72,.24,1) both}
+.wallet-content>section+section:not([hidden]){margin-top:16px}
+.wallet-content section p{margin:0 0 14px}
+.wallet-content section p.subtle,.subtle{font-size:.78rem;color:var(--muted);line-height:1.6}
+label{display:grid;gap:7px;margin:17px 0 14px;font-size:.82rem;font-weight:650;line-height:1.4;color:#34584a;min-width:0}
+input,textarea,select{font:inherit;line-height:1.45;display:block;width:100%;max-width:100%;min-width:0;padding:12px 13px;border:0;border-radius:14px;background:#e4ebdf;color:var(--ink);outline:0;transition:background .2s,box-shadow .2s}
+textarea{resize:vertical;min-height:95px;overflow-wrap:anywhere}
+input[type=file]{padding:12px;font-size:.78rem}
+input[type=file]::file-selector-button{font:inherit;border:0;border-radius:9px;padding:8px 10px;background:#cbdcc8;color:var(--ink);margin-right:8px;cursor:pointer}
+button{appearance:none;border:0;border-radius:99px;min-height:46px;display:block;width:100%;margin:10px 0;padding:12px 18px;background:var(--green);font:650 .9rem/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#f3f8ee;cursor:pointer;touch-action:manipulation;transition:transform .18s cubic-bezier(.2,.72,.24,1),background .18s,opacity .18s}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.52;cursor:wait;transform:none}
+#google,#create-passkey,#migrate-passkey,#unlock-passkey,#confirm-passkey,#save,#unlock-button,#review-confirm{font-size:.94rem;min-height:52px;background:#173f31;color:#f4f8ef}
+#retry-login,#backup-passkey,#cancel-passkey,#recover-passkey,#recover-button,#add-passkey,#export,#verify-backup,#manage-passkeys,#show-recovery,#hide-recovery,#cancel-revoke,#review-reject{background:#e0e9db;color:var(--ink)}
+#lock,#return-dyad,#logout,#cancel-device-prompt{background:transparent;color:#4b6656;min-height:44px;font-size:.82rem;padding:10px 12px;width:auto;display:inline-block;margin:3px auto}
+#confirm-revoke{background:#79463c}
+a{display:block;color:#245b42;font-weight:650;font-size:.84rem;line-height:1.5;text-align:center;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere;padding:11px 8px;min-height:44px}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #4d9675;outline-offset:3px}
+input:focus,textarea:focus,select:focus{background:#edf4e8;box-shadow:0 0 0 3px #a6cc8752}
+details{padding:12px 14px;background:#e9efe3;color:var(--ink);border-radius:16px;margin:14px 0}
+summary{cursor:pointer;min-height:27px;font-size:.85rem;font-weight:700;line-height:1.5}
+details[open]>:not(summary){animation:section-in .24s ease both}
+details[open] p{padding-top:10px}
+#ready>strong{display:block;font-size:1.3rem;font-weight:740;letter-spacing:-.03em;margin-bottom:8px}
+code{display:block;padding:14px 15px;color:#235943;background:#e1eadd;border-radius:15px;font: .82rem/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all;user-select:text;margin:12px 0}
+#passkey-management{background:#e5edde;border-radius:19px;padding:16px;margin-top:18px}
+#recovery-readiness{font-weight:620;color:#2e5843}
+#advanced-export{margin-top:14px}
+#recovery-display{letter-spacing:.015em}
+.wallet-footer{margin-top:16px;display:flex;justify-content:center;align-items:center;gap:0 8px;flex-wrap:wrap;min-width:0}
+.wallet-footer:has(button:not([hidden])){padding-top:8px}
+.wallet-footer:not(:has(button:not([hidden]))){display:none}
+dialog{width:min(calc(100% - 32px),480px);max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);padding:26px;border:0;border-radius:28px;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px #14382f4f;overflow:auto}
+dialog[open]{animation:card-in .28s cubic-bezier(.2,.72,.24,1) both}
+dialog::backdrop{background:#183d30a0;backdrop-filter:blur(7px)}
+dialog h2{margin:0 0 14px}dialog p{margin:12px 0}
+pre{font:.8rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#e5edde;padding:14px;border-radius:15px;max-height:40vh;overflow:auto;color:#34584a}
+@media(max-width:520px){
+ .wallet-shell{display:flex;flex-direction:column;gap:22px;padding:18px max(14px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+ .wallet-top{width:100%}.brand{font-size:22px}.brand .dyad-mark{width:25px;height:25px}
+ .wallet-card{width:100%;border-radius:25px;padding:22px 17px;box-shadow:0 18px 40px -30px #23433055}
+ .wallet-heading{margin-bottom:16px}.status-island{margin-bottom:20px;padding:12px}
+ dialog{padding:19px;border-radius:23px}
+}
+@media(max-width:350px){.wallet-card{padding:19px 15px}.wallet-shell{gap:19px}.status-island{gap:9px}.status-mark{width:21px;height:21px}}
+@keyframes card-in{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes section-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes logo-in-left{from{transform:translateX(-7px)}to{transform:translateX(0)}}
+@keyframes logo-in-right{from{transform:translateX(7px)}to{transform:translateX(0)}}
+@keyframes status-spin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@keyframes split-left{0%,100%{transform:translateX(0)}50%{transform:translateX(-3px)}}
+@keyframes split-right{0%,100%{transform:translateX(0)}50%{transform:translateX(3px)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
-dialog{width:min(90vw,620px);max-height:90vh;border:0;border-radius:16px;padding:1.5rem;color:#173a31;background:#f3f5ed;box-shadow:0 20px 80px #152f2d44;box-sizing:border-box}dialog::backdrop{background:#102a2480}pre{font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
-
-select{font:inherit;color:#173a31;background:white;border:1px solid #adbdad;border-radius:12px;padding:.65rem;max-width:100%;display:block;width:100%;box-sizing:border-box}
-details{padding:.6rem 0;color:#27473b}summary{cursor:pointer}.subtle{font-size:.9rem;color:#53665c}main{min-height:100vh}a{color:#173a31;display:inline-block;padding:.7rem 0}a:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #4c9f82;outline-offset:3px}#recovery-display{letter-spacing:.015em}
+/* Authenticated exact-origin transaction popup: keep recovery and settings on the standalone wallet. */
+.transaction-popup #ready,.transaction-popup #logout,.transaction-popup #backup-passkey,.transaction-popup #passkey-use details{display:none!important}
+.transaction-popup .wallet-shell{width:min(100%,520px);gap:18px;padding:18px 16px;grid-template-rows:auto auto;align-content:start}
+.transaction-popup .wallet-card{width:100%;padding:20px;border-radius:23px}
+.transaction-popup .wallet-heading{margin-bottom:12px}
+.transaction-popup .status-island{margin-bottom:12px}

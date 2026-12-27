@@ -19,25 +19,7 @@
 <button type="button" id="shell-menu" aria-controls="shell-nav" aria-expanded="false" data-back="menu" aria-label="選單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
 <div id="wallet-widget" class="wallet-widget">
 <button type="button" id="wallet-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="wallet-chooser" data-text="connect"></button>
-<div id="wallet-popover" class="wallet-popover" hidden>
-<div class="wallet-panel" role="region" aria-labelledby="wallet-provider-name">
-<div class="wallet-kicker">Cardano Preprod</div>
-<h2 id="wallet-provider-name"></h2>
-<dl class="wallet-facts">
-<div><dt data-text="walletBalance"></dt><dd id="wallet-balance"></dd></div>
-<div><dt data-text="walletAddress"></dt><dd class="wallet-address"><code id="wallet-address"></code><button type="button" id="wallet-copy" data-text="copyAddress"></button></dd></div>
-</dl>
-<p id="wallet-copy-status" role="status" hidden></p>
-<div class="wallet-roles">
-<div id="wallet-member"><span data-text="member"></span><p id="member-status"></p></div>
-<div><span data-text="creator"></span><p id="creator-status"></p><p id="settings-status"></p></div>
-</div>
-<div class="wallet-actions">
-<button type="button" id="wallet-switch" data-text="switchWallet"></button>
-<button type="button" id="wallet-disconnect" data-text="disconnect"></button>
-</div>
-</div>
-</div>
+<div id="wallet-popover" class="wallet-popover" hidden inert></div>
 </div>
 <button type="button" id="language" aria-label="English">EN</button>
 </div>
@@ -68,6 +50,7 @@
 <a href="/v2" data-view="catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v10H4zM3 10l2-6h14l2 6M9 20v-6h6v6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span data-text="navCatalog">商家總覽</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileCatalog"></span></a>
 <a href="/v2?view=subscriptions" data-view="subscriptions"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 10h16M7 15h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span data-text="positionHeading">我的訂閱</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileSubscriptions"></span></a>
 <a href="/v2?view=technology" data-view="technology"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3a9 9 0 0 0 0 18M13 3a9 9 0 0 1 0 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="mobile-dyad-logo" aria-hidden="true"><i></i><i></i></span><span data-text="navTechnology">技術介紹</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileTechnology"></span></a>
+<a href="/v2?view=wallet" data-view="wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8H5a2 2 0 0 1 0-4h13l2 4v11a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V7m17 5h-5a2 2 0 0 0 0 4h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg><span data-text="navWallet">錢包</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileWallet">錢包</span></a>
 <a href="/v2/merchant" data-view="merchant"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5V3m8 2V3M8 11h8M8 15h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span data-text="creatorEntry">商家入口</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileMerchant"></span></a>
 <a href="/v2?view=settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/></svg><span data-text="navSettings">設定</span><span class="mobile-nav-copy" aria-hidden="true" data-text="mobileSettings"></span></a>
 </nav>
@@ -107,7 +90,7 @@
 <div class="subscription-columns" id="subscription-columns">
   <section id="pay-memberships" class="subscription-product" aria-labelledby="pay-column-heading">
     <div class="subscription-product-head"><div><h3 id="pay-column-heading">Pay</h3><span data-text="portfolioPay"></span></div><strong id="pay-subtotal">—</strong></div>
-    <div class="subscription-product-body"><div id="pay-smart-wallet" hidden></div><div id="pay-positions"></div><button id="pay-verify" class="portfolio-auth-retry" type="button" data-text="portfolioRetry" hidden></button></div>
+    <div class="subscription-product-body"><div id="pay-positions"></div><div id="pay-smart-wallet-summary" hidden></div><button id="pay-verify" class="portfolio-auth-retry" type="button" data-text="portfolioRetry" hidden></button></div>
   </section>
   <section id="stake-memberships" class="subscription-product" aria-labelledby="stake-column-heading">
     <div class="subscription-product-head"><div><h3 id="stake-column-heading">Stake</h3><span data-text="portfolioStake"></span></div><strong id="stake-subtotal">—</strong></div>
@@ -216,8 +199,41 @@
 </div>
 <details class="dyad-brand-technical"><summary data-text="brandTechnology">探索 Dyad 的技術原理</summary><div class="tech-cards"><article><h3 data-text="techPrincipalTitle"></h3><p data-text="techPrincipalBody"></p></article><article><h3 data-text="techStakeTitle"></h3><p data-text="techStakeBody"></p></article><article><h3 data-text="techRewardTitle"></h3><p data-text="techRewardBody"></p></article></div><a class="tech-link" href="/demo" data-text="legacy"></a></details>
 </section>
-<section id="settings-view" class="shell-view directory" hidden aria-labelledby="settings-heading"><h2 id="settings-heading" data-text="navSettings">設定</h2><div class="shell-setting"><div><h3 data-text="settingLanguage"></h3><p data-text="settingLanguageNote"></p></div><div class="shell-language" data-active="0"><button id="setting-zh" type="button" aria-pressed="false">繁體中文</button><button id="setting-en" type="button" aria-pressed="false">English</button></div></div><div class="shell-setting"><div><h3 data-text="settingNetwork"></h3><p data-text="walletNetworkHelp"></p></div><strong>Cardano Preprod</strong></div><div class="shell-setting"><div><h3 data-text="settingWallet"></h3><p data-text="settingWalletNote"></p></div><button id="setting-wallet" type="button" data-text="connect"></button></div>
+<section id="wallet-view" class="shell-view v2-wallet-view" hidden aria-labelledby="shell-title">
+<div class="wallet-page-toolbar"><p data-text="walletPageIntro">查看錢包資產與個人委託狀態。</p><button id="wallet-page-refresh" class="directory-refresh v2-pull-control" type="button" aria-busy="false"><span class="directory-refresh-icons" aria-hidden="true"><svg class="directory-refresh-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg><span class="directory-refresh-mark"><svg viewBox="0 0 24 24"><path fill="#147052" d="M11 3a9 9 0 0 1 0 18Z"/><path fill="#8ebd64" d="M13 3a9 9 0 0 1 0 18Z"/></svg></span></span><span class="directory-sr-only" data-text="recheck"></span></button></div>
+<div id="wallet-page-empty" class="wallet-page-empty"><div class="wallet-page-empty-copy"><p class="wallet-kicker">Cardano Preprod</p><h2 data-text="walletPageEmptyTitle">連接你的錢包</h2><p data-text="walletPageEmptyNote">登入後查看錢包餘額、收款地址與個人委託資訊。</p></div><button id="wallet-page-connect" type="button" data-text="connect"></button></div>
+<div class="wallet-panel v2-wallet-account" id="wallet-page-active" role="region" aria-labelledby="wallet-provider-name" hidden>
+<div class="wallet-page-top"><span class="wallet-kicker">Cardano Preprod</span><span class="wallet-page-connected-tag" data-text="walletPageConnected">已連接</span></div>
+<h2 id="wallet-provider-name"></h2>
+<dl class="wallet-facts">
+<div class="wallet-page-balance"><dt data-text="walletBalance"></dt><dd id="wallet-balance" aria-live="polite"></dd><small data-text="walletPageBalanceNote"></small></div>
+<div><dt data-text="walletAddress"></dt><dd class="wallet-address"><code id="wallet-address"></code><button type="button" id="wallet-copy" data-text="copyAddress"></button></dd></div>
+</dl>
+<p id="wallet-copy-status" role="status" hidden></p>
+<div class="wallet-roles">
+<div id="wallet-member"><span data-text="member"></span><p id="member-status"></p></div>
+<div><span data-text="creator"></span><p id="creator-status"></p><p id="settings-status"></p></div>
+</div>
+<div class="wallet-actions">
+<button type="button" id="wallet-switch" data-text="switchWallet"></button>
+<button type="button" id="wallet-disconnect" data-text="disconnect"></button>
+</div>
+</div>
+<div class="wallet-smart-section" id="wallet-smart-section" hidden><div id="pay-smart-wallet" hidden></div><div class="wallet-smart-fallback"><h2 data-text="walletSmartTitle">Pay 智慧錢包</h2><p data-text="walletSmartUnavailable"></p></div></div>
+<div class="wallet-page-governance">
+ <header class="wallet-page-section-heading"><div><h2 data-text="walletDelegation">委託與治理</h2><p data-text="walletDelegationNote">個人錢包的委託與 Stake to Perk 會員部位分開。</p></div></header>
+ <p id="wallet-delegation-status" class="wallet-delegation-status" role="status"></p>
+ <div class="wallet-page-stake-address" id="wallet-stake-address-row" hidden><span data-text="walletStakeAddress">質押地址</span><code id="wallet-stake-address"></code><button type="button" id="wallet-stake-copy" data-text="copyAddress">複製</button></div>
+ <p id="wallet-stake-copy-status" class="wallet-delegation-status" role="status" hidden></p>
+ <div class="wallet-delegation-grid">
+  <article class="wallet-delegation-card"><div class="wallet-delegation-top"><span class="wallet-delegation-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8v9l9 5 9-5V8zM3 8l9 5 9-5M12 13v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span><div><h3 data-text="walletPoolTitle">質押池</h3><p data-text="walletPoolNote">探索 Cardano 質押池。</p></div></div><div class="wallet-delegation-value"><span data-text="walletCurrentPool">目前委託</span><strong id="wallet-pool-current">—</strong></div><button id="wallet-pool-open" type="button" data-text="walletPoolBrowse">瀏覽質押池</button></article>
+  <article class="wallet-delegation-card"><div class="wallet-delegation-top"><span class="wallet-delegation-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18M5 10v9m5-9v9m4-9v9m5-9v9M2 21h20M12 3 3 8h18z" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/></svg></span><div><h3 data-text="walletDrepTitle">治理代表</h3><p data-text="walletDrepNote">探索 Cardano DRep。</p></div></div><div class="wallet-delegation-value"><span data-text="walletCurrentDrep">目前代表</span><strong id="wallet-drep-current">—</strong></div><button id="wallet-drep-open" type="button" data-text="walletDrepBrowse">瀏覽 DRep</button></article>
+ </div><p class="wallet-delegation-limit" data-text="walletDelegationLimit">目前可查詢、比較及複製委託目標，尚未開放在 Dyad 內變更委託。</p>
+</div>
 <div class="shell-setting" id="setting-dyad-wallet" hidden><div><h3 data-text="settingDyadWallet">Dyad 錢包</h3><p data-text="settingDyadWalletNote"></p></div><button id="setting-dyad-wallet-open" type="button" data-text="settingDyadWalletOpen" disabled></button></div>
+</section>
+<section id="settings-view" class="shell-view directory" hidden aria-labelledby="settings-heading"><h2 id="settings-heading" data-text="navSettings">設定</h2><div class="shell-setting"><div><h3 data-text="settingLanguage"></h3><p data-text="settingLanguageNote"></p></div><div class="shell-language" data-active="0"><button id="setting-zh" type="button" aria-pressed="false">繁體中文</button><button id="setting-en" type="button" aria-pressed="false">English</button></div></div><div class="shell-setting"><div><h3 data-text="settingNetwork"></h3><p data-text="walletNetworkHelp"></p></div><strong>Cardano Preprod</strong></div><a href="/v2/merchant" data-view="merchant" class="shell-setting mobile-merchant-entry"><div><h3 data-text="creatorEntry">商家入口</h3><p data-text="walletMerchantSettingNote">管理方案與商家收益。</p></div><span aria-hidden="true">›</span></a>
+
 <a href="/" class="shell-setting mobile-home-return" id="mobile-home-return"><h3 data-text="backHome">返回首頁</h3><span aria-hidden="true">›</span></a>
 <div class="shell-setting receipt-settings" id="receipt-settings">
 <div><h3 data-text="receiptArchive">交易紀錄</h3><p data-text="receiptArchiveNote"></p><p id="receipt-archive-status" role="status"></p></div>
@@ -232,6 +248,15 @@
 </details>
 </form></div>
 </div></section>
+<dialog id="wallet-delegation-dialog" class="wallet-chooser wallet-delegation-dialog" aria-labelledby="wallet-directory-title">
+<div class="wallet-dialog-heading v2-title-row"><button type="button" class="v2-back" id="wallet-directory-close" data-back="closeWallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div><div class="wallet-kicker">Cardano Preprod</div><h2 id="wallet-directory-title" tabindex="-1" autofocus></h2></div></div>
+<p id="wallet-directory-note" class="wallet-help"></p>
+<form id="wallet-directory-form" class="wallet-directory-search"><label class="directory-sr-only" for="wallet-directory-input" data-text="walletDirectorySearch"></label><input id="wallet-directory-input" type="search" autocomplete="off" spellcheck="false" maxlength="58"><button type="submit" data-text="walletDirectorySearch">搜尋</button></form>
+<p id="wallet-directory-status" role="status" class="wallet-delegation-status"></p>
+<div id="wallet-directory-results" class="wallet-directory-results"></div>
+<div class="wallet-directory-pages"><button id="wallet-directory-prev" type="button" data-text="walletDirectoryPrev">上一頁</button><span id="wallet-directory-page"></span><button id="wallet-directory-next" type="button" data-text="walletDirectoryNext">下一頁</button></div>
+<div id="wallet-directory-selection" class="wallet-directory-selection" hidden><strong data-text="walletDirectorySelected">選擇的候選目標</strong><span id="wallet-directory-selected-label"></span><code id="wallet-directory-selected-id"></code><button id="wallet-directory-copy" type="button" data-text="walletDirectoryCopy">複製 ID</button><p id="wallet-directory-copy-state" role="status"></p><button type="button" disabled aria-disabled="true" data-text="walletDelegateUnavailable">委託（尚未開放）</button><p data-text="walletDelegationLimit"></p></div>
+</dialog>
 <dialog id="pay-smart-wallet-dialog" aria-label="Pay Smart Wallet"></dialog>
 <dialog id="pay-authorize-dialog" class="pay-authorize-dialog" aria-labelledby="pay-authorize-heading">
 <div class="v2-title-row"><button id="pay-method-back" class="v2-back" type="button" data-back="cancel" aria-label="返回"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div><p class="review-network">Cardano Preprod</p><h2 id="pay-authorize-heading" data-text="payChooseMethod"></h2></div></div>

@@ -1,7 +1,7 @@
 import {discoverWallets,walletCoinValue} from '/wallet.mjs';
 import {displayWalletAddress} from '/wallet-address.mjs';
 
-export function walletControls({session,connect,disconnect,recheck,t,hosted,legacyHosted=null}) {
+export function walletControls({session,connect,disconnect,recheck,t,hosted,legacyHosted=null,dedicatedWallet=null}) {
   const get = id=>document.getElementById(id);
   const widget = get('wallet-widget');
   const trigger = get('wallet-toggle');
@@ -21,7 +21,7 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   let state = 'noWallet';
   let selected = '';
   let copyResult;
-  let language;
+  let language,chooserReturnFocus;
 
   function name(id) {
     if(hosted?.native&&(id===hosted.id||id==='dyad-native')) return t('nativeSameTabLabel');
@@ -43,6 +43,7 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   }
   let popoverMotion;
   function show(next,pin=false) {
+    if(dedicatedWallet){open=pinned=false;popoverMotion?.cancel();popoverMotion=null;popover.hidden=true;popover.inert=true;trigger.setAttribute('aria-expanded',String(chooser.open));return;}
     const wasOpen=open;
     open = Boolean(next && current);
     pinned = open && pin;
@@ -72,9 +73,9 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
     if (open) void readBalance();
   }
 
-  async function readBalance() {
+  async function readBalance(force=false) {
     const active = current;
-    if (!active || balance?.busy || (balance && Date.now()-balance.checkedAt < 30000)) return;
+    if (!active || balance?.busy || (!force && balance && Date.now()-balance.checkedAt < 30000)) return;
     const pending = balance = {busy:true};
     paintBalance();
     let timer;
@@ -178,6 +179,7 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   };
   if(nativeSwitch)nativeSwitch.onclick=()=>{if(hosted?.native&&!transactionOnly&&!nativeSwitch.disabled&&!nativeSwitch.hidden){selected=t('nativeSameTabSwitch');void connect(hosted.id,{switchWallet:true});}};
   function showChooser({transactionsOnly=false}={}) {
+    if(!chooser.open)chooserReturnFocus=document.activeElement;
     transactionOnly=Boolean(hosted?.native&&transactionsOnly);
     show(false);
     selected='';
@@ -200,6 +202,7 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   }
   trigger.onclick = ()=>{
     if (!current) showChooser();
+    else if(dedicatedWallet)dedicatedWallet.open();
     else if (open && pinned) show(false);
     else show(true,true);
   };
@@ -222,6 +225,12 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
       trigger.focus();
     }
   });
+  function returnChooserFocus(){
+    if(!dedicatedWallet){trigger.focus();return;}
+    const usable=e=>e?.isConnected&&e.getClientRects().length&&!e.disabled;
+    const target=usable(chooserReturnFocus)?chooserReturnFocus:usable(trigger)?trigger:dedicatedWallet.focus?.();
+    target?.focus?.({preventScroll:true});
+  }
   get('wallet-close').onclick=()=>chooser.close();
   chooser.addEventListener('click',event=>{
     if (event.target!==chooser) return;
@@ -231,12 +240,12 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   chooser.addEventListener('close',()=>{
     if (state==='connecting') disconnect();
     trigger.setAttribute('aria-expanded',String(open));
-    trigger.focus();
+    returnChooserFocus();
   });
   get('wallet-switch').onclick=showChooser;
   get('wallet-disconnect').onclick=()=>{
     disconnect();
-    trigger.focus();
+    returnChooserFocus();
   };
   get('wallet-copy').onclick=async()=>{
     const active=current;
@@ -267,7 +276,7 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
       trigger.textContent=provider || t(preparing?'nativeSameTabLabel':walletState==='nativeSameTabReturning'?'nativeSameTabReturning':walletState==='changed'?'reconnect':'connect');
       trigger.disabled=preparing||walletState==='nativeSameTabReturning';trigger.setAttribute('aria-busy',String(preparing||walletState==='nativeSameTabReturning'));
       trigger.setAttribute('aria-haspopup',current?'false':'dialog');
-      trigger.setAttribute('aria-controls',current?'wallet-popover':'wallet-chooser');
+      trigger.setAttribute('aria-controls',current?(dedicatedWallet?'wallet-view':'wallet-popover'):'wallet-chooser');
       get('wallet-provider-name').textContent=provider;
       get('wallet-address').textContent=address.length>24 ? address.slice(0,14)+'…'+address.slice(-7) : address;
       get('wallet-address').title=address;
@@ -283,6 +292,9 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
       paintStatus();
       paintBalance();
     },
+    refreshBalance(force=false){return readBalance(force);},
+    balanceBusy(){return Boolean(balance?.busy);},
+    openChooser(){showChooser();},
     transactionChooser(){showChooser({transactionsOnly:true});},
     connected() {
       if (chooser.open) chooser.close();

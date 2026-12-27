@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {createWalletStakeDirectory,walletStakeDirectoryPath} from '../.work/off-chain/scripts/wallet-stake-directory.mjs';
+const origin='https://dyad.example.test';
+const owner='00'+'a'.repeat(56)+'b'.repeat(56);
+const pool='pool1wn6a6f23ctq06udwhw27ravdpd6zcr7jlut3yez0wzdackz3222';
+const drep='drep1ygpuetneftlmufa97hm5mf3xvqpdkyw656hyg6h20qaewtg3csnkc';
+const stakeAddress='stake_test1fixture';
+let requests=[],rows;
+const handler=createWalletStakeDirectory({clock:()=>123,rewardAddress:h=>{assert.equal(h,'b'.repeat(56));return stakeAddress;},fetcher:async(u,opt)=>{requests.push({u,opt});return Response.json(rows);}});
+const req=(body,extra={})=>new Request(origin+walletStakeDirectoryPath,{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra},body:JSON.stringify(body)});
+rows=[{stake_address:stakeAddress,status:'registered',delegated_pool:pool,delegated_drep:drep}];
+let result=await handler(req({kind:'status',address:owner}));assert.equal(result.status,200);assert.deepEqual(await result.json(),{network:'preprod',kind:'status',stakeAddress,registered:true,poolId:pool,drepId:drep,observedAt:123});assert.equal(requests.at(-1).opt.method,'POST');assert.deepEqual(JSON.parse(requests.at(-1).opt.body),{_stake_addresses:[stakeAddress]});
+for(const bad of [{kind:'status',address:'60'+owner.slice(2)},{kind:'status',address:owner,stake:'evil'},{kind:'pool',search:'x&limit=500',page:0},{kind:'pool',search:'',page:20},{kind:'drep',search:'',page:-1}]){let n=requests.length;assert.equal((await handler(req(bad))).status,400);assert.equal(requests.length,n);}
+let n=requests.length;assert.equal((await handler(req({kind:'status',address:owner},{origin:'https://evil.test'}))).status,403);assert.equal(requests.length,n);
+rows=[{stake_address:'wrong',status:'registered',delegated_pool:pool,delegated_drep:drep}];assert.equal((await handler(req({kind:'status',address:owner}))).status,503);
+rows=[];result=await handler(req({kind:'status',address:owner}));assert.deepEqual(await result.json(),{network:'preprod',kind:'status',stakeAddress,registered:false,poolId:null,drepId:null,observedAt:123});
+rows=[{pool_id_bech32:pool,ticker:'ANGEL',pool_status:'registered',retiring_epoch:null}];result=await handler(req({kind:'pool',search:'ANG',page:0}));assert.deepEqual(await result.json(),{network:'preprod',kind:'pool',items:[{id:pool,label:'ANGEL'}],nextPage:null,observedAt:123});assert.equal(new URL(requests.at(-1).u).searchParams.get('ticker'),'ilike.ANG*');
+rows=[{drep_id:drep,registered:true}];result=await handler(req({kind:'drep',search:'drep1yg',page:0}));assert.deepEqual(await result.json(),{network:'preprod',kind:'drep',items:[{id:drep,label:drep}],nextPage:null,observedAt:123});
+rows=[{drep_id:drep,registered:false}];assert.equal((await handler(req({kind:'drep',search:'',page:0}))).status,503);
+rows=[{drep_id:drep,registered:true},{drep_id:drep,registered:true}];assert.equal((await handler(req({kind:'drep',search:'',page:0}))).status,503);
+console.log('PASS: bounded read, exact owner stake, trusted Preprod endpoint, status, registered pool/DRep directory, malformed/cross-origin/duplicate/retired denials');

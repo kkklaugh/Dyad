@@ -17,6 +17,7 @@ node checks/partner-api.mjs
 node checks/evergreen-pay.mjs
 node checks/native-handoff-parent.mjs
 node checks/native-public-read-ledger.mjs
+node checks/wallet-stake-directory.mjs
 
 node checks/autopay-scope.mjs
 node checks/autopay-keeper.mjs

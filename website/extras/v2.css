@@ -628,7 +628,7 @@ body.v2-shell #evergreen-receipt:not([hidden]){flex:none;padding:10px 16px;margi
 @media(min-width:1000px) and (min-height:650px){
  body.v2-shell{display:grid;grid-template-areas:"header header" "sidebar body";grid-template-columns:var(--shell-sidebar) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100dvh;overflow:hidden}
  body.v2-shell>main.shell-main{display:flex;flex-direction:column;overflow:hidden}
- body.v2-shell #merchant-workspace,body.v2-shell #technology-view,body.v2-shell #settings-view{flex:1;overflow:auto;overscroll-behavior:contain}
+ body.v2-shell #merchant-workspace,body.v2-shell #technology-view,body.v2-shell #settings-view,body.v2-shell #wallet-view{flex:1;overflow:auto;overscroll-behavior:contain}
  body.v2-shell #merchant-settings-view{flex:1;grid-template-rows:minmax(0,1fr);overflow:hidden}
  body.v2-shell #merchant-revenue-view{flex:1}
  body.v2-shell .evergreen-workspace{flex:1;grid-template-rows:minmax(0,1fr);overflow:hidden}
@@ -1112,11 +1112,11 @@ body.v2-shell .autopay-actions button{font-size:.74rem;white-space:normal;text-a
   /* Clip temporary flow translation at the main box only during a tug;
      this avoids changing the scroll area's physical dimensions. */
   body.v2-shell>main.shell-main[data-edge-state]{overflow:clip}
-  body.v2-shell>main.shell-main[data-edge-state] > :is(#browse-view,#merchant-workspace,#technology-view,#settings-view,#evergreen-feedback,#native-read-banner){
+  body.v2-shell>main.shell-main[data-edge-state] > :is(#browse-view,#merchant-workspace,#technology-view,#settings-view,#wallet-view,#evergreen-feedback,#native-read-banner){
     transform:translate3d(0,var(--v2-edge-offset,0px),0);
     will-change:transform
   }
-  body.v2-shell>main.shell-main[data-edge-state=returning] > :is(#browse-view,#merchant-workspace,#technology-view,#settings-view,#evergreen-feedback,#native-read-banner){
+  body.v2-shell>main.shell-main[data-edge-state=returning] > :is(#browse-view,#merchant-workspace,#technology-view,#settings-view,#wallet-view,#evergreen-feedback,#native-read-banner){
     transition:transform .42s cubic-bezier(.17,.72,.24,1)
   }
   body.v2-shell .v2-pull-indicator[data-state=running]{transition:opacity .16s ease,visibility .16s,transform .26s cubic-bezier(.17,.72,.24,1)}
@@ -1334,3 +1334,91 @@ body.v2-shell .native-portfolio-copy p{margin:4px 0 0;color:#465c50;font-size:.8
 body.v2-shell #native-portfolio-action{flex:none;white-space:normal;max-width:44%;background:#153d2f;color:#fff;border:0;border-radius:100px;padding:10px 16px;font-size:.85rem;line-height:1.2}
 body.v2-shell #native-portfolio-action:disabled{opacity:.65}
 @media(max-width:760px){body.v2-shell .native-portfolio-banner{padding:12px;gap:10px;margin-bottom:10px}body.v2-shell #native-portfolio-action{max-width:42%;padding:10px 12px}}
+
+
+/* Wallet workspace: reuse the connected account panel, no duplicate state or
+   controls in Settings/header. All personal staking actions are read-only. */
+.mobile-merchant-entry{display:none!important}
+body.v2-shell #wallet-view.v2-wallet-view{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;align-items:start;gap:14px;min-width:0;min-height:0;padding:0;background:transparent;border:0;border-radius:0;overflow:auto;scrollbar-width:thin}
+body.v2-shell #wallet-view[hidden]{display:none!important}
+.wallet-page-toolbar{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.wallet-page-toolbar p{font-size:.85rem;color:#557163;margin:0}
+.wallet-page-empty{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:18px;padding:clamp(20px,3vw,31px);border-radius:25px;background:#153d2f;color:#f5faf1}
+.wallet-page-empty h2{font-size:clamp(1.5rem,3vw,2.2rem);font-weight:750;letter-spacing:-.03em;margin:.35rem 0 .5rem}
+.wallet-page-empty p{color:#d4e8d8;font-size:.85rem;margin:0;max-width:48ch}
+.wallet-page-empty .wallet-kicker{color:#a8d39c}
+body.v2-shell #wallet-view .wallet-page-empty button{background:#d4edb7;color:#153d2f;min-height:44px;padding:9px 19px}
+body.v2-shell #wallet-view .v2-wallet-account{display:grid;gap:10px;min-width:0;align-content:start;padding:20px;border-radius:25px;background:#153d2f;color:#f4f8f0}
+.v2-wallet-account .wallet-kicker,.v2-wallet-account .wallet-facts dt,.v2-wallet-account .wallet-roles span{color:#b7d6ba}
+.wallet-page-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wallet-page-connected-tag{font-size:.73rem;border-radius:999px;padding:5px 9px;color:#d4edb7;background:#295442}
+.v2-wallet-account #wallet-provider-name{font-size:1rem;font-weight:700;overflow-wrap:anywhere;color:#f4f8f0}
+.v2-wallet-account .wallet-facts{margin:2px 0;gap:13px}
+.v2-wallet-account .wallet-facts #wallet-balance{font-size:clamp(2rem,4.3vw,3rem);line-height:1.12;font-weight:750;letter-spacing:-.045em;color:#f4f8f0;overflow-wrap:anywhere}
+.wallet-page-balance small{color:#b9d5be;font-size:.73rem;line-height:1.45}
+.v2-wallet-account .wallet-address{gap:8px;background:#254f40;border-radius:13px;padding:6px 8px 6px 11px}
+.v2-wallet-account .wallet-address code{color:#e8f2e4;min-width:0}
+body.v2-shell #wallet-view .v2-wallet-account button{min-height:44px;color:#153d2f;background:#dce9d6;padding:8px 12px;border:0;border-radius:13px}
+body.v2-shell #wallet-view #wallet-copy{min-height:38px;padding:5px 9px}
+.v2-wallet-account .wallet-roles{background:#244e40;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px}
+.v2-wallet-account .wallet-roles p,.v2-wallet-account #wallet-copy-status{color:#e0ebdf}
+.v2-wallet-account .wallet-actions{margin:0;gap:8px}
+.v2-wallet-account .wallet-actions button{flex:1}
+body.v2-shell #wallet-view #wallet-disconnect{background:#315846;color:#edf7e9}
+.wallet-smart-section{min-width:0;align-self:stretch}
+.wallet-smart-fallback{background:#e9f0e6;border-radius:23px;padding:20px;color:#153d2f}
+.wallet-smart-fallback h2{font-size:1.2rem;margin:0 0 6px}.wallet-smart-fallback p{font-size:.84rem;margin:0;color:#587065}
+#pay-smart-wallet:not([hidden])+.wallet-smart-fallback{display:none}
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card{margin:0;border:0;border-radius:24px;padding:20px;background:#e5eee1;box-shadow:none;min-width:0}
+#pay-smart-wallet .v3-wallet-heading h4{font-size:1.15rem;letter-spacing:-.025em}
+#pay-smart-wallet .v3-wallet-facts{gap:8px}
+#pay-smart-wallet .v3-wallet-facts>.v3-wallet-fact{background:#f4f8ef;border-radius:12px;padding:9px}
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-actions button{min-height:44px;flex:1 1 auto;padding:8px 12px;border-radius:13px;font-size:.82rem}
+.wallet-page-governance{grid-column:1/-1;display:grid;gap:10px;min-width:0}
+body.v2-shell .wallet-page-section-heading{border:0;background:transparent;position:static}
+.wallet-page-section-heading h2{font-size:1.28rem;font-weight:730;margin:0 0 4px;color:#153d2f}
+.wallet-page-section-heading p,.wallet-delegation-limit,.wallet-delegation-status{font-size:.81rem;color:#526c5f;margin:0;line-height:1.5}
+.wallet-delegation-status:empty{display:none}
+.wallet-page-stake-address{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;background:#e8efe5;border-radius:14px;font-size:.76rem;min-width:0}
+.wallet-page-stake-address code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.v2-shell #wallet-view .wallet-page-stake-address button{min-height:44px;padding:6px 10px;background:#d4e5d4;color:#153d2f;border-radius:12px}
+.wallet-delegation-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.wallet-delegation-card{background:#e7efe4;border:0;border-radius:22px;padding:16px;display:grid;gap:13px;min-width:0}
+.wallet-delegation-top{display:flex;align-items:center;gap:10px;min-width:0}
+.wallet-delegation-icon{display:grid;place-items:center;flex:0 0 42px;aspect-ratio:1;border-radius:13px;background:#cce0c5;color:#153d2f}
+.wallet-delegation-icon svg{width:23px;height:23px}
+.wallet-delegation-top h3{margin:0 0 3px;font-size:1rem;font-weight:700;color:#153d2f}
+.wallet-delegation-top p{margin:0;font-size:.76rem;color:#587065;line-height:1.4}
+.wallet-delegation-value{display:grid;gap:4px;min-width:0}
+.wallet-delegation-value>span{font-size:.72rem;color:#587065}
+body.v2-shell #wallet-view .wallet-delegation-value strong{background:none;padding:0;border-radius:0;color:#153d2f;font-size:.9rem;overflow-wrap:anywhere}
+body.v2-shell #wallet-view .wallet-delegation-card button{background:#153d2f;color:#f4f8ef;min-height:44px;border:0;border-radius:14px;font-size:.83rem}
+body.v2-shell #wallet-view #setting-dyad-wallet{grid-column:1/-1;margin:0}
+.wallet-delegation-dialog .wallet-dialog-heading #wallet-directory-close{min-width:44px;min-height:44px;padding:8px}
+.wallet-delegation-dialog .wallet-directory-search{display:flex;gap:6px;margin:13px 0;min-width:0}
+.wallet-directory-search input{min-width:0;flex:1;min-height:44px;padding:9px 12px;border:0;border-radius:13px;background:#e3ebe0;color:#153d2f;font:inherit}
+.wallet-directory-search button{min-height:44px;flex:none;padding:8px 12px}
+.wallet-directory-results{display:grid;gap:6px;margin:9px 0;max-height:min(38dvh,290px);overflow:auto;overscroll-behavior:contain}
+.wallet-delegation-dialog .wallet-directory-option{display:grid;text-align:start;gap:4px;padding:10px 12px;min-height:48px;border-radius:13px;min-width:0}
+.wallet-directory-option strong,.wallet-directory-selection strong{padding:0;background:none;color:inherit;font-size:.9rem}
+.wallet-directory-option code,.wallet-directory-selection code{font-size:.73rem;color:inherit;overflow-wrap:anywhere;min-width:0}
+.wallet-delegation-dialog .wallet-directory-option[aria-pressed=true]{background:#153d2f;color:white}
+.wallet-directory-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.76rem;margin:8px 0}
+.wallet-directory-pages button{min-width:44px;min-height:44px;padding:7px 11px}
+.wallet-directory-selection{display:grid;gap:7px;margin-top:9px;padding:12px;border-radius:14px;background:#e5eee1;min-width:0}
+.wallet-directory-selection p{font-size:.74rem;color:#557163;margin:0}
+.wallet-directory-selection button[disabled]{opacity:.62;cursor:not-allowed}
+#pay-smart-wallet-summary{display:grid;gap:8px;margin-top:8px}
+@media(max-width:760px){
+  body.v2-shell>header #wallet-widget{display:none!important}
+  body.v2-shell #shell-nav .shell-links a[data-view=merchant]{display:none!important}
+  body.v2-shell .mobile-merchant-entry{display:flex!important;text-decoration:none;align-items:center;min-height:58px;color:#153d2f}
+  body.v2-shell .mobile-merchant-entry>span{font-size:1.5rem;line-height:1}
+  body.v2-shell #wallet-view.v2-wallet-view{grid-template-columns:1fr;overflow:visible;gap:12px}
+  .wallet-page-empty,.wallet-page-governance,.wallet-page-toolbar,body.v2-shell #wallet-view #setting-dyad-wallet{grid-column:auto}
+  .wallet-delegation-grid{grid-template-columns:1fr}
+  body.v2-shell #wallet-view .v2-wallet-account{padding:17px}
+  body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card{padding:17px}
+  .wallet-page-empty{align-items:stretch}
+  .wallet-page-empty button{width:100%}
+}
