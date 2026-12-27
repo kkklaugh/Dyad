@@ -39,7 +39,7 @@ export function createStpReleaseReader({role,env,origin,readVerifiedPair,readEnv
    need(fresh());const floor=stpReleaseFloor(e);
    need(nextStpReleaseFloor(observed,floor)&&await admitFloor(floor)===true&&fresh()&&nextStpReleaseFloor(observed,floor));
    const again=await readVerifiedPair();need(again?.digest===pair.digest&&fresh());observed=floor;
-   return Object.freeze({manifest:Object.freeze({...m,actions:Object.freeze([...m.actions])}),signature:e.signature,digest:floor.digest,pairDigest:pair.digest});
+   return Object.freeze({manifest:Object.freeze({...m,actions:Object.freeze([...m.actions])}),signature:e.signature,digest:floor.digest,pairDigest:pair.digest,pair:again});
   }catch{return null;}
  }
  return Object.freeze({read,async assert(previous,permission){

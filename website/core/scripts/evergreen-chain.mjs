@@ -383,7 +383,8 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(transactions.length!==history.size)throw Error('volume transactions incomplete');
       return {...evergreenVolumeFromTransactions(transactions,owners,{hybridAddress,stakeAddress,paymentAt},head.height),observedTipBlock:head.height,observedAt:new Date(clock()).toISOString()};
     },
-    async join(wallet,owner,tier,activationFee) {
+    async join(wallet,owner,tier,activationFee,nativeProduct=false) {
+      const validitySlots=nativeProduct===true?240:120;
       // Existing historical/test fixtures retain the original marker. Public quotes
       // always pass an explicit merchant policy and must be authenticated.
       if(activationFee===undefined && tier.lovelace===getTier(tier.id)?.lovelace)
@@ -398,7 +399,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
         const [prior,...rest]=await query('epoch_info?_epoch_no='+(head.epoch-1));
         const epoch={start_time:prior?.end_time,end_time:prior?.end_time+432000};
         if(rest.length||prior?.epoch_no!==head.epoch-1||!index(prior.start_time)||!index(prior.end_time)||prior.end_time-prior.start_time!==432000||
-           epoch.start_time>now||epoch.end_time-now<180)throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});
+           epoch.start_time>now||epoch.end_time-now<(nativeProduct===true?300:180))throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});
         epochEnd=epoch.end_time;
         const [poolId,params]=await Promise.all([delegatedPool(owner.stake),chain.protocol(head.epoch)]);
         const rate=await poolRate(poolId,head.epoch);
@@ -410,9 +411,10 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       const mark=[...marker(owner,tier.id),custom?'instant-v2':'instant-v1',String(head.epoch),String(now+300),fee.activationLovelace,
         ...(custom?[tier.lovelace]:[])];
       const signature=authenticate(mark,member);
-      const checkedTip=async()=>{const current=await tip();if(activationFee&&(current.epoch!==head.epoch||epochEnd-Math.floor(clock()/1000)<130))
-        throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});return current;};
-      const preview=await buildEvergreenJoin({...chain,tip:checkedTip},wallet,owner.payment,owner.stake,tier.lovelace,[...mark,signature],fee.activationLovelace);
+      const checkedTip=async()=>{const current=await tip();if(activationFee&&(current.epoch!==head.epoch||epochEnd-Math.floor(clock()/1000)<(nativeProduct===true?250:130)))
+        throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});
+        if(nativeProduct===true&&current.slot+validitySlots+1655683200>now+300)throw Object.assign(Error('activation'),{code:'activation-unavailable'});return current;};
+      const preview=await buildEvergreenJoin({...chain,tip:checkedTip},wallet,owner.payment,owner.stake,tier.lovelace,[...mark,signature],fee.activationLovelace,validitySlots);
       return {...preview,...fee};
     },
     pay(wallet,owner,lovelace,invoice) {
@@ -450,11 +452,11 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!built.outputs.length||built.outputs.some(o=>o.address!==payer.address))throw Error('stake-output');
       return {network,action:'stake',creatorAction:action,pool:poolId,unsignedCbor:built.tx,txHash:built.txHash,feeLovelace:String(built.fee),expiresAtSlot};
     },
-    async exit(wallet,hash,outputIndex) {
+    async exit(wallet,hash,outputIndex,nativeProduct=false) {
       const tx = (await txInfo([hash])).get(hash);
       const position = parsePosition(tx,outputIndex,walletIdentity(wallet.changeAddress));
       if (!position) throw Object.assign(Error('exit'),{code:'exit-output'});
-      return buildEvergreenExit({...chain,tip},wallet,position.owner.stake,{txHash:hash,outputIndex});
+      return buildEvergreenExit({...chain,tip},wallet,position.owner.stake,{txHash:hash,outputIndex},nativeProduct===true?240:120);
     },
     assemble:assembleWalletWitness
   };

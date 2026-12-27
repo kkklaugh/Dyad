@@ -5,6 +5,7 @@ import {createStpProductVerifier,stpQuoteFromBuilder} from '../../google-src/src
 import {createWalletPreparationLedger} from './wallet-preparation-ledger.mjs';
 import {createNativeHandoffSnapshot} from './native-handoff-snapshot.mjs';
 import {stpMarkerVerifier,stpParentTerms} from './native-stp-product-proof.mjs';
+import {stpProductValiditySlots} from '../../extras/v2.stp-product-wire.mjs';
 import {getTier,walletIdentity,stakeLovelace} from './evergreen-policy.mjs';
 const need=x=>{if(!x)throw Error('native-stp-product-parent-runtime-denied');};
 const base='https://preprod.koios.rest/api/v1/';
@@ -25,17 +26,18 @@ export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=D
   let built,t;
   if(i.action==='join'){
    stpParentTerms({state,intent:i,owner:identity.owner,activationMode:i.activationFee?'waived':'disabled',activationLovelace:'0'});
-   await joinAvailable(i,identity.owner);built=await chain.join(wallet,walletIdentity(i.merchantAddress),{...getTier(i.tier),lovelace:i.principalLovelace},i.activationFee);
+   await joinAvailable(i,identity.owner);built=await chain.join(wallet,walletIdentity(i.merchantAddress),{...getTier(i.tier),lovelace:i.principalLovelace},i.activationFee,true);
    t=stpParentTerms({state,intent:i,owner:identity.owner,activationMode:built.activationMode,activationLovelace:built.activationLovelace});
   }else{
-   built=await chain.exit(wallet,i.position.txHash,i.position.outputIndex);
+   built=await chain.exit(wallet,i.position.txHash,i.position.outputIndex,true);
    t=stpParentTerms({state,intent:i,owner:identity.owner,activationMode:'none',activationLovelace:'0'});
   }
+  need(Number.isSafeInteger(built.issuedAtSlot)&&built.expiresAtSlot-built.issuedAtSlot===stpProductValiditySlots);
   return stpQuoteFromBuilder({built,intent:i,terms:t,owner:identity.owner});
  }
  async function verifyFresh({state,identity,scope,scopeDigest,quote,ticket}){
   const i=quote.intent;
-  const reads=createNativeStpReads({clock,fetcher:async(url,opt)=>{
+  const reads=createNativeStpReads({clock,productValiditySlots:stpProductValiditySlots,fetcher:async(url,opt)=>{
    if(url==='/api/native-wallet/stp-terms')return Response.json({listings:state.shops.filter(s=>s.public===true).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:s.offers.filter(x=>x.enabled!==false).map(x=>({id:x.id,perks:x.perks,enabled:true,lovelace:stakeLovelace(x)}))}))});
    const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));return fetcher(url,opt);
   }});

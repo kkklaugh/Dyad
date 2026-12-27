@@ -1,7 +1,7 @@
 // Dormant receipt-only lifecycle. Mount only with a separately verified
 // STP release, signer S2S discriminator and independent fresh proof adapters.
 import {createHash,randomBytes} from 'node:crypto';
-import {stpExact,stpHash,stpId,stpIntent,stpScope,stpQuote,stpCanonical,stpConsentBytes,stpKind,stpVersion,stpIdentityKeys,stpActions} from '../../extras/v2.stp-product-wire.mjs';
+import {stpExact,stpHash,stpId,stpIntent,stpScope,stpQuote,stpCanonical,stpConsentBytes,stpKind,stpVersion,stpIdentityKeys,stpActions,stpProductValiditySlots} from '../../extras/v2.stp-product-wire.mjs';
 import {validNativeProductRows,nativeProductBlocks} from './native-pay-product-schema.mjs';
 import {validStpProductRow} from './native-stp-product-schema.mjs';
 import {validProof,validTerminal,pending as manualPending} from './native-manual-owner-schema.mjs';
@@ -50,12 +50,12 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
    need(stpExact(x,[...stpIdentityKeys,'intent'])&&stpIntent(x.intent));await funded(x,x.intent.action);
    const {member,k}=key(x),c=await current();need(await usable(c.state,member,k)&&stpHash(requestDigest)&&!rows(c).some(r=>r.requestDigest===requestDigest)&&rows(c).length<64&&(x.intent.action==='exit'||rows(c).filter(r=>!['exit','close','cancel'].includes(r.action)).length<48));
    const q=await buildQuote({state:c.state,identity:select(x,stpIdentityKeys),intent:x.intent});need(stpQuote(q,x.intent)&&q.owner===x.owner);time(q);
-   const nonce=randomBytes(32).toString('hex'),expires=clock()+(q.refs.expiresAtSlot-wall()-50)*1000;need(expires>clock()&&expires<=clock()+80000);
+   const nonce=randomBytes(32).toString('hex'),expires=clock()+(q.refs.expiresAtSlot-wall()-50)*1000;need(expires>clock()&&expires<=clock()+(stpProductValiditySlots-40)*1000);
    const ticket=seal(purpose,{origin,expires,nonce,quote:q}),scope=link(q,x,nonce,ticket),scopeDigest=digest(scope);
    const checked=await verifyFresh({state:c.state,identity:select(x,stpIdentityKeys),scope,scopeDigest,quote:q,ticket});
    need(checked?.txHash===q.txHash&&same(checked.refs,q.refs)&&checked.display?.kind===stpKind&&!rows(c).some(r=>r.txHash===q.txHash||r.nonce===nonce));
    const r={kind:stpKind,version:stpVersion,ownerDigest:sha(x.owner),ownerKey:k,release:x.release,nonce,scopeDigest,ticketDigest:sha(ticket),txHash:q.txHash,action:q.action,refs:q.refs,requestDigest,phase:'quoted',reservationId:null,displayDigest:null,challengeDigest:null,consentDigest:null,witnessDigest:null,signedDigest:null,journalDigest:null,proof:null};
-   await commit(c,r,null,async()=>{await g();await funded(x,q.action);time(q);});return {quote:q,scope,scopeDigest,ticket};
+   await commit(c,r,null,async()=>{await g();await funded(x,q.action);time(q);});return {quote:q,scope,scopeDigest,ticket,display:checked.display};
   }
   if(phase==='ticket'){
    need(stpExact(x,[...stpIdentityKeys,'scope','scopeDigest','ticket']));

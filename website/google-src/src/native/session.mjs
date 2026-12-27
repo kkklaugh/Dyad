@@ -26,7 +26,7 @@ export function nativeVisibilityAction({manualMode=false,manualBusy=false,device
  return 'clear-private';
 }
 
-export function nativeWalletProvider({identity,chain,review,policy,journal,manualOwner=null,payProductAuthority=null,stpProductAuthority=null,stpVerify=null,origin=nativePin.signer,clock=()=>Date.now(),idleMs=120000,onLock=()=>{}}){
+export function nativeWalletProvider({identity,chain,review,policy,journal,manualOwner=null,payProductAuthority=null,stpProductAuthority=null,stpVerify=null,origin=nativePin.signer,clock=()=>Date.now(),idleMs=120000,onLock=()=>{},onAuthenticated=()=>{}}){
  for(const method of ['current','unlockInput'])if(typeof identity?.[method]!=='function')throw Error('missing-identity');
  for(const method of ['snapshot','submit'])if(typeof chain?.[method]!=='function')throw Error('missing-chain');
  for(const method of ['transaction','message'])if(typeof review?.[method]!=='function'||typeof policy?.[method]!=='function')throw Error('missing-reviewed-policy');
@@ -53,7 +53,7 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
   name:'Dyad wallet',
   async enable(){
    clear(false);const v=version;
-   const found=await identity.current();
+   const found=await identity.current({identityOnly:true});
    if(!found?.bound||!addr.test(found.address)||!found.subject||!found.sessionId)throw Error('backup-and-wallet-binding-required');
    const supplied=await identity.unlockInput(found);
    if(v!==version){supplied.prf?.fill(0);throw Error('native-wallet-changed');}
@@ -64,10 +64,11 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
      unlocked=await unlockPasskeyRecovery({envelope:supplied.envelope,prf:supplied.prf,credentialId:supplied.credentialId,prfSalt:supplied.prfSalt,subject:found.subject,expectedAddress:found.address});
     }else unlocked=await unlockRecovery({envelope:supplied.envelope,subject:found.subject,password:supplied.password,expectedAddress:found.address});
    }finally{supplied.prf?.fill(0);if(typeof supplied.password==='string')supplied.password='';}
-   try{const after=await identity.current();
+   let after;
+   try{after=await identity.current();
    if(v!==version||after?.sessionId!==found.sessionId||after.subject!==found.subject||after.address!==found.address||!after.bound||viaPasskey&&(after.passkeysEnabled!==true||found.passkeyRecoveryManagementEnabled===true&&!verifiedSession(after,credentialId,verificationVersion)))throw Error('native-wallet-changed');
    }catch(e){unlocked.close();throw e;}
-   key=unlocked;account=found;const active=found;controller=new AbortController();const signal=controller.signal;touch();
+   key=unlocked;account=after;const active=after;controller=new AbortController();const signal=controller.signal;touch();onAuthenticated(after);
    const managedProof=viaPasskey&&active.passkeyRecoveryManagementEnabled===true?Object.freeze({credentialId,verificationVersion}):{};
    const check=async(identityOnly=false)=>{const found=await checked(v,active,identityOnly);if(viaPasskey&&(found.passkeysEnabled!==true||found.passkeyRecoveryManagementEnabled!==active.passkeyRecoveryManagementEnabled||active.passkeyRecoveryManagementEnabled===true&&!verifiedSession(found,credentialId,verificationVersion))){clear();throw Error('native-passkey-paused');}return found;};
    const signing=async(kind='message')=>{const found=await check();if(found.signingEnabled!==true||found.passkeysEnabled===true&&(!viaPasskey||!verifiedSession(found,credentialId,verificationVersion)||found.passkeyRecoveryReady!==true)||kind==='transaction'&&found.passkeysEnabled===true&&found.transactionsEnabled!==true)throw Error('native-signing-paused');return found;};
@@ -137,7 +138,7 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
    }
    const stpAccess=()=>({owner:active.address,sessionId:active.sessionId,...managedProof,signal,
     check:({prequote=false}={})=>productBinding(false,prequote===true),checkRead:()=>productBinding(true),
-    verify:async p=>{await stpIdentity();if(typeof stpVerify!=='function')throw Error('native-stp-proof-missing');return stpVerify({...p,snapshot:await currentSnapshot()});},
+    verify:async p=>{await stpIdentity();if(typeof stpVerify!=='function')throw Error('native-stp-proof-missing');const verified=await stpVerify(p);await productBinding();return verified;},
     review:verified=>review.transaction({hash:verified.hash,address:active.address,network:'preprod',verified}),
     signConsent:async message=>{await stpIdentity();signal.throwIfAborted();if(globalThis.document?.hidden)throw Error('native-wallet-hidden');return signProof(key,active.address,messageHex(message));},
     sign:async envelope=>{await stpIdentity();signal.throwIfAborted();if(globalThis.document?.hidden)throw Error('native-wallet-hidden');const {unsignedCbor:cbor,txHash:expected}=envelope.quote,{signed,witness}=assembleStpOneKey(cbor,signWitness(key,cbor,expected,false),expected);assertAssembledPreview(cbor,signed,expected);return {hash:expected,witness,signed,witnessDigest:await productDigest(witness),signedDigest:await productDigest(signed)};}
@@ -258,12 +259,12 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
     // A single genuinely restored active passkey may prove identity, but it
     // does NOT enable any other signData, transactions, funding, or recoveryReady.
     signReadOnlyHandoff:async(flow,{publicReadOnly=false}={})=>run(async()=>{
-      const found=await check(),pin=publicReadOnly?publicReadPin:nativePin,flag=publicReadOnly?'publicReadHandoffEnabled':'readHandoffEnabled';
+      const found=await check(true),pin=publicReadOnly?publicReadPin:nativePin,flag=publicReadOnly?'publicReadHandoffEnabled':'readHandoffEnabled';
       if(origin!==nativePin.signer||!viaPasskey||found[flag]!==true||!verifiedSession(found,credentialId,verificationVersion))throw Error('native-handoff-paused');
       const f=readHandoffFlow(flow,clock(),180000),sessionBinding=await handoffSha(handoffSessionInput(f,active,active.address,pin)),credentialBinding=await handoffSha(handoffCredentialInput(f,credentialId,verificationVersion,active.address,pin));
-      await check();const payload=handoffHex(readHandoffMessage(f,active.address,sessionBinding,credentialBinding,clock(),pin,180000));
+      await check(true);const payload=handoffHex(readHandoffMessage(f,active.address,sessionBinding,credentialBinding,clock(),pin,180000));
       const proof=signProof(key,active.address,payload);
-      const after=await check();
+      const after=await check(true);
       if(after[flag]!==true||!verifiedSession(after,credentialId,verificationVersion))throw Error('native-handoff-paused');
       return {...f,address:active.address,credentialId,verificationVersion,sessionBinding,credentialBinding,proof};
     }),

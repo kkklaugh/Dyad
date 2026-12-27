@@ -23,7 +23,7 @@ export function checkStpBinding({identity,scope,scopeDigest,quote,ticket}){
 // policy must subsequently verify body, current authorized terms and UTxOs.
 export function stpQuoteFromBuilder({built,intent,terms,owner}){
  const tx=Serialization.Transaction.fromCbor(built.unsignedCbor),b=tx.body();
- const q={version:stpVersion,network:'preprod',kind:stpKind,action:intent.action,owner,intent,terms,unsignedCbor:built.unsignedCbor,txHash:built.txHash,refs:{normalRefs:b.inputs().values().map(ref).sort(),collateralRefs:[],validFromSlot:b.validityStartInterval()??null,expiresAtSlot:b.ttl()},feeLovelace:String(built.feeLovelace),hybridAddress:rawAddress(built.hybridAddress),outputIndex:intent.action==='join'?built.outputIndex:null,issuedAtSlot:built.expiresAtSlot-120};
+ const q={version:stpVersion,network:'preprod',kind:stpKind,action:intent.action,owner,intent,terms,unsignedCbor:built.unsignedCbor,txHash:built.txHash,refs:{normalRefs:b.inputs().values().map(ref).sort(),collateralRefs:[],validFromSlot:b.validityStartInterval()??null,expiresAtSlot:b.ttl()},feeLovelace:String(built.feeLovelace),hybridAddress:rawAddress(built.hybridAddress),outputIndex:intent.action==='join'?built.outputIndex:null,issuedAtSlot:built.issuedAtSlot??built.expiresAtSlot-120};
  need(built.network==='preprod'&&built.action===intent.action&&built.principalLovelace===intent.principalLovelace&&built.expiresAtSlot===q.refs.expiresAtSlot&&stpQuote(q,intent));
  return q;
 }

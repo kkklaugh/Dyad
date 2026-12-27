@@ -1,6 +1,7 @@
 // Dormant STP receipt-only discriminated wire. No route, signing or submission.
 export const stpVersion='dyad-native-stp-product-v1';
 export const stpKind='stake-to-perk';
+export const stpProductValiditySlots=240;
 export const stpActions=Object.freeze(['join','exit']);
 export const stpHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 export const stpAddress=x=>typeof x==='string'&&/^00[a-f0-9]{112}$/.test(x);
@@ -34,7 +35,7 @@ export const stpId=x=>stpAddress(x?.owner)&&stpHash(x.sessionBinding)&&stpHash(x
 export const stpScopeKeys=Object.freeze([...stpIdentityKeys,'version','network','kind','action','nonce','intentDigest','termsDigest','quoteDigest','txHash','expiresAtSlot','ticketDigest']);
 export function stpScope(x){return stpExact(x,stpScopeKeys)&&stpId(x)&&x.version===stpVersion&&x.network==='preprod'&&x.kind===stpKind&&stpActions.includes(x.action)&&['nonce','intentDigest','termsDigest','quoteDigest','txHash','ticketDigest'].every(k=>stpHash(x[k]))&&Number.isSafeInteger(x.expiresAtSlot)&&x.expiresAtSlot>0;}
 export function stpQuote(q,i){
- return stpExact(q,['version','network','kind','action','owner','intent','terms','unsignedCbor','txHash','refs','feeLovelace','hybridAddress','outputIndex','issuedAtSlot'])&&q.version===stpVersion&&q.network==='preprod'&&q.kind===stpKind&&q.action===i?.action&&stpAddress(q.owner)&&stpIntent(q.intent)&&stpIntent(i)&&stpCanonical(q.intent)===stpCanonical(i)&&!stpSameRole(q.owner,i.merchantAddress)&&stpTerms(q.terms,i)&&hex(q.unsignedCbor)&&stpHash(q.txHash)&&stpRefs(q.refs)&&Number.isSafeInteger(q.issuedAtSlot)&&q.issuedAtSlot>=0&&q.refs.expiresAtSlot-q.issuedAtSlot===120&&(q.refs.validFromSlot===null||q.refs.validFromSlot<=q.issuedAtSlot)&&amount(q.feeLovelace)&&BigInt(q.feeLovelace)>0n&&BigInt(q.feeLovelace)<=1000000n&&q.hybridAddress==='00'+q.owner.slice(2,58)+i.merchantAddress.slice(58)&&(q.action==='join'?stpIndex(q.outputIndex):q.outputIndex===null&&q.refs.normalRefs.length===1&&q.refs.normalRefs[0]===i.position.txHash+'#'+i.position.outputIndex);
+ return stpExact(q,['version','network','kind','action','owner','intent','terms','unsignedCbor','txHash','refs','feeLovelace','hybridAddress','outputIndex','issuedAtSlot'])&&q.version===stpVersion&&q.network==='preprod'&&q.kind===stpKind&&q.action===i?.action&&stpAddress(q.owner)&&stpIntent(q.intent)&&stpIntent(i)&&stpCanonical(q.intent)===stpCanonical(i)&&!stpSameRole(q.owner,i.merchantAddress)&&stpTerms(q.terms,i)&&hex(q.unsignedCbor)&&stpHash(q.txHash)&&stpRefs(q.refs)&&Number.isSafeInteger(q.issuedAtSlot)&&q.issuedAtSlot>=0&&[120,stpProductValiditySlots].includes(q.refs.expiresAtSlot-q.issuedAtSlot)&&(q.refs.validFromSlot===null||q.refs.validFromSlot<=q.issuedAtSlot)&&amount(q.feeLovelace)&&BigInt(q.feeLovelace)>0n&&BigInt(q.feeLovelace)<=1000000n&&q.hybridAddress==='00'+q.owner.slice(2,58)+i.merchantAddress.slice(58)&&(q.action==='join'?stpIndex(q.outputIndex):q.outputIndex===null&&q.refs.normalRefs.length===1&&q.refs.normalRefs[0]===i.position.txHash+'#'+i.position.outputIndex);
 }
 export function stpCanonical(x,depth=0){
  if(depth>=24)throw Error('stp-product-wire-denied');

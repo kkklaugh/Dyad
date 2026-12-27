@@ -144,6 +144,9 @@ const copy = {
   settingNetwork:['目前網路','Network'],
   settingWallet:['錢包管理','Wallet management'],
   settingWalletNote:['同一個錢包可以同時是商家和會員。','One wallet can be both a merchant and a member.'],
+  settingDyadWallet:['Dyad 錢包','Dyad Wallet'],
+  settingDyadWalletNote:['管理通行密鑰、備份與錢包復原。','Manage passkeys, backups and wallet recovery.'],
+  settingDyadWalletOpen:['錢包設定','Wallet settings'],
   manageWallet:['管理錢包','Manage wallet'],
   techIntro:['將付款權與質押權分離，讓會員用未來的質押獎勵換取服務。','Separate payment and staking credentials to access services with future staking rewards.'],
   techPrincipalTitle:['本金自主掌控','Keep control of principal'],
@@ -829,6 +832,8 @@ function renderShell(){
   $('setting-zh').setAttribute('aria-pressed',String(!language));
   $('setting-en').setAttribute('aria-pressed',String(Boolean(language)));
   $('setting-wallet').textContent=t(session.current?'manageWallet':'connect');
+  $('setting-dyad-wallet').hidden=!publicPreprod;
+  $('setting-dyad-wallet-open').disabled=!publicPreprod||!nativeIdentity()||!validPortfolio()||busy||!!typedFallback||walletState==='nativeTxConnecting';
   syncMobileChrome();
 }
 
@@ -1996,6 +2001,11 @@ window.addEventListener('popstate',()=>setView(viewFromUrl(new URL(location.href
 $('setting-zh').onclick=()=>{if(language)$('language').click();};
 $('setting-en').onclick=()=>{if(!language)$('language').click();};
 $('setting-wallet').onclick=()=>$('wallet-toggle').click();
+$('setting-dyad-wallet-open').onclick=()=>{
+ if($('setting-dyad-wallet-open').disabled||!publicPreprod||!nativeIdentity()||!validPortfolio()||busy||typedFallback)return;
+ // Existing standalone signer, no opener, ticket, address or wallet secret.
+ window.open('https://dyad-native-wallet-preprod.vercel.app/wallet','_blank','noopener,noreferrer');
+};
 render();
 if(publicPreprod&&nativeHandoff.pending()){
  const returningGeneration=generation;

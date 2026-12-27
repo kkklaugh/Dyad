@@ -1,5 +1,5 @@
 import {createStpServerClock,nativeWalletApiResponse} from './stp-product-clock.mjs';
-import {stpCapability} from '../../../extras/v2.stp-product-wire.mjs';
+import {stpCapability,stpProductValiditySlots} from '../../../extras/v2.stp-product-wire.mjs';
 import {createStpProductVerifier,stpDigest} from './stp-product-policy.mjs';
 import {productBrowserAuthority} from './v3-pay-product-client.mjs';
 import {productCapability} from '../../../extras/v2.pay-receipt-wire.mjs';
@@ -43,7 +43,7 @@ const handoffRoute=()=>publicHandoff()?'handoff/public/':'handoff/';
 function returnDyad(code){const parent=publicHandoff()?publicReadPin.parent:nativePin.parent;clearHandoff();lock();location.replace(parent+'/v2'+(typeof code==='string'&&/^[a-f0-9]{64}$/.test(code)?'#dyad-native-return='+code:''));}
 async function startGoogle(){
  if(window.opener)throw Error('standalone-sign-in-required');
- if(handoffFlow?.mode==='switch'){const before=await api('session');sessionStorage.setItem(flowPriorKey,before?await handoffSha(before.sessionId):'none');sessionStorage.setItem(flowLoginKey,handoffFlow.state);}
+ if(handoffFlow?.mode==='switch'){const before=await api('session?identity=1');sessionStorage.setItem(flowPriorKey,before?await handoffSha(before.sessionId):'none');sessionStorage.setItem(flowLoginKey,handoffFlow.state);}
  const r=await api('oauth/start',{}),u=new URL(r.url);if(u.origin!=='https://accounts.google.com')throw Error('oauth-origin');
  location.assign(u.href);
 }
@@ -58,7 +58,7 @@ async function completeHandoff(){
  if(r?.ok!==true||r.state!==f.state||!/^[a-f0-9]{64}$/.test(r.code))throw Error('native-handoff-denied');
  await ensureCurrent(v,old);returnDyad(r.code);return true;
 }
-let identity=null,handle=null,envelope=null,version=0,busy=false,pendingUnlock=null,reviewCancel=null,previouslyUnlocked=false;
+let identity=null,handle=null,envelope=null,version=0,busy=false,pendingUnlock=null,reviewCancel=null,previouslyUnlocked=false,providerReadyIdentity=null;
 let passkeys=[],passkeyClient=null,registration=null,passkeyAbort=null,authViaPasskey=false,recoveryTimer=null,passkeyDirectory=null,devicePromptOpen=false,passkeyTimer=null,deferredStatus=null;
 function hideRecovery(){clearTimeout(recoveryTimer);recoveryTimer=null;$('recovery-display').value='';show('advanced-export',false);}
 const clearSecrets=()=>{for(const id of ['phrase','confirm','restore-phrase','pass','pass2','unlock-pass','legacy-pass','legacy-phrase'])$(id).value='';hideRecovery();};
@@ -85,22 +85,33 @@ function review(details,approved){
 }
 const chainFetcher=createNativeChainFetcher({authorization:()=>({address:identity?.address,credentialId:identity?.passkeyVerifiedCredentialId,verificationVersion:identity?.passkeyVerificationVersion})});
 const manualClient=createManualOwnerClient({origin:location.origin,enabled:manualMode&&!handoffFlow});
-const stpLedger=createWalletPreparationLedger(chainFetcher,trustedStpClock.now),stpRead=createNativeStpReads({fetcher:chainFetcher,clock:trustedStpClock.now});
 const browserStpProof=async p=>{
- const owner=p.identity.owner,verifier=createStpProductVerifier({ledger:stpLedger,clock:trustedStpClock.now,merchantLookup:stpRead.merchantLookup,positionLookup:stpRead.positionLookup,
+ const owner=p.identity.owner;
+ // One independent proof owns its own immutable genesis and authenticated
+ // catalog response. Never reuse mutable tip/UTxO/merchant-account data or
+ // the catalog across the later pre-witness proof.
+ const memo=new Map(),proofFetcher=async(url,options)=>{
+  const key=url==='https://preprod.koios.rest/api/v1/genesis'?'genesis':url==='/api/native-wallet/stp-terms'?'terms':null;
+  if(!key)return chainFetcher(url,options);
+  if(!memo.has(key))memo.set(key,chainFetcher(url,options));
+  return (await memo.get(key)).clone();
+ };
+ const stpLedger=createWalletPreparationLedger(proofFetcher,trustedStpClock.now),stpRead=createNativeStpReads({fetcher:proofFetcher,clock:trustedStpClock.now,productValiditySlots:stpProductValiditySlots});
+ const [snapshot]=await Promise.all([nativePreprodChain(proofFetcher,trustedStpClock.now).snapshot(owner),p.quote.intent.action==='join'?proofFetcher('/api/native-wallet/stp-terms'):Promise.resolve()]);
+ const verifier=createStpProductVerifier({ledger:stpLedger,clock:trustedStpClock.now,merchantLookup:stpRead.merchantLookup,positionLookup:stpRead.positionLookup,
   verifyMarker:(_m,a)=>a===owner, // marker already attested by exact same-origin protected signer quote; never accept parent RPC input
-  verifiedHead:async()=>{const [h,r]=await Promise.all([stpLedger.tip(),chainFetcher('https://preprod.koios.rest/api/v1/genesis')]),g=await r.json();if(g.length!==1||String(g[0].networkmagic)!=='1'||g[0].networkid!=='Testnet'||Number(g[0].systemstart)!==1654041600)throw Error('unverified-preprod');return {...h,network:'preprod'};},
+  verifiedHead:async()=>{const [h,r]=await Promise.all([stpLedger.tip(),proofFetcher('https://preprod.koios.rest/api/v1/genesis')]),g=await r.json();if(g.length!==1||String(g[0].networkmagic)!=='1'||g[0].networkid!=='Testnet'||Number(g[0].systemstart)!==1654041600)throw Error('unverified-preprod');return {...h,network:'preprod'};},
   termsLookup:async(i,mark)=>{
    if(i.action==='exit')return {intent:i,activationMode:'none',activationLovelace:'0',catalogRevision:null};
-   const r=await chainFetcher('/api/native-wallet/stp-terms'),d=await r.json(),s=d.listings.filter(x=>x.id===i.shop),o=s[0]?.offers?.filter(x=>x.id===i.tier&&x.enabled===true);
+   const r=await proofFetcher('/api/native-wallet/stp-terms'),d=await r.json(),s=d.listings.filter(x=>x.id===i.shop),o=s[0]?.offers?.filter(x=>x.id===i.tier&&x.enabled===true);
    if(s.length!==1||o?.length!==1||s[0].stakeRecipientAddress!==i.merchantAddress||o[0].lovelace!==i.principalLovelace||s[0].activationFee!==i.activationFee)throw Error('invalid-stp-offer');
    return {intent:i,activationMode:i.activationFee?(mark[8]==='0'?'waived':'charged'):'disabled',activationLovelace:mark[8],catalogRevision:stpDigest(['dyad-native-stp-product-v1','catalog',s[0].id,s[0].stakeRecipientAddress,s[0].name,Boolean(s[0].activationFee),o[0].id,o[0].lovelace,o[0].perks??''])};
-  }});return verifier.verify(p);
+  }});return verifier.verify({...p,snapshot});
 };
 const stpReview=d=>{const ada=v=>v===null?'—':(BigInt(v)/1000000n)+'.'+(BigInt(v)%1000000n).toString().padStart(6,'0')+' tADA';
  return [d.action==='join'?'Stake to Perk · Subscribe':'Stake to Perk · Exit','Cardano Preprod',d.merchantName??d.merchant,'Principal: '+ada(d.principalLovelace),'Activation fee: '+ada(d.activationLovelace),'Network fee: '+ada(d.feeLovelace),...(d.action==='exit'?['Refund: '+ada(d.refundLovelace),'Membership ends after confirmed spend.']:['Access after confirmation if activation conditions hold; otherwise wait for verified stake snapshot.'])].join('\n');};
-const controller=nativeWalletProvider({onLock:expired,manualOwner:manualClient,payProductAuthority:productBrowserAuthority(api),stpProductAuthority:productBrowserAuthority(api,'stp-product'),stpVerify:browserStpProof,
- identity:{current:({identityOnly=false}={})=>api(identityOnly?'session?identity=1':'session'),unlockInput:async()=>{if(!pendingUnlock)throw Error('explicit-unlock-required');const x=pendingUnlock;pendingUnlock=null;return x;}},
+const controller=nativeWalletProvider({onLock:expired,onAuthenticated:value=>{providerReadyIdentity=value;},manualOwner:manualClient,payProductAuthority:productBrowserAuthority(api),stpProductAuthority:productBrowserAuthority(api,'stp-product'),stpVerify:browserStpProof,
+ identity:{current:({identityOnly=false}={})=>api(identityOnly||handoffFlow?'session?identity=1':'session'),unlockInput:async()=>{if(!pendingUnlock)throw Error('explicit-unlock-required');const x=pendingUnlock;pendingUnlock=null;return x;}},
  chain:nativePreprodChain(chainFetcher,trustedStpClock.now),
  policy:nativePolicy({fetcher:chainFetcher,now:trustedStpClock.now,stp:createNativeStpPolicy({...createNativeStpReads({fetcher:chainFetcher,clock:trustedStpClock.now}),ledger:createWalletPreparationLedger(chainFetcher,trustedStpClock.now),clock:trustedStpClock.now})}),
  review:{manualCancel:({owner,network,nonce})=>review({operation:'Cancel quote only if it never reserved. No funds or attempted transactions will be cancelled.',owner,network,nonce},true),manualSelection:({owner,network,intent})=>review({operation:'Authorize an unsigned quote only',owner,network,intent},true),transaction:({verified,address,hash})=>review(verified.display?.kind==='stake-to-perk'?stpReview(verified.display):verified.display,{approved:true,address,hash}),message:({payload})=>review(new TextDecoder().decode(Uint8Array.from(payload.match(/../g),x=>parseInt(x,16))),true)},
@@ -118,13 +129,19 @@ const publicTransactionRpc=nativeRpc({pin:publicReadPin,typedOnly:true,getApi:()
  stpProduct:()=>authViaPasskey&&identity?.passkeySessionVerified===true&&stpCapability(identity?.nativeStpProduct)?identity.nativeStpProduct:null,lock,
  onPhase:phase=>{
   const text={connected:'Connected to Dyad. Review your requested subscription securely here.','receipt-check':'Checking previous transactions...','product-review-preparing':'Verifying the selected subscription and chain data. Please keep this window open.','product-unavailable':'Your wallet is verified, but this subscription is temporarily unavailable. Return to Dyad.'};
+  // Only a successfully authenticated, exact-origin public transaction
+  // channel switches to signing-only. Standalone management and first
+  // enrollment/recovery retain their existing wallet sections.
+  if(phase==='connected'){
+   render();show('logout',false);
+  }
   if(text[phase])status(text[phase]);
  }});
 const storageKey=s=>'dyad-native-v1:'+s;
 function readBackup(s){try{return JSON.parse(localStorage.getItem(storageKey(s)));}catch{return null;}}
 function saveBackup(s,v){localStorage.setItem(storageKey(s),JSON.stringify(v));}
 async function ensureCurrent(v,old){
- const current=await api('session');
+ const current=await api(manualMode?'session':'session?identity=1');
  if(v!==version||!current||current.subject!==old.subject||current.sessionId!==old.sessionId)throw Error('identity-changed');
  return current;
 }
@@ -198,7 +215,7 @@ async function start(){
  lock();const v=version;
  try{
   if(handoffFlow){const checked=await api(handoffRoute()+'start-check',readHandoffFlow(handoffFlow,Date.now(),180000));if(checked?.ok!==true||checked.state!==handoffFlow.state||checked.preflight!==true||checked.enabled!==true)throw Error('native-handoff-denied');}
-  identity=await api('session');passkeys=[];passkeyDirectory=null;passkeyClient=null;envelope=null;
+  identity=await api('session?identity=1');passkeys=[];passkeyDirectory=null;passkeyClient=null;envelope=null;
   if(v!==version||document.hidden)return;
   show('logout',!!identity);show('return-dyad',!!handoffFlow);
   if(handoffFlow?.mode==='switch'){
@@ -570,11 +587,15 @@ async function unlockPasskeyForUi(){
  let supplied;
  try{
   supplied=await passkeyClient.unlock({id,identity:old,current,signal});
-  await current();pendingUnlock={...supplied,passkey:true};
+  await current();pendingUnlock={...supplied,passkey:true};providerReadyIdentity=null;
   const unlocked=await controller.provider.enable();
-  const after=await current();if(!after.bound||after.address!==old.address)throw Error('wrong-account-wallet');
-  identity=after;handle=unlocked;if(after.passkeyRecoveryManagementEnabled===true){await readPasskeys(after);await current();}showReady(old,true);if(handoffFlow&&!await completeHandoff())throw Error('native-handoff-denied');
- }catch(e){controller.lock();throw e;}finally{pendingUnlock=null;supplied?.prf.fill(0);}
+  const after=await current(),ready=providerReadyIdentity;providerReadyIdentity=null;
+  if(!after.bound||after.address!==old.address||!ready||ready.subject!==after.subject||ready.sessionId!==after.sessionId||ready.address!==after.address||ready.passkeyVerificationVersion!==after.passkeyVerificationVersion)throw Error('wrong-account-wallet');
+  // One actual full capability read belongs to this exact freshly verified
+  // handle; subsequent identity-only checks cannot erase that capability.
+  // A typed operation still obtains fresh capability before any action.
+  identity={...ready,...after};handle=unlocked;if(after.passkeyRecoveryManagementEnabled===true){await readPasskeys(after);await current();}showReady(old,true);if(handoffFlow&&!await completeHandoff())throw Error('native-handoff-denied');
+ }catch(e){controller.lock();throw e;}finally{pendingUnlock=null;providerReadyIdentity=null;supplied?.prf.fill(0);}
 }
 $('unlock-passkey').onclick=()=>run(unlockPasskeyForUi);
 $('show-recovery').onclick=()=>run(async()=>{

@@ -65,3 +65,37 @@ button.secondary:is(:hover,:focus-visible):not(:disabled),.secondary:is(:hover,:
 .setup button:disabled,.directory button:disabled,#connect:disabled,#beginDemo:disabled{
   color:#4d5c53;background:#e8ede8;border-color:transparent
 }
+
+/* Desktop V2: align the current workspace title with the brand and wallet
+   in the top bar. Keep the left navigation and the mobile title host intact. */
+@media(min-width:1000px) and (min-height:650px){
+  body.v2-shell{
+    position:relative;
+    --desktop-title-row-height:70px;
+  }
+  body.v2-shell>header nav{
+    min-height:var(--desktop-title-row-height);
+  }
+  body.v2-shell #page-title-home:not([hidden]){
+    position:absolute;
+    inset-block-start:0;
+    inset-inline-start:var(--shell-sidebar);
+    inset-inline-end:calc(var(--shell-space) + 17rem);
+    min-height:var(--desktop-title-row-height);
+    z-index:21;
+    display:flex;
+    align-items:center;
+    margin:0;
+    padding:0;
+  }
+  body.v2-shell #page-title-home #page-title-row{
+    max-width:100%;
+    min-width:0;
+  }
+  body.v2-shell #page-title-home #shell-title{
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+}
