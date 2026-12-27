@@ -26,10 +26,18 @@ async function boundedRows(res,max){
  finally{reader.releaseLock();}
 }
 export function createNativeOwnerTerminal({fetcher=fetch,now=Date.now}={}){
+ let genesisPromise=null;
  async function query(path,body,max){
   need(['genesis','tip','tx_info','utxo_info'].includes(path));
   const res=await fetcher(base+path,{method:body?'POST':'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000),headers:{accept:'application/json',...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   return boundedRows(res,max);
+ }
+ async function readGenesis(){
+  if(!genesisPromise)genesisPromise=query('genesis',null,1).then(g=>{
+   need(g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+   return g;
+  }).catch(e=>{genesisPromise=null;throw e;});
+  return genesisPromise;
  }
  async function tip(){const rows=await query('tip',null,1),x=rows[0];need(rows.length===1&&int(x.block_no)&&int(x.abs_slot)&&int(x.block_time)&&now()/1000-x.block_time>=-10&&now()/1000-x.block_time<=120);return {height:x.block_no,slot:x.abs_slot};}
  const txInfo=ids=>query('tx_info',{_tx_hashes:ids,_inputs:true,_assets:true,_scripts:true,_metadata:true,_withdrawals:true,_certs:true,_governance:true},ids.length);
@@ -61,15 +69,16 @@ export function createNativeOwnerTerminal({fetcher=fetch,now=Date.now}={}){
  return async row=>{
   try{
    need(hash(row?.txHash)&&validNativeInputScope(row));
-   const g=await query('genesis',null,1);need(g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+   await readGenesis();
    const head=await tip(),first=await txInfo([row.txHash]);need(first.length<=1);
    if(first.length){
     const state=inclusion(first[0],head,row);if(!state)return null;
-    if(state==='confirmed-invalid')need(await unspent(row.collateralRefs,true));
+    if(state==='confirmed')return {state,txHash:row.txHash,verified:true,observedAtSlot:head.slot,block:first[0].block_height,confirmedDepth:head.height-first[0].block_height,collateralSpent:false};
+    need(await unspent(row.collateralRefs,true));
     const fresh=await tip();need(fresh.height>=head.height&&fresh.slot>=head.slot);
     const second=await txInfo([row.txHash]);need(second.length===1&&inclusion(second[0],fresh,row)===state&&second[0].block_height===first[0].block_height&&second[0].absolute_slot===first[0].absolute_slot);
-    if(state==='confirmed-invalid')need(await unspent(row.collateralRefs,true));
-    return {state,txHash:row.txHash,verified:true,observedAtSlot:fresh.slot,block:second[0].block_height,confirmedDepth:fresh.height-second[0].block_height,collateralSpent:state==='confirmed-invalid'};
+    need(await unspent(row.collateralRefs,true));
+    return {state,txHash:row.txHash,verified:true,observedAtSlot:fresh.slot,block:second[0].block_height,confirmedDepth:fresh.height-second[0].block_height,collateralSpent:true};
    }
    if(head.slot<=row.expiresAtSlot+120)return null;
    const refs=[...row.normalRefs,...row.collateralRefs];await sourceExistence(refs,head);need(await unspent(refs,false));

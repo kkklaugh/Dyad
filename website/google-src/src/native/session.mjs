@@ -145,17 +145,19 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
    });
    return {
     ...(stpProduct?{
-     executeStpProduct:(intent,owner)=>run(async()=>{const s=await stpIdentity(false,{allowHidden:true});if(owner!==active.address||!stpSelection(intent))throw Error('wrong-wallet');return stpProduct.execute(intent,s.nativeStpProduct,stpAccess());}),
+     executeStpProduct:(intent,owner)=>run(async()=>{touch();const s=await stpIdentity(false,{allowHidden:true});if(owner!==active.address||!stpSelection(intent))throw Error('wrong-wallet');return stpProduct.execute(intent,s.nativeStpProduct,stpAccess());}),
      stpProductPending:()=>run(async()=>{await stpIdentity(true,{allowHidden:true});return stpProduct.pending(stpAccess());}),
      stpProductStatus:query=>run(async()=>{const s=await stpIdentity(true,{allowHidden:true});if(!stpStatusQuery(query))throw Error('wrong-wallet');return stpProduct.status(query,s.nativeStpProduct,stpAccess());})
     }:{}),
     ...(payProduct?{
      quotePayProduct:(intent,owner)=>run(async()=>{
+      touch();
       const cap=await productSession();
       if(owner!==active.address)throw Error('wallet-changed');
       return await payProduct.quote(intent,cap,productAccess());
      }),
      executePayProduct:envelope=>run(async()=>{
+      touch();
       const cap=await productSession();
       if(!payProductEnvelope(envelope,cap,active.address))throw Error('unsupported-wallet-operation');
       return await payProduct.execute(envelope,cap,productAccess());

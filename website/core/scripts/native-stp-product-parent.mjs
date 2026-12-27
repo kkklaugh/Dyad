@@ -27,8 +27,8 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
  const usable=async(state,member,k,tx)=>!nativeProductBlocks(state,k,tx)&&!preparationFence(state,member)&&!await legacyPending(state,member)&&!(state.nativeManualIntents??[]).some(r=>r.ownerKey===k&&manualPending.has(r.phase));
  async function commit(c,next,old,g){
   need(validStpProductRow(next));const state={...c.state,nativeProductIntents:old?rows(c).map(r=>r===old?next:r):[...rows(c),next]};
-  need(validNativeProductRows(state));await g();need((await current()).version===c.version);await g();
-  need(await write(c.version,state)===true);await g();need(rows(await current()).some(r=>same(r,next)));
+  need(validNativeProductRows(state));await g();
+  need(await write(c.version,state)===true);
  }
  const link=(q,x,nonce,ticket)=>({...select(x,stpIdentityKeys),version:stpVersion,network:'preprod',kind:stpKind,action:q.action,nonce,intentDigest:digest(q.intent),termsDigest:digest(q.terms),quoteDigest:digest(q),txHash:q.txHash,expiresAtSlot:q.refs.expiresAtSlot,ticketDigest:sha(ticket)});
  const wall=()=>Math.floor(clock()/1000)-1655683200;
@@ -41,11 +41,11 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
   need(r?.kind===stpKind&&r.ownerDigest===sha(x.owner)&&r.ownerKey===k&&r.release===s.release&&r.nonce===s.nonce&&r.scopeDigest===x.scopeDigest&&r.ticketDigest===s.ticketDigest&&same(r.refs,q.refs)&&r.action===q.action&&(phase==='ticket'?r.phase==='quoted'||pending.has(r.phase):phase.startsWith('attempt')?pending.has(r.phase):r.phase==='quoted'));
   need(await usable(c.state,member,k,s.txHash));time(q);
   let checked=null;
-  if(phase!=='ticket'){
+  if(phase!=='ticket'&&phase!=='attempt-check'){
    checked=await verifyFresh({state:c.state,identity:select(x,stpIdentityKeys),scope:s,scopeDigest:x.scopeDigest,quote:q,ticket:x.ticket});
    need(checked?.txHash===q.txHash&&same(checked.refs,q.refs)&&checked.display?.kind===stpKind);
   }
-  await g();await funded(x,q.action);time(q);need((await current()).version===c.version);return {r,c,q,checked,member,k};
+  await g();time(q);return {r,c,q,checked,member,k};
  }
  return async(phase,x,g)=>{
   need(stpId(x)&&typeof g==='function');await g();
@@ -84,8 +84,8 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
    need(stpExact(x,[...stpIdentityKeys,'scope','scopeDigest','ticket',...attempt])&&stpAttemptReceipt(select(x,['scopeDigest',...attempt])));
    const {r,c,q}=await validate(x,g,phase);need(r.reservationId===x.reservationId&&r.consentDigest===x.consentDigest);
    if(phase==='attempt'){need(r.phase==='reserved');await commit(c,{...r,phase:'attempted',...select(x,attempt)},r,async()=>{await g();await funded(x,q.action);time(q);});}
-   else need(r.phase==='attempted'&&attempt.every(k=>x[k]===r[k])&&(await current()).version===c.version);
-   await g();await funded(x,q.action);time(q);const again=await current(),last=rows(again).find(y=>y.txHash===r.txHash);need(last?.phase==='attempted'&&last.scopeDigest===x.scopeDigest&&attempt.every(k=>last[k]===x[k])&&await usable(again.state,walletIdentity(x.owner),r.ownerKey,r.txHash)&&(phase==='attempt'||again.version===c.version));return result(x,'attempted',attempt);
+   else need(r.phase==='attempted'&&attempt.every(k=>x[k]===r[k]));
+   await g();return result(x,'attempted',attempt);
   }
   need(phase==='status'&&stpExact(x,[...stpIdentityKeys,'query'])&&isQuery(x.query));await funded(x,x.query.action,true);
   const q=x.query,c=await current(),{k}=key(x),r=rows(c).find(y=>y.txHash===q.txHash);
