@@ -615,7 +615,7 @@ function requireTransactionWallet(){
 }
 function renderNativeRead(){
   const read=nativeReadOnly(),loading=walletState==='nativeSameTabReturning',failed=['nativeSameTabFailed','nativeSameTabExpired'].includes(walletState);
-  const banner=$('native-read-banner');banner.hidden=!(read||loading||failed);
+  const banner=$('native-read-banner');banner.hidden=!(loading||failed);
   $('native-read-title').textContent=t(read?'nativeReadTitle':loading?'nativeSameTabReturning':'nativeSameTabFailedTitle');
   $('native-read-copy').textContent=read?t('nativeReadNote'):failed?t(walletState):'';
   const action=$('native-read-action');action.hidden=loading||!(read||failed)||read&&(nativeHandoff.productReady('stake')||nativeHandoff.productReady('pay'));

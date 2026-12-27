@@ -153,7 +153,12 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
   },
   async merchantTerms(address,state){
    const c=await current();need(c&&c.mode!=='off'&&stpAddress(address)&&sha(address)===c.ownerDigest&&state?.recoveryReady&&state?.passkeySessionVerified);
-   const t=await transport.terms(),fresh=await current();need(fresh&&fresh.stpEntry.digest===c.stpEntry.digest&&fresh.pair.digest===c.pair.digest);return t;
+   const t=await transport.terms();need(!!config(env,c.pair,clock,true)&&c.stpEntry.manifest.expiresAt>clock());return t;
+  },
+  async tryMerchantTerms(address,state){
+   if(!state?.recoveryReady||!state?.passkeySessionVerified||!stpAddress(address)||sha(address)!==env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST)return null;
+   const c=await current();if(!c||c.mode==='off'||sha(address)!==c.ownerDigest)return null;
+   const t=await transport.terms();need(!!config(env,c.pair,clock,true)&&c.stpEntry.manifest.expiresAt>clock());return t;
   },
   async request(action,x,{session,address,signal}){
    need(stpAddress(address)&&sha(address)===env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST);
@@ -166,8 +171,9 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
    const bind=cfg=>createHmac('sha256',Buffer.from(cfg.key,'hex')).update(productCanonical([stpVersion,session.sessionId,address,id.credentialId,id.verificationVersion,cfg.release])).digest('hex');
    const auth=async(a,read=reading)=>{
     need(a.owner===address&&a.credentialId===id.credentialId&&a.verificationVersion===id.verificationVersion&&await (read?readCurrent:writeCurrent)(session,actor));
-    signal?.throwIfAborted();const state=await current();need(state&&state.key===c.key&&state.release===c.release&&state.stpEntry.digest===c.stpEntry.digest&&state.pair.digest===c.pair.digest&&(read||state.mode===c.mode&&state.mode!=='off'));
-    return {...actor,sessionId:session.sessionId,network:'preprod',sessionBinding:bind(state),stageProductOnly:true,passkeyVerified:true,recoveryReady:!read,capability:state.capability};
+    signal?.throwIfAborted();
+    need(!!config(env,c.pair,clock,true)&&c.stpEntry.manifest.expiresAt>clock()&&(read||c.mode!=='off'));
+    return {...actor,sessionId:session.sessionId,network:'preprod',sessionBinding:bind(c),stageProductOnly:true,passkeyVerified:true,recoveryReady:!read,capability:c.capability};
    };
    if(action==='pending'){need(stpExact(x,['owner','credentialId','verificationVersion']));await auth(x,true);return journal.pending();}
    if(action==='currentRead'){need(stpExact(x,['owner','credentialId','verificationVersion']));const s=await auth(x,true);return {sessionId:s.sessionId,sessionBinding:s.sessionBinding};}
@@ -175,8 +181,12 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
    const requestIdentity={...actor,sessionBinding:bind(c),release:c.release};
    const send=productTransport({...c,assertCurrent:async(phase,p)=>{const s=await auth(actor,phase==='stp-status');return productIdentityKeys.every(k=>identity(s)[k]===p[k]);}},{clock});
    const sendPrivate=(phase,p,opt)=>send('stp-'+phase,{...p,...requestIdentity},opt);
-   const readTerms=async()=>{
-    const before=await auth(actor,false),t=await transport.terms();const after=await auth(actor,false);need(sameCapability(before,after));return t;
+   let termsMemo=null;
+   const readTerms=()=>{
+    if(!termsMemo)termsMemo=(async()=>{
+     const before=await auth(actor,false),t=await transport.terms();const after=await auth(actor,false);need(sameCapability(before,after));return t;
+    })();
+    return termsMemo;
    };
    const sameCapability=(a,b)=>productCanonical(a.capability)===productCanonical(b.capability)&&a.sessionBinding===b.sessionBinding;
    if(action==='resolve'){
@@ -194,10 +204,13 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
     quote:(p,o)=>sendPrivate('quote',p,o),ticket:(p,o)=>sendPrivate('ticket',p,o),challenge:(p,o)=>sendPrivate('challenge',p,o),reserve:(p,o)=>sendPrivate('reserve',p,o),attempt:(p,o)=>sendPrivate('attempt',p,o),attemptCheck:(p,o)=>sendPrivate('attempt-check',p,o),status:(p,o)=>sendPrivate('status',p,o)
    },ledger:{
     async verify({scope,scopeDigest,envelope,markerAttested},opt){
-     let termsMemo=null;const proofTerms=()=>termsMemo??(termsMemo=readTerms());
+     const proofTerms=()=>readTerms();
+     let genesisMemo=null;
      const q=envelope.quote,reads=createNativeStpReads({clock,productValiditySlots:stpProductValiditySlots,fetcher:async(url,opts)=>{
       if(url==='/api/native-wallet/stp-terms')return Response.json(await proofTerms());
-      const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));return fetcher(url,opts);
+      const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));
+      if(url==='https://preprod.koios.rest/api/v1/genesis'){if(!genesisMemo)genesisMemo=fetcher(url,opts);return (await genesisMemo).clone();}
+      return fetcher(url,opts);
      }});
      const verifier=createStpProductVerifier({ledger,clock,verifiedHead:()=>provider.verifiedHead(opt),merchantLookup:reads.merchantLookup,positionLookup:reads.positionLookup,verifyMarker:async(_mark,owner)=>markerAttested===true&&owner===address,
       termsLookup:async(i,mark)=>{

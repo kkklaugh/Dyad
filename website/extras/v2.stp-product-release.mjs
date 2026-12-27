@@ -33,13 +33,13 @@ export function createStpReleaseReader({role,env,origin,readVerifiedPair,readEnv
  let observed=null;
  async function read(){
   try{
-   const pair=await readVerifiedPair(),e=await readEnvelope(),m=e?.manifest;
+   const [pair,e]=await Promise.all([readVerifiedPair(),readEnvelope()]),m=e?.manifest;
    need(pair?.manifest&&stpHash(pair.digest)&&productReleaseSelf(pair.manifest,role,env,origin)&&validStpReleaseEnvelope(e)&&m.pair===stpPair(pair.manifest)&&verify(null,stpReleaseBytes(m),key,Buffer.from(e.signature,'hex')));
    const fresh=()=>m.issuedAt<=clock()+1000&&m.expiresAt>clock()&&pair.manifest.issuedAt<=clock()+1000&&pair.manifest.expiresAt>clock();
    need(fresh());const floor=stpReleaseFloor(e);
    need(nextStpReleaseFloor(observed,floor)&&await admitFloor(floor)===true&&fresh()&&nextStpReleaseFloor(observed,floor));
-   const again=await readVerifiedPair();need(again?.digest===pair.digest&&fresh());observed=floor;
-   return Object.freeze({manifest:Object.freeze({...m,actions:Object.freeze([...m.actions])}),signature:e.signature,digest:floor.digest,pairDigest:pair.digest,pair:again});
+   observed=floor;
+   return Object.freeze({manifest:Object.freeze({...m,actions:Object.freeze([...m.actions])}),signature:e.signature,digest:floor.digest,pairDigest:pair.digest,pair});
   }catch{return null;}
  }
  return Object.freeze({read,async assert(previous,permission){

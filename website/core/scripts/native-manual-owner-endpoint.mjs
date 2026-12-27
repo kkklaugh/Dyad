@@ -19,9 +19,35 @@ async function boundedJson(body,max){
 }
 // Independent Vercel RS256/JWKS validation. The platform trusted-source
 // admission alone is NEVER accepted. No request-derived discovery/JWKS URL.
+const jwksCache=new WeakMap(),jwksTtlMs=300000;
 export function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now,audience=nativeManualAudience}){
  if(!audience||!pin||!slug(pin.ownerSlug)||pin.signerProjectId!==signerProjectId||pin.audience!==audience||!deployment(pin.signerDeploymentId))return null;
  const issuer='https://oidc.vercel.com/'+pin.ownerSlug,jwks=issuer+'/.well-known/jwks';
+ const getCacheMap=()=>{
+  let map=jwksCache.get(fetcher);
+  if(!map){map=new Map();jwksCache.set(fetcher,map);}
+  return map;
+ };
+ const loadKeys=async(forceRefresh=false)=>{
+  const map=getCacheMap(),cached=map.get(jwks),t=now();
+  if(!forceRefresh&&cached&&t>=cached.fetchedAt&&t-cached.fetchedAt<jwksTtlMs)return {keys:cached.keys,fromCache:true};
+  const res=await fetcher(jwks,{method:'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000),headers:{accept:'application/json'}});
+  need(res.ok&&/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')??''));
+  const keys=await boundedJson(res.body,65536);need(Array.isArray(keys?.keys)&&keys.keys.length>0&&keys.keys.length<=16);
+  if(!map.has(jwks)&&map.size>=8)map.delete(map.keys().next().value);
+  map.set(jwks,{fetchedAt:now(),keys:keys.keys});
+  return {keys:keys.keys,fromCache:false};
+ };
+ const verifyWithKeys=(keys,kid,parts,sig)=>{
+  try{
+   const matched=keys.filter(k=>k?.kid===kid);if(matched.length!==1)return false;
+   const jwk=matched[0];
+   if(jwk.kty!=='RSA'||(jwk.use!==undefined&&jwk.use!=='sig')||(jwk.alg!==undefined&&jwk.alg!=='RS256')||typeof jwk.n!=='string'||typeof jwk.e!=='string'||Object.hasOwn(jwk,'d'))return false;
+   const key=createPublicKey({key:jwk,format:'jwk'});
+   if(key.asymmetricKeyType!=='rsa'||key.asymmetricKeyDetails.modulusLength<2048||key.asymmetricKeyDetails.modulusLength>4096)return false;
+   return verifyRSA('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,sig);
+  }catch{return false;}
+ };
  return async token=>{
   try{
    need(typeof token==='string'&&token.length<=16384);
@@ -33,13 +59,10 @@ export function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now,au
    // Require a fresh exchange and both lifetimes within the documented 2h.
    const validTime=()=>{const n=Math.floor(now()/1000),int=v=>Number.isSafeInteger(v)&&v>=0;return int(claims.iat)&&int(claims.nbf)&&int(claims.exp)&&claims.iat<=n+5&&claims.nbf<=n+5&&n-claims.iat<=60&&claims.exp>n&&claims.exp>claims.iat&&claims.exp>claims.nbf&&claims.nbf<=claims.iat+5&&claims.exp-claims.iat<=7200&&claims.exp-claims.nbf<=7200;};
    need(claims&&validTime()&&claims.iss===issuer&&claims.aud===pin.audience&&claims.sub==='owner:'+pin.ownerSlug+':project:'+pin.signerProjectSlug+':environment:production'&&claims.owner===pin.ownerSlug&&claims.owner_id===pin.ownerId&&claims.project===pin.signerProjectSlug&&claims.project_id===pin.signerProjectId&&claims.deployment_id===pin.signerDeploymentId&&claims.environment==='production'&&!Object.hasOwn(claims,'user_id')&&!Object.hasOwn(claims,'custom_environment_id'));
-   const res=await fetcher(jwks,{method:'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000),headers:{accept:'application/json'}});
-   need(res.ok&&/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')??''));
-   const keys=await boundedJson(res.body,65536);need(Array.isArray(keys?.keys)&&keys.keys.length>0&&keys.keys.length<=16);
-   const matched=keys.keys.filter(k=>k?.kid===header.kid);need(matched.length===1);
-   const jwk=matched[0];need(jwk.kty==='RSA'&&(jwk.use===undefined||jwk.use==='sig')&&(jwk.alg===undefined||jwk.alg==='RS256')&&typeof jwk.n==='string'&&typeof jwk.e==='string'&&!Object.hasOwn(jwk,'d'));
-   const key=createPublicKey({key:jwk,format:'jwk'});need(key.asymmetricKeyType==='rsa'&&key.asymmetricKeyDetails.modulusLength>=2048&&key.asymmetricKeyDetails.modulusLength<=4096);
-   return validTime()&&verifyRSA('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,c)?validTime:false;
+   let {keys,fromCache}=await loadKeys(false);
+   let ok=verifyWithKeys(keys,header.kid,parts,c);
+   if(!ok&&fromCache){({keys}=await loadKeys(true));ok=verifyWithKeys(keys,header.kid,parts,c);}
+   return validTime()&&ok?validTime:false;
   }catch{return false;}
  };
 }

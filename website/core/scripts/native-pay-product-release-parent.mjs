@@ -211,11 +211,11 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
    const config=productTransportConfig(env,'parent',record.manifest);need(config);
    const verifyJwt=createManualSignerJwtVerifier({pin:{...config.pin,audience:productReleaseReadAudience},fetcher,now:clock,audience:productReleaseReadAudience});
    const still=await verifyJwt?.(req.headers.get(productReleaseReadHeader));need(typeof still==='function');
-   need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=5000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
-   need(still()&&clock()-x.issuedAt<=5000);
+   need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=15000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
+   need(still()&&clock()-x.issuedAt<=15000);
    const latest=await authoritySnapshot(stp||identityOnly);
    need(latest?.pair.digest===record.digest&&(!identityOnly||latest.stake?.manifest.status));
-   const target=stp?latest.stake:latest.pair;need(target&&(!stp||target.digest===admitted.stake?.digest&&target.pairDigest===record.digest)&&still()&&clock()-x.issuedAt<=5000);
+   const target=stp?latest.stake:latest.pair;need(target&&(!stp||target.digest===admitted.stake?.digest&&target.pairDigest===record.digest)&&still()&&clock()-x.issuedAt<=15000);
    const reply={version:x.version,issuedAt:clock(),nonce:x.nonce,envelope:{manifest:target.manifest,signature:target.signature}};
    return Response.json({...reply,mac:getMac(config.key,(stp?stpReleaseReplyBytes:productReleaseReplyBytes)(reply))},{headers});
   }catch{return Response.json({code:'product-release-denied'},{status:403,headers});}

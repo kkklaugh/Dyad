@@ -131,23 +131,23 @@ export function nativeWalletProvider({identity,chain,review,policy,journal,manua
    }
    async function productReadSession(){const s=await check();if(globalThis.document?.hidden||!payProduct||!viaPasskey||!managedProof.credentialId||s.nativePayProductStatusEnabled!==true)throw Error('native-pay-product-paused');return s;}
    async function productSession(){return (await productIdentity()).nativePayProduct;}
-   async function stpIdentity(readOnly=false){
+   async function stpIdentity(readOnly=false,{allowHidden=false}={}){
     const s=await check();
-    if(globalThis.document?.hidden||!stpProduct||!viaPasskey||!managedProof.credentialId||s.nativeStpProductStatusEnabled!==true||!stpCapability(s.nativeStpProduct)||!readOnly&&(s.nativeStpProductWriteEnabled!==true||s.passkeyRecoveryReady!==true))throw Error('native-stp-product-paused');
+    if((!allowHidden&&globalThis.document?.hidden)||!stpProduct||!viaPasskey||!managedProof.credentialId||s.nativeStpProductStatusEnabled!==true||!stpCapability(s.nativeStpProduct)||!readOnly&&(s.nativeStpProductWriteEnabled!==true||s.passkeyRecoveryReady!==true))throw Error('native-stp-product-paused');
     return s;
    }
    const stpAccess=()=>({owner:active.address,sessionId:active.sessionId,...managedProof,signal,
-    check:({prequote=false}={})=>productBinding(false,prequote===true),checkRead:()=>productBinding(true),
-    verify:async p=>{await stpIdentity();if(typeof stpVerify!=='function')throw Error('native-stp-proof-missing');const verified=await stpVerify(p);await productBinding();return verified;},
+    check:({prequote=false}={})=>productBinding(false,prequote===true),checkRead:()=>productBinding(true,true),
+    verify:async p=>{await productBinding(false,false);if(typeof stpVerify!=='function')throw Error('native-stp-proof-missing');const verified=await stpVerify(p);signal.throwIfAborted();if(globalThis.document?.hidden)throw Error('native-wallet-identity-hidden');return verified;},
     review:verified=>review.transaction({hash:verified.hash,address:active.address,network:'preprod',verified}),
     signConsent:async message=>{await stpIdentity();signal.throwIfAborted();if(globalThis.document?.hidden)throw Error('native-wallet-hidden');return signProof(key,active.address,messageHex(message));},
     sign:async envelope=>{await stpIdentity();signal.throwIfAborted();if(globalThis.document?.hidden)throw Error('native-wallet-hidden');const {unsignedCbor:cbor,txHash:expected}=envelope.quote,{signed,witness}=assembleStpOneKey(cbor,signWitness(key,cbor,expected,false),expected);assertAssembledPreview(cbor,signed,expected);return {hash:expected,witness,signed,witnessDigest:await productDigest(witness),signedDigest:await productDigest(signed)};}
    });
    return {
     ...(stpProduct?{
-     executeStpProduct:(intent,owner)=>run(async()=>{const s=await stpIdentity();if(owner!==active.address||!stpSelection(intent))throw Error('wrong-wallet');return stpProduct.execute(intent,s.nativeStpProduct,stpAccess());}),
-     stpProductPending:()=>run(async()=>{await stpIdentity(true);return stpProduct.pending(stpAccess());}),
-     stpProductStatus:query=>run(async()=>{const s=await stpIdentity(true);if(!stpStatusQuery(query))throw Error('wrong-wallet');return stpProduct.status(query,s.nativeStpProduct,stpAccess());})
+     executeStpProduct:(intent,owner)=>run(async()=>{const s=await stpIdentity(false,{allowHidden:true});if(owner!==active.address||!stpSelection(intent))throw Error('wrong-wallet');return stpProduct.execute(intent,s.nativeStpProduct,stpAccess());}),
+     stpProductPending:()=>run(async()=>{await stpIdentity(true,{allowHidden:true});return stpProduct.pending(stpAccess());}),
+     stpProductStatus:query=>run(async()=>{const s=await stpIdentity(true,{allowHidden:true});if(!stpStatusQuery(query))throw Error('wrong-wallet');return stpProduct.status(query,s.nativeStpProduct,stpAccess());})
     }:{}),
     ...(payProduct?{
      quotePayProduct:(intent,owner)=>run(async()=>{

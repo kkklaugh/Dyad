@@ -11,10 +11,19 @@ const need=x=>{if(!x)throw Error('native-stp-product-parent-runtime-denied');};
 const base='https://preprod.koios.rest/api/v1/';
 export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=Date.now}={}){
  if(!chain||![chain.join,chain.exit,chain.registered,chain.hasPosition].every(f=>typeof f==='function'))return null;
- const ledger=createWalletPreparationLedger(fetcher,clock),snapshot=createNativeHandoffSnapshot(fetcher,clock,{parallel:true}),verifyMarker=stpMarkerVerifier(secret);
+ let genesisPromise=null;
+ const readGenesis=()=>{
+  if(!genesisPromise)genesisPromise=(async()=>{
+   const r=await fetcher(base+'genesis',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)});
+   need(r.ok);const g=await r.json();need(Array.isArray(g)&&g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+   return g;
+  })().catch(e=>{genesisPromise=null;throw e;});
+  return genesisPromise;
+ };
+ const genesisFetcher=async(url,opt)=>url===base+'genesis'?Response.json(await readGenesis()):fetcher(url,opt);
+ const ledger=createWalletPreparationLedger(fetcher,clock),snapshot=createNativeHandoffSnapshot(genesisFetcher,clock,{parallel:true}),verifyMarker=stpMarkerVerifier(secret);
  const verifiedHead=async()=>{
-  const [r,h]=await Promise.all([fetcher(base+'genesis',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)}),ledger.tip()]);
-  need(r.ok);const g=await r.json();need(g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+  const [,h]=await Promise.all([readGenesis(),ledger.tip()]);
   return {...h,network:'preprod'};
  };
  const joinAvailable=async(i,owner)=>{
@@ -39,6 +48,7 @@ export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=D
   const i=quote.intent;
   const reads=createNativeStpReads({clock,productValiditySlots:stpProductValiditySlots,fetcher:async(url,opt)=>{
    if(url==='/api/native-wallet/stp-terms')return Response.json({listings:state.shops.filter(s=>s.public===true).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:s.offers.filter(x=>x.enabled!==false).map(x=>({id:x.id,perks:x.perks,enabled:true,lovelace:stakeLovelace(x)}))}))});
+   if(url===base+'genesis')return Response.json(await readGenesis());
    const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));return fetcher(url,opt);
   }});
   const verify=createStpProductVerifier({ledger,verifiedHead,clock,verifyMarker,merchantLookup:reads.merchantLookup,positionLookup:reads.positionLookup,

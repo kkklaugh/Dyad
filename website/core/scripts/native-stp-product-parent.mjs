@@ -40,8 +40,11 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
   const {member,k}=key(x),c=await current(),r=rows(c).find(y=>y.txHash===s.txHash);
   need(r?.kind===stpKind&&r.ownerDigest===sha(x.owner)&&r.ownerKey===k&&r.release===s.release&&r.nonce===s.nonce&&r.scopeDigest===x.scopeDigest&&r.ticketDigest===s.ticketDigest&&same(r.refs,q.refs)&&r.action===q.action&&(phase==='ticket'?r.phase==='quoted'||pending.has(r.phase):phase.startsWith('attempt')?pending.has(r.phase):r.phase==='quoted'));
   need(await usable(c.state,member,k,s.txHash));time(q);
-  const checked=await verifyFresh({state:c.state,identity:select(x,stpIdentityKeys),scope:s,scopeDigest:x.scopeDigest,quote:q,ticket:x.ticket});
-  need(checked?.txHash===q.txHash&&same(checked.refs,q.refs)&&checked.display?.kind===stpKind);
+  let checked=null;
+  if(phase!=='ticket'){
+   checked=await verifyFresh({state:c.state,identity:select(x,stpIdentityKeys),scope:s,scopeDigest:x.scopeDigest,quote:q,ticket:x.ticket});
+   need(checked?.txHash===q.txHash&&same(checked.refs,q.refs)&&checked.display?.kind===stpKind);
+  }
   await g();await funded(x,q.action);time(q);need((await current()).version===c.version);return {r,c,q,checked,member,k};
  }
  return async(phase,x,g)=>{

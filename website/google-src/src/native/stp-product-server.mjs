@@ -46,8 +46,11 @@ export function createStpProductServer({session,recoverySession,parent,ledger,jo
    const d=p.display;need(stpExact(d,['kind','action','network','owner','merchant','merchantName','hybrid','shop','tier','principalLovelace','activationMode','activationLovelace','feeLovelace','refundLovelace','expiresAtSlot','access'])&&d.kind==='stake-to-perk'&&d.action===p.quote.action&&d.network==='preprod'&&d.principalLovelace===p.quote.intent.principalLovelace&&d.activationLovelace===p.quote.terms.activationLovelace&&d.feeLovelace===p.quote.feeLovelace&&d.expiresAtSlot===p.quote.refs.expiresAtSlot);return p;
   },
   async challenge(x,opt){
-   need(stpExact(x,['scope','scopeDigest','displayDigest','envelope'])&&stpHash(x.displayDigest));await fresh(x,x,opt);
-   return parent.challenge({scope:x.scope,scopeDigest:x.scopeDigest,displayDigest:x.displayDigest,ticket:x.envelope.ticket},opt);
+   need(stpExact(x,['scope','scopeDigest','displayDigest','envelope'])&&stpHash(x.displayDigest));
+   const s=await auth(x,opt),e=x.envelope;
+   need(stpExact(e,['kind','quote','ticket'])&&e.kind==='stake-to-perk'&&stpQuote(e.quote,e.quote.intent));
+   checkStpBinding({identity:{...fields(s,ids),sessionBinding:s.sessionBinding,release:s.capability.release},scope:x.scope,scopeDigest:x.scopeDigest,quote:e.quote,ticket:e.ticket});
+   return parent.challenge({scope:x.scope,scopeDigest:x.scopeDigest,displayDigest:x.displayDigest,ticket:e.ticket},opt);
   },
   async reserve(x,opt){
    need(stpExact(x,['scope','scopeDigest','consentDigest','displayDigest','challenge','consentProof','envelope'])&&stpHash(x.consentDigest)&&stpHash(x.displayDigest)&&typeof x.challenge==='string'&&x.challenge.length<=4096);
@@ -56,24 +59,24 @@ export function createStpProductServer({session,recoverySession,parent,ledger,jo
    need(stpExact(r,['phase','scopeDigest','reservationId','consentDigest'])&&r.phase==='reserved'&&r.scopeDigest===x.scopeDigest&&r.consentDigest===x.consentDigest&&stpHash(r.reservationId));await auth(x,opt);need(await journal.transition(x.scopeDigest,'reserving',{phase:'pre-witness',reservationId:r.reservationId}));return phase(x,'pre-witness',fields(r,['reservationId','consentDigest']));
   },
   async prepare(x,opt){
-   need(stpExact(x,['scope','scopeDigest',...proofs,'signed','witness']));const r=await read(x,'pre-witness',opt);await fresh(x,r,opt);await signed(x,r,opt);
+   need(stpExact(x,['scope','scopeDigest',...proofs,'signed','witness']));const r=await read(x,'pre-witness',opt);await signed(x,r,opt);
    const d=fields(x,proofs),journalDigest=D({scopeDigest:x.scopeDigest,...d});need(await journal.transition(x.scopeDigest,'pre-witness',{phase:'prepared',...d,journalDigest}));return phase(x,'prepared',{...d,journalDigest});
   },
   async attempt(x,opt){
-   need(stpExact(x,['scope','scopeDigest',...proofs,'journalDigest']));const r=await read(x,'prepared',opt);await fresh(x,r,opt);need(await journal.transition(x.scopeDigest,'prepared',{phase:'attempt-requested'}));
+   need(stpExact(x,['scope','scopeDigest',...proofs,'journalDigest']));const r=await read(x,'prepared',opt);need(await journal.transition(x.scopeDigest,'prepared',{phase:'attempt-requested'}));
    const a=await parent.attempt({...x,ticket:r.envelope.ticket},opt),d=fields(x,[...proofs,'journalDigest']);need(same(a,phase(x,'attempted',d)));await auth(x,opt);need(await journal.transition(x.scopeDigest,'attempt-requested',{phase:'attempted'}));return phase(x,'attempted',d);
   },
   async dispatch(x,opt={}){
-   need(stpExact(x,['scope','scopeDigest',...proofs,'journalDigest','signed','witness']));const r=await read(x,'attempted',opt);await fresh(x,r,opt);await signed(x,r,opt);
+   need(stpExact(x,['scope','scopeDigest',...proofs,'journalDigest','signed','witness']));const r=await read(x,'attempted',opt);await signed(x,r,opt);
    const {signed:bytes,witness,...args}=x,expected=phase(x,'attempted',fields(x,[...proofs,'journalDigest'])),check={...args,ticket:r.envelope.ticket};
-   const guard=async()=>{await fresh(x,r,opt);need(same(await parent.attemptCheck(check,opt),expected));await auth(x,opt);need(await journal.transition(x.scopeDigest,'attempted',{phase:'dispatch-started'}));await auth(x,opt);need(same(await parent.attemptCheck(check,opt),expected));await fresh(x,r,opt);await signed(x,r,opt);await read(x,'dispatch-started',opt);await auth(x,opt);opt.signal?.throwIfAborted();};
+   const guard=async()=>{await fresh(x,r,opt);need(same(await parent.attemptCheck(check,opt),expected));await auth(x,opt);need(await journal.transition(x.scopeDigest,'attempted',{phase:'dispatch-started'}));opt.signal?.throwIfAborted();};
    const hash=await provider.submitExact({signed:bytes,hash:x.scope.txHash,expiresAtSlot:x.scope.expiresAtSlot,guard,signal:opt.signal});need(hash===x.scope.txHash&&await journal.transition(x.scopeDigest,'dispatch-started',{phase:'submitted'}));return {kind:'stake-to-perk',action:x.scope.action,txHash:hash,status:'submitted'};
   },
   async status(x,opt){
    need(stpExact(x,[...ids,'sessionBinding','query'])&&stpStatusQuery(x.query));const s=await current(fields(x,ids),opt,true);need(x.sessionBinding===s.sessionBinding);
    const o=await parent.status({query:x.query},opt),r=o?.receipt;need(stpReceipt(r)&&r.action===x.query.action&&r.txHash===x.query.txHash&&!['submitted','declined'].includes(r.status));
    if(!['pending','unknown'].includes(r.status)){const proof=await ledger.terminal({owner:x.owner,query:x.query,receipt:r,proof:o.proof},opt);need(proof?.owner===x.owner&&proof.txHash===r.txHash&&proof.status===r.status&&stpHash(proof.digest)&&same(await current(fields(x,ids),opt,true),s)&&await journal.settle({owner:x.owner,query:x.query,proof}));}
-   need(same(await current(fields(x,ids),opt,true),s));return r;
+   opt?.signal?.throwIfAborted();return r;
   }
  });
 }
