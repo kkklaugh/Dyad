@@ -1302,7 +1302,7 @@ async function connect(providerId,options={}) {
   return restorePromise;
  };
  if(typed)typedFallback=restore;
- try{providers=typed?{[nativeWalletId]:getNativeWalletProvider({onDisconnect:restore})}:nativeRead?{[nativePublicWalletId]:nativeHandoff.provider(completed)}:hosted?{[walletProviderID]:getHostedWalletProvider()}:window.cardano;}
+ try{providers=typed?{[nativeWalletId]:getNativeWalletProvider({onDisconnect:restore,rail:stake?'stake':'pay'})}:nativeRead?{[nativePublicWalletId]:nativeHandoff.provider(completed)}:hosted?{[walletProviderID]:getHostedWalletProvider()}:window.cardano;}
  catch{if(nativeRead)void nativeHandoff.revoke(completed);if(typed)return restore();if(token===generation)clearWallet(native?'nativeSameTabFailed':'googleFailed');return;}
  const result=await session.connect(providers,providerId,{identityOnly:native});
  if(token!==generation){if(nativeRead)void nativeHandoff.revoke(completed);return;}

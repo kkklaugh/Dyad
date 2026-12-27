@@ -31,7 +31,7 @@ export function focusNativeConnection(){
  const c=connection;if(!c||!c.ready)return false;
  try{if(c.popup.closed)return false;c.popup.focus();return true;}catch{return false;}
 }
-export function getNativeWalletProvider({onDisconnect}={}){
+export function getNativeWalletProvider({onDisconnect,rail}={}){
  if(!nativeWalletAvailable())return null;
  return {name:'Dyad wallet',async enable(){
   clearNativeConnection();
@@ -59,6 +59,7 @@ export function getNativeWalletProvider({onDisconnect}={}){
   }
   c.listen=e=>{
    if(connection!==c||e.source!==popup||e.origin!==NATIVE_PIN.signer||e.data?.channel!==channel)return;
+   if(e.data.type==='dyad-native-unavailable'&&!c.ready)return abortConnection(c,'wallet-service-unavailable');
    if(e.data.type==='dyad-native-ready'){
     if(c.ready)return;
     c.payProductStatus=e.data.nativePayProductStatusEnabled===true;
@@ -95,7 +96,7 @@ export function getNativeWalletProvider({onDisconnect}={}){
   c.pagehide=()=>abortConnection(c);
   window.addEventListener('message',c.listen);
   window.addEventListener('pagehide',c.pagehide,{once:true});
-  function hello(){try{send({type:'dyad-native-hello'});}catch{abortConnection(c);}}
+  function hello(){try{send({type:'dyad-native-hello',...(['stake','pay'].includes(rail)?{rail}:{})});}catch{abortConnection(c);}}
   c.helloTimer=setInterval(hello,CLOSE_CHECK_MS);
   c.helloDeadline=setTimeout(()=>abortConnection(c,'wallet-timeout'),HELLO_TIMEOUT_MS);
   c.closeTimer=setInterval(()=>{if(!alive())abortConnection(c);},CLOSE_CHECK_MS);
