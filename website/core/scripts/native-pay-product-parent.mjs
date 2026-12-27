@@ -25,8 +25,8 @@ export function createNativeProductParent({config,walletChain,accounting,read,wr
  const guardTime=async(r)=>{const h=await walletChain.clock(),wall=walletChain.wallSlot();need(h.slot>=r.validFromSlot&&wall>=h.slot&&wall-h.slot<=30&&wall+50<r.expiresAtSlot);return h;};
  async function commit(c,updated,old,payRows,guard){
   const state={...c.state,payWallets:payRows,nativeProductIntents:old?rows(c).map(r=>r===old?updated:r):[...rows(c),updated]};
-  need(validNativeProductRows(state));await guard();need((await current()).version===c.version);await guard();
-  need(await write(c.version,state)===true);await guard(); // Never retry uncertain CAS.
+  need(validNativeProductRows(state));await guard();
+  need(await write(c.version,state)===true); // Never retry uncertain CAS.
  }
  async function readySource(state,member,i,h,ownTx){
   const key=accounting.ownerKey(member),related=accounting.related(state,member);
@@ -97,7 +97,7 @@ export function createNativeProductParent({config,walletChain,accounting,read,wr
    // Pay reservation. No raw address/credential, ticket, CBOR or proof stored.
    const entry={policy:terms.policy,ownerDigest:scopeId(x.owner),ownerKey:key,release:x.release,nonce:scope.nonce,sealedScopeDigest:digest(scope),ticketDigest:scopeId(ticket),txHash:q.txHash,action:i.action,walletId:q.walletId,shop:i.shop??null,refs,sourceTx:latest?.txHash??null,previousPending:source?.pending??null,requestDigest,phase:'quoted',scopeDigest:null,reservationId:null,displayDigest:null,challengeDigest:null,consentDigest:null,witnessDigest:null,signedDigest:null,journalDigest:null,proof:null};
    need(!rows(c).some(r=>r.txHash===q.txHash||r.nonce===scope.nonce));
-   await commit(c,entry,null,c.state.payWallets??[],guard);await guardTime(refs);await guard();return reply;
+   await commit(c,entry,null,c.state.payWallets??[],guard);return reply;
   }
   if(phase==='ticket'){
    need(exact(x,[...identityKeys,'ticket'])&&typeof x.ticket==='string');
@@ -122,18 +122,18 @@ export function createNativeProductParent({config,walletChain,accounting,read,wr
    if(source)need(same(source.pending??null,r.previousPending)&&latest.txHash===r.sourceTx);
    const next={...r,phase:'reserved',scopeDigest:x.scopeDigest,reservationId,displayDigest:x.displayDigest,challengeDigest,consentDigest:x.consentDigest};
    const pay=source?payRows.map(p=>p===source?{...p,pending:{txHash:r.txHash,fromTx:r.sourceTx,until:r.refs.expiresAtSlot,action:r.action,...(r.shop?{shop:r.shop}:{})}}:p):[...payRows,{walletId:r.walletId,key,policy:terms.policy,openTxHash:r.txHash,until:r.refs.expiresAtSlot}];
-   need(linked({payWallets:pay},next));await guardTime(refs);await guard();funded(x.scope);need(clock()<challenge.expires);await commit(c,next,r,pay,async()=>{await guard();funded(x.scope);need(clock()<challenge.expires&&walletChain.wallSlot()+50<refs.expiresAtSlot);});await guardTime(refs);await guard();const again=await current();need(rows(again).some(y=>same(y,next))&&linked(again.state,next));return result(next,'reserved',['reservationId','consentDigest']);
+   need(linked({payWallets:pay},next));funded(x.scope);need(clock()<challenge.expires);await commit(c,next,r,pay,async()=>{await guard();funded(x.scope);need(clock()<challenge.expires&&walletChain.wallSlot()+50<refs.expiresAtSlot);});return result(next,'reserved',['reservationId','consentDigest']);
   }
   if(phase==='attempt'||phase==='attempt-check'){
    need(exact(x,[...identityKeys,'scope','scopeDigest','ticket',...digests])&&digests.every(k=>hash(x[k])));
    const {r,c,refs}=await validate(x,guard,phase);need(r.reservationId===x.reservationId&&r.consentDigest===x.consentDigest&&x.journalDigest===digest({scopeDigest:x.scopeDigest,...select(x,digests.slice(0,-1))}));
    if(phase==='attempt'){
-    need(r.phase==='reserved');await guardTime(refs);funded(x.scope);
+    need(r.phase==='reserved');funded(x.scope);
     // Attested by current isolated signer service over exact journal digests.
     // Exactly one CAS winner, no retry or replay dispatch permission.
     await commit(c,{...r,phase:'attempted',...select(x,digests)},r,c.state.payWallets??[],async()=>{await guard();funded(x.scope);need(walletChain.wallSlot()+50<refs.expiresAtSlot);});
-   }else need(r.phase==='attempted'&&digests.every(k=>x[k]===r[k])&&(await current()).version===c.version);
-   await guardTime(refs);await guard();const again=await current(),last=rows(again).find(y=>y.txHash===r.txHash);need(last?.phase==='attempted'&&last.scopeDigest===x.scopeDigest&&digests.every(k=>last[k]===x[k])&&linked(again.state,last)&&usable(again.state,r.ownerKey,walletIdentity(x.owner),r.txHash)&&catalog(again.state,walletIdentity(x.owner),opened(x).intent).catalogTermsDigest===x.scope.catalogTermsDigest&&(phase==='attempt'||again.version===c.version));return result(x,'attempted',digests);
+   }else need(r.phase==='attempted'&&digests.every(k=>x[k]===r[k]));
+   await guard();return result(x,'attempted',digests);
   }
   need(phase==='status'&&exact(x,[...identityKeys,'query'])&&payProductStatusQuery(x.query));
   const q=x.query,c=await current(),key=accounting.ownerKey(walletIdentity(x.owner)),r=rows(c).find(y=>y.txHash===q.txHash);

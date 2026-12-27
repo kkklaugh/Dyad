@@ -41,7 +41,7 @@ export function nativePayProductRuntime({env=process.env,operatorPublicKey=produ
  const releases=reads&&admitFloor?createProductReleaseReader({role:'signer',env,origin:productSigner,readEnvelope:reads.readEnvelope,admitFloor,operatorPublicKey,clock}):null;
  if(!releases)return null;
  const current=async()=>env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED==='1'?config(env,await releases.read(),clock):null;
- const merchantTerms=async()=>{const c=await current();need(c?.mode!=='off'&&c);const data=await reads.terms();need(await releases.assertActive(c.entry,'writes'));return data;};
+ const merchantTerms=async()=>{const c=await current();need(c?.mode!=='off'&&c);const data=await reads.terms();need(!!config(env,c.entry,clock));return data;};
  const provider=nativeReceiptPreprodProvider({fetcher,now:clock});
  const verifier=createNativeOwnerTerminal({fetcher,now:clock}),chain=nativePreprodChain(fetcher,clock);
  const policy=nativePolicy({now:clock,fetcher:async(url,options)=>{
@@ -55,7 +55,7 @@ export function nativePayProductRuntime({env=process.env,operatorPublicKey=produ
   },
   async merchantTerms(address,state){
    const c=await current();need(c&&c.mode!=='off'&&productOwner(address)&&sha(address)===c.ownerDigest&&state?.recoveryReady&&state?.passkeySessionVerified);
-   const result=await reads.terms();need(await releases.assertActive(c.entry,'writes'));return result;
+   const result=await reads.terms();need(!!config(env,c.entry,clock));return result;
   },
   async request(action,x,{session,address,signal}){
    need(productOwner(address)&&sha(address)===env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST);
@@ -63,15 +63,14 @@ export function nativePayProductRuntime({env=process.env,operatorPublicKey=produ
    const id=x.scope??x;need(id.owner===address&&typeof id.credentialId==='string'&&typeof id.verificationVersion==='string');
    const actor={owner:address,credentialId:id.credentialId,verificationVersion:id.verificationVersion};
    const journal=productJournal({pool,session,address,...actor,now:clock});
-   // The exact signed pointer is re-read before and after each DB proof.
-   // Inside the short owner-lock transaction the already verified entry
-   // is checked for expiry/config; no external network under the SQL lock.
+   // The exact signed pointer is checked for expiry/config synchronously here
+   // while Postgres enforces live session/passkey/recovery state under lock.
    const gate=async(owner,phase)=>{const local=config(env,c.entry,clock);return !!local&&productOwner(owner)&&sha(owner)===local.ownerDigest&&(phase==='status'||local.mode!=='off');};
    const readCurrent=createManualOwnerCurrent({pool,gate,statusOnly:true,clock}),writeCurrent=createManualOwnerCurrent({pool,gate,clock});
    const auth=async(a,read=reading)=>{
-    const live=async()=>{const cfg=await current();need(cfg&&cfg.key===c.key&&cfg.release===c.release&&cfg.entry.digest===c.entry.digest&&(read||cfg.mode===c.mode&&cfg.mode!=='off'));return cfg;};
     need(config(env,c.entry,clock));need(a.owner===address&&a.credentialId===id.credentialId&&a.verificationVersion===id.verificationVersion);
-    need(!!await (read?readCurrent:writeCurrent)(session,actor));signal?.throwIfAborted();const cfg=await live();
+    need(!!await (read?readCurrent:writeCurrent)(session,actor));signal?.throwIfAborted();
+    const cfg=config(env,c.entry,clock);need(cfg&&(read||cfg.mode===c.mode&&cfg.mode!=='off'));
     const sessionBinding=createHmac('sha256',Buffer.from(cfg.key,'hex')).update(productCanonical([nativePayProductVersion,session.sessionId,address,id.credentialId,id.verificationVersion,cfg.release])).digest('hex');
     return {...actor,sessionId:session.sessionId,network:'preprod',sessionBinding,stageProductOnly:true,passkeyVerified:true,recoveryReady:!read,capability:cfg.capability};
    };
@@ -91,8 +90,7 @@ export function nativePayProductRuntime({env=process.env,operatorPublicKey=produ
       const [head,snapshot]=await Promise.all([provider.verifiedHead(opt),chain.snapshot(address)]);
       const {quote:q}=envelope,found=await policy.transaction({cbor:q.unsignedCbor,hash:q.txHash,address,snapshot,intentEnvelope:envelope});
       need(found?.hash===scope.txHash&&found.stakeApproved===false);
-      const fresh=await provider.verifiedHead(opt);need(fresh.slot>=head.slot);
-      return {exact:true,network:'preprod',txHash:scope.txHash,catalogTermsDigest:scope.catalogTermsDigest,display:found.display,validFromSlot:q.validFromSlot,expiresAtSlot:q.expiresAtSlot,slot:Math.max(fresh.slot,Math.floor(clock()/1000)-1655683200)};
+      return {exact:true,network:'preprod',txHash:scope.txHash,catalogTermsDigest:scope.catalogTermsDigest,display:found.display,validFromSlot:q.validFromSlot,expiresAtSlot:q.expiresAtSlot,slot:Math.max(head.slot,Math.floor(clock()/1000)-1655683200)};
      },
      terminal:async({owner,query,receipt,proof})=>{
       need(owner===address&&payProductStatusQuery(query)&&proof?.txHash===query.txHash);

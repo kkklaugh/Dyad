@@ -47,7 +47,7 @@ export function createStpProductReceipt(authority){
     need(typeof ch?.challenge==='string'&&Number.isSafeInteger(ch.expiresAt));const consentProof=await a.signConsent(stpConsentBytes({scopeDigest,displayDigest,challengeDigest:await productDigest(ch.challenge)})),consentDigest=await D(consentProof);localGuard();
     const phase=(r,n,e)=>stpExact(r,['phase','scopeDigest',...Object.keys(e)])&&r.phase===n&&r.scopeDigest===scopeDigest&&Object.entries(e).every(([k,v])=>r[k]===v);
     reserved=true;const r=await authority.reserve({...args,envelope,displayDigest,consentDigest,challenge:ch.challenge,consentProof},{signal});need(stpHash(r?.reservationId)&&phase(r,'pre-witness',{reservationId:r.reservationId,consentDigest}));
-    await guard();const local=await a.sign(envelope);need(local?.hash===scope.txHash&&local.witnessDigest===await productDigest(local.witness)&&local.signedDigest===await productDigest(local.signed));
+    localGuard();const local=await a.sign(envelope);need(local?.hash===scope.txHash&&local.witnessDigest===await productDigest(local.witness)&&local.signedDigest===await productDigest(local.signed));
     const d={reservationId:r.reservationId,consentDigest,witnessDigest:local.witnessDigest,signedDigest:local.signedDigest};
     const rawSigned={signed:local.signed,witness:local.witness};
     localGuard();const prep=await authority.prepare({...args,...d,...rawSigned},{signal});need(stpHash(prep?.journalDigest)&&phase(prep,'prepared',{...d,journalDigest:prep.journalDigest}));

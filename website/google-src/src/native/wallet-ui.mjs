@@ -594,14 +594,14 @@ async function unlockPasskeyForUi(){
  let supplied;
  try{
   supplied=await passkeyClient.unlock({id,identity:old,current,signal});
-  await current();pendingUnlock={...supplied,passkey:true};providerReadyIdentity=null;
+  pendingUnlock={...supplied,passkey:true};providerReadyIdentity=null;
   const unlocked=await controller.provider.enable();
-  const after=await current(),ready=providerReadyIdentity;providerReadyIdentity=null;
-  if(!after.bound||after.address!==old.address||!ready||ready.subject!==after.subject||ready.sessionId!==after.sessionId||ready.address!==after.address||ready.passkeyVerificationVersion!==after.passkeyVerificationVersion)throw Error('wrong-account-wallet');
+  const ready=providerReadyIdentity;providerReadyIdentity=null;
+  if(!ready||!ready.bound||ready.address!==old.address||ready.subject!==old.subject||ready.sessionId!==old.sessionId)throw Error('wrong-account-wallet');
   // One actual full capability read belongs to this exact freshly verified
   // handle; subsequent identity-only checks cannot erase that capability.
   // A typed operation still obtains fresh capability before any action.
-  identity={...ready,...after};handle=unlocked;if(after.passkeyRecoveryManagementEnabled===true){await readPasskeys(after);await current();}showReady(old,true);if(handoffFlow&&!await completeHandoff())throw Error('native-handoff-denied');
+  identity=ready;handle=unlocked;if(ready.passkeyRecoveryManagementEnabled===true&&(!window.opener||manualMode||handoffFlow)){await readPasskeys(ready);await current();}showReady(old,true);if(handoffFlow&&!await completeHandoff())throw Error('native-handoff-denied');
  }catch(e){controller.lock();throw e;}finally{pendingUnlock=null;providerReadyIdentity=null;supplied?.prf.fill(0);}
 }
 $('unlock-passkey').onclick=()=>run(unlockPasskeyForUi);
