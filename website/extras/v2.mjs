@@ -19,7 +19,7 @@ import {displayWalletAddress} from '/wallet-address.mjs';
 import {getTier,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
-  navWallet:['錢包','Wallet'],mobileWallet:['錢包','Wallet'],backSettings:['返回設定','Back to Settings'],walletMerchantSettingNote:['管理方案與商家收益。','Manage plans and merchant revenue.'],walletPageIntro:['查看錢包資產、支付與個人委託。','Your wallet, payments and personal delegation.'],walletPageConnected:['已連接','Connected'],walletPageBalanceNote:['一般錢包餘額，不包含合約中的訂閱質押本金或智慧錢包資金。','Ordinary wallet balance; excludes membership principal and smart-wallet funds held in contracts.'],walletPageEmptyTitle:['連接你的錢包','Connect your wallet'],walletPageEmptyNote:['登入後查看餘額、收款地址及個人委託。','Sign in to view your balance, receiving address and personal delegation.'],walletDelegation:['委託與治理','Staking & governance'],walletDelegationNote:['個人錢包的委託與 Stake to Perk 會員部位分開。','Personal wallet delegation is separate from Stake to Perk membership positions.'],walletStakeAddress:['質押地址','Stake address'],walletPoolTitle:['質押池','Stake pool'],walletPoolNote:['探索已註冊的 Cardano 質押池。','Explore registered Cardano stake pools.'],walletCurrentPool:['目前委託','Current pool'],walletPoolBrowse:['瀏覽質押池','Explore pools'],walletDrepTitle:['治理代表','Governance DRep'],walletDrepNote:['探索已註冊的 Cardano 治理代表。','Explore registered Cardano DReps.'],walletCurrentDrep:['目前代表','Current DRep'],walletDrepBrowse:['瀏覽 DRep','Explore DReps'],walletDelegationLimit:['目前可查詢、比較及複製委託目標，尚未開放在 Dyad 內變更個人委託。','View, compare and copy delegation targets. Changing personal delegation in Dyad is not yet enabled.'],walletDelegationNotChecked:['尚未核對個人委託','Delegation not checked'],walletDelegationConnect:['連接錢包後可確認目前委託。','Connect a wallet to check current delegation.'],walletDelegationVerified:['已核對 Preprod 質押憑證。','Preprod stake credential checked.'],walletDelegationUnsupported:['此錢包地址類型目前無法核對個人委託。','Personal delegation checks are not available for this address type.'],walletStakeUnregistered:['質押憑證尚未註冊','Stake key not registered'],walletNotDelegated:['尚未委託','Not delegated'],walletDrepAbstain:['永遠棄權','Always abstain'],walletDrepNoConfidence:['不信任票','Always no confidence'],walletDirectorySearch:['搜尋','Search'],walletDirectoryPrev:['上一頁','Previous'],walletDirectoryNext:['下一頁','Next'],walletDirectoryPage:['第','Page'],walletDirectorySelected:['候選目標（未委託）','Selected candidate · not delegated'],walletDirectoryCopy:['複製 ID','Copy ID'],walletDelegateUnavailable:['委託（尚未開放）','Delegate · not available'],walletDirectoryUnavailable:['查詢暫時無法完成，請重新搜尋或更新。','Could not verify directory data. Search or refresh again.'],walletDirectoryInvalid:['請輸入英數文字（最多 58 字元）。','Enter letters or digits, up to 58 characters.'],walletDirectoryEmpty:['沒有符合的已註冊項目。','No matching registered results.'],walletPoolSearchNote:['搜尋質押池代號或 Pool ID 前綴。這是已註冊池名錄，並非報酬保證。','Search ticker or pool ID prefix. Registration is not a reward guarantee.'],walletDrepSearchNote:['搜尋 DRep ID 前綴。名錄僅供查閱。','Search a DRep ID prefix. Directory is for reference only.'],walletPoolSearchPlaceholder:['Ticker 或 pool1…','Ticker or pool1…'],walletDrepSearchPlaceholder:['drep1…','drep1…'],walletSmartTitle:['Pay 智慧錢包','Pay Smart Wallet'],walletSmartUnavailable:['目前無法讀取智慧錢包資料，請稍後更新。','Smart Wallet information is currently unavailable. Refresh when ready.'],
+  navWallet:['錢包','Wallet'],mobileWallet:['錢包','Wallet'],backSettings:['返回設定','Back to Settings'],walletMerchantSettingNote:['管理方案與商家收益。','Manage plans and merchant revenue.'],walletPageIntro:['查看錢包資產、支付與個人委託。','Your wallet, payments and personal delegation.'],walletPageConnected:['已連接','Connected'],walletPageBalanceNote:['一般錢包餘額，不包含合約中的訂閱質押本金或智慧錢包資金。','Ordinary wallet balance; excludes membership principal and smart-wallet funds held in contracts.'],walletPageEmptyTitle:['連接你的錢包','Connect your wallet'],walletPageEmptyNote:['登入後查看餘額、收款地址及個人委託。','Sign in to view your balance, receiving address and personal delegation.'],walletDelegation:['委託與治理','Staking & governance'],walletDelegationNote:['個人錢包的委託與 Stake to Perk 會員部位分開。','Personal wallet delegation is separate from Stake to Perk membership positions.'],walletStakeAddress:['質押地址','Stake address'],walletPoolTitle:['質押池','Stake pool'],walletPoolNote:['探索已註冊的 Cardano 質押池。','Explore registered Cardano stake pools.'],walletCurrentPool:['目前委託','Current pool'],walletPoolBrowse:['瀏覽質押池','Explore pools'],walletDrepTitle:['治理代表','Governance DRep'],walletDrepNote:['探索已註冊的 Cardano 治理代表。','Explore registered Cardano DReps.'],walletCurrentDrep:['目前代表','Current DRep'],walletDrepBrowse:['瀏覽 DRep','Explore DReps'],walletDelegationLimit:['目前可查詢、比較及複製委託目標，尚未開放在 Dyad 內變更個人委託。','View, compare and copy delegation targets. Changing personal delegation in Dyad is not yet enabled.'],walletDelegationNotChecked:['尚未核對個人委託','Delegation not checked'],walletDelegationConnect:['連接錢包後可確認目前委託。','Connect a wallet to check current delegation.'],walletDelegationVerified:['已核對 Preprod 質押憑證。','Preprod stake credential checked.'],walletDelegationUnsupported:['此錢包地址類型目前無法核對個人委託。','Personal delegation checks are not available for this address type.'],walletStakeUnregistered:['質押憑證尚未註冊','Stake key not registered'],walletNotDelegated:['尚未委託','Not delegated'],walletDrepAbstain:['永遠棄權','Always abstain'],walletDrepNoConfidence:['不信任票','Always no confidence'],walletDirectorySearch:['搜尋','Search'],walletDirectoryPrev:['上一頁','Previous'],walletDirectoryNext:['下一頁','Next'],walletDirectoryPage:['第','Page'],walletDirectorySelected:['選擇目標 · 未委託','Selected · not delegated'],walletDirectoryCopy:['複製 ID','Copy ID'],walletDelegateUnavailable:['委託（尚未開放）','Delegate · not available'],walletDirectoryUnavailable:['查詢暫時無法完成，請重新搜尋或更新。','Could not verify directory data. Search or refresh again.'],walletDirectoryInvalid:['請輸入英數文字（最多 58 字元）。','Enter letters or digits, up to 58 characters.'],walletDirectoryEmpty:['沒有符合的已註冊項目。','No matching registered results.'],walletPoolSearchNote:['搜尋質押池代號或 Pool ID 前綴。這是已註冊池名錄，並非報酬保證。','Search ticker or pool ID prefix. Registration is not a reward guarantee.'],walletDrepSearchNote:['搜尋 DRep ID 前綴。名錄僅供查閱。','Search a DRep ID prefix. Directory is for reference only.'],walletPoolSearchPlaceholder:['Ticker 或 pool1…','Ticker or pool1…'],walletDrepSearchPlaceholder:['drep1…','drep1…'],walletSmartTitle:['Pay 智慧錢包','Pay Smart Wallet'],walletSmartUnavailable:['目前無法讀取智慧錢包資料，請稍後更新。','Smart Wallet information is currently unavailable. Refresh when ready.'],
   nativeTxCurrentIdentity:['錢包身分資料核對未完成，原登入保留。請先確認訂閱狀態。','Wallet identity verification did not complete. Sign-in retained; check subscription status.'],
   nativeTxCurrentCapability:['錢包交易權限核對未完成，原登入保留。請先確認訂閱狀態。','Wallet transaction capability verification did not complete. Sign-in retained; check subscription status.'],
   nativeTxCurrentHidden:['錢包視窗未保持前景，原登入保留。請先確認訂閱狀態。','Wallet window was not in the foreground. Sign-in retained; check subscription status.'],
@@ -706,8 +706,6 @@ function render() {
   document.querySelectorAll('[data-text]').forEach(el=>{el.textContent=t(el.dataset.text);});
   document.querySelector('.dyad-brand-scene')?.setAttribute('aria-label',t('brandLogoAlt'));
   document.querySelectorAll('[data-back]').forEach(el=>{el.setAttribute('aria-label',t(el.dataset.back));el.title=t(el.dataset.back);});
-  $('language').textContent=language?'中文':'EN';
-  $('language').setAttribute('aria-label',language?'繁體中文':'English');
   walletUi.render({walletState,memberState:payMemberships.some(payEligible)||autopayPositions.some(autoEligible)?'eligible':memberState,creatorState,merchantPage:false});
   $('evergreen-feedback').textContent=feedback?t(feedback):receiptState==='awaiting'?'':receiptState==='expired'?t('receiptExpired'):'';
 
@@ -802,9 +800,21 @@ function render() {
 const viewTitles={catalog:'navCatalog',subscriptions:'positionHeading',technology:'navTechnology',wallet:'navWallet',merchant:'creatorEntry',settings:'navSettings'};
 // Relocate the existing view title without moving refresh buttons.
 const mobileChromeMedia=matchMedia('(max-width: 760px)');
+const desktopSidebarMedia=matchMedia('(min-width: 1000px) and (min-height: 650px)');
+function syncSidebarOrder(){
+  const links=document.querySelector('#shell-nav .shell-links');
+  const technology=links.querySelector('[data-view=technology]');
+  const target=links.querySelector(desktopSidebarMedia.matches?'[data-view=settings]':'[data-view=wallet]');
+  if(technology.nextElementSibling!==target){
+    const focused=document.activeElement===technology;
+    links.insertBefore(technology,target);
+    if(focused)technology.focus({preventScroll:true});
+  }
+}
 let syncPullRefresh=()=>{};
 function syncMobileChrome(){
   const mobile=mobileChromeMedia.matches;
+  syncSidebarOrder();
   const titleRow=$('page-title-row'),titleHost=$('mobile-title-host'),titleHome=$('page-title-home');
   const titleTarget=mobile?titleHost:titleHome;
   if(titleRow.parentElement!==titleTarget)titleTarget.append(titleRow);
@@ -848,6 +858,7 @@ function syncMobileKeyboard(){
   body.style.setProperty('--mobile-keyboard-offset',open?Math.round(offset)+'px':'0px');
 }
 mobileChromeMedia.addEventListener('change',()=>{syncMobileChrome();syncMobileKeyboard();});
+desktopSidebarMedia.addEventListener('change',syncSidebarOrder);
 window.visualViewport?.addEventListener('resize',syncMobileKeyboard);
 window.visualViewport?.addEventListener('scroll',syncMobileKeyboard);
 window.addEventListener('orientationchange',()=>{mobileViewportBaseline=window.visualViewport?.height??window.innerHeight;syncMobileKeyboard();});
@@ -1941,11 +1952,12 @@ async function checkReceipt({publicOnly=false}={}) {
   } catch {}
   finally {if(token===generation)receiptChecking=false;render();}
 }
-$('language').onclick=()=>{
-  language=1-language;
+function setLanguage(next){
+  if(language===next)return;
+  language=next;
   try { localStorage.setItem('dyad-language',language?'en':'zh'); } catch {}
   render();
-};
+}
 const slideSign=bindSlideSign($('slide-sign-track'),$('confirm-transaction'),sign);
 function cancelReview(){if(!busy){quote=null;slideSign.reset();render();}}
 $('cancel-transaction').onclick=cancelReview;
@@ -2120,8 +2132,8 @@ for(const a of document.querySelectorAll('[data-view]'))a.addEventListener('clic
 $('shell-back').addEventListener('click',event=>{if(view!=='catalog'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();setView(mobileChromeMedia.matches&&view==='merchant'?'settings':'catalog');}});
 $('shell-menu').onclick=()=>setMobileMenu($('shell-menu').getAttribute('aria-expanded')!=='true');
 window.addEventListener('popstate',()=>setView(viewFromUrl(new URL(location.href)),{push:false}));
-$('setting-zh').onclick=()=>{if(language)$('language').click();};
-$('setting-en').onclick=()=>{if(!language)$('language').click();};
+$('setting-zh').onclick=()=>setLanguage(0);
+$('setting-en').onclick=()=>setLanguage(1);
 $('wallet-page-connect').onclick=()=>walletUi.openChooser();
 $('wallet-page-refresh').onclick=()=>void refreshWalletWorkspace(true);
 $('setting-dyad-wallet-open').onclick=()=>{

@@ -69,17 +69,30 @@ export function bindWalletDirectory({request,current,recheck,isWalletView,canRea
   set('wallet-directory-note',t(mode==='pool'?'walletPoolSearchNote':'walletDrepSearchNote'));
   input.placeholder=t(mode==='pool'?'walletPoolSearchPlaceholder':'walletDrepSearchPlaceholder');
   const form=$('wallet-directory-form');input.disabled=searchBusy;form.querySelector('button').disabled=searchBusy;
+  $('wallet-directory-progress').dataset.phase=listPhase;
+  result.setAttribute('aria-busy',String(searchBusy));
   set('wallet-directory-status',listPhase==='checking'?t('checking'):listPhase==='error'?t('walletDirectoryUnavailable'):listPhase==='invalid'?t('walletDirectoryInvalid'):listPhase==='ready'&&!items.length?t('walletDirectoryEmpty'):'');
-  const rows=items.map(item=>{
-   const b=document.createElement('button');b.type='button';b.className='wallet-directory-option';b.setAttribute('aria-pressed',String(item.id===selected?.id));
-   const label=document.createElement('strong');label.textContent=item.label;const id=document.createElement('code');id.textContent=item.id;
-   b.append(label,id);b.onclick=()=>{if(searchBusy)return;selected=item;copyState='';paintList();result.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});};return b;
-  });result.replaceChildren(...rows);
+  // Keep the list/focus intact during periodic workspace renders and language changes.
+  const existing=[...result.children];
+  if(existing.length!==items.length||existing.some((row,index)=>row.dataset.directoryId!==items[index].id||row.dataset.directoryLabel!==items[index].label)){
+   const rows=items.map(item=>{
+    const b=document.createElement('button');b.type='button';b.className='wallet-directory-option';b.dataset.directoryId=item.id;b.dataset.directoryLabel=item.label;
+    const mark=document.createElement('span');mark.className='wallet-directory-mark';mark.setAttribute('aria-hidden','true');
+    const details=document.createElement('span');details.className='wallet-directory-details';
+    if(item.label!==item.id){const label=document.createElement('strong');label.textContent=item.label;details.append(label);}
+    const id=document.createElement('code');id.textContent=item.id;details.append(id);
+    b.append(mark,details);b.onclick=()=>{if(searchBusy)return;selected=item;copyState='';paintList();};return b;
+   });
+   result.replaceChildren(...rows);result.scrollTop=0;
+  }
+  for(const row of result.children)row.setAttribute('aria-pressed',String(row.dataset.directoryId===selected?.id));
   $('wallet-directory-prev').disabled=searchBusy||page===0;
   $('wallet-directory-next').disabled=searchBusy||nextPage===null;
   set('wallet-directory-page',t('walletDirectoryPage')+' '+(page+1));
   $('wallet-directory-selection').hidden=!selected;
-  set('wallet-directory-selected-label',selected?.label??'');
+  const named=Boolean(selected&&selected.label!==selected.id);
+  $('wallet-directory-selected-label').hidden=!named;
+  set('wallet-directory-selected-label',named?selected.label:'');
   set('wallet-directory-selected-id',selected?.id??'');
   set('wallet-directory-copy-state',copyState?t(copyState):'');
  }
@@ -104,7 +117,7 @@ export function bindWalletDirectory({request,current,recheck,isWalletView,canRea
  $('wallet-pool-open').onclick=event=>open('pool',event.currentTarget);
  $('wallet-drep-open').onclick=event=>open('drep',event.currentTarget);
  $('wallet-directory-close').onclick=()=>dialog.close();
- dialog.addEventListener('close',()=>{queryEpoch++;mode=null;searchBusy=false;items=[];selected=null;copyState='';if(focusBack?.isConnected&&focusBack.getClientRects().length)focusBack.focus({preventScroll:true});focusBack=null;});
+ dialog.addEventListener('close',()=>{queryEpoch++;mode=null;searchBusy=false;items=[];selected=null;copyState='';result.replaceChildren();if(focusBack?.isConnected&&focusBack.getClientRects().length)focusBack.focus({preventScroll:true});focusBack=null;});
  $('wallet-directory-form').onsubmit=event=>{event.preventDefault();void search(0,input.value.trim());};
  $('wallet-directory-prev').onclick=()=>void search(page-1);
  $('wallet-directory-next').onclick=()=>{if(nextPage!==null)void search(nextPage);};

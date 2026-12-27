@@ -1174,7 +1174,7 @@ body.v2-shell :is(button,a[href],summary,[role=tab]):focus:not(:focus-visible){
 /* Work around programmatic :focus-visible after a pointer-opened modal without
    changing focus semantics, selected styles or form input focus. Keyboard
    events immediately restore normal high-contrast rings. */
-body.v2-shell[data-v2-input=pointer] :is(button,a[href],summary,[role=tab],#wallet-chooser-title,#shell-title):focus{
+body.v2-shell[data-v2-input=pointer] :is(button,a[href],summary,[role=tab],#wallet-chooser-title,#wallet-directory-title,#shell-title):focus{
   outline:none!important
 }
 @media(max-width:760px){
@@ -1421,4 +1421,122 @@ body.v2-shell #wallet-view #setting-dyad-wallet{grid-column:1/-1;margin:0}
   body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card{padding:17px}
   .wallet-page-empty{align-items:stretch}
   .wallet-page-empty button{width:100%}
+}
+
+/* Desktop utilities sit together above the network/footer. The same links
+   retain their original mobile order and animation; JS keeps reading order
+   consistent with the actual visible arrangement. */
+@media(min-width:1000px) and (min-height:650px){
+  body.v2-shell .shell-nav .shell-links{flex:1}
+  body.v2-shell .shell-nav .shell-links a[data-view=technology]{margin-top:auto}
+  body.v2-shell .shell-nav-foot{margin-top:0}
+}
+@media(max-width:760px){
+  body.v2-shell>header nav>.tools{display:none}
+  body.v2-shell>header nav>#mobile-title-host h1{
+    font-size:clamp(1.23rem,5.65vw,1.65rem);line-height:1.18;
+    white-space:normal;overflow:visible;overflow-wrap:anywhere
+  }
+  html:lang(zh) body.v2-shell>header nav>#mobile-title-host h1{letter-spacing:0}
+}
+
+/* Read-only stake pool and governance directory: searchable, compact and
+   explicitly separate from personal delegation transactions. */
+body.v2-shell .wallet-delegation-dialog{
+  box-sizing:border-box;width:min(500px,calc(100% - 26px));max-height:calc(100dvh - 26px);
+  padding:22px;background:#f4f7f0;border-radius:26px;overflow:auto;color:#153d2f
+}
+.wallet-delegation-dialog .wallet-dialog-heading{
+  justify-content:flex-start;align-items:center;gap:11px;margin:0 0 9px
+}
+.wallet-delegation-dialog .wallet-dialog-heading h2{font-size:clamp(1.4rem,4.8vw,1.7rem);line-height:1.18}
+.wallet-delegation-dialog .wallet-kicker{font-size:.69rem;color:#526c5f}
+.wallet-delegation-dialog #wallet-directory-note{font-size:.83rem;line-height:1.45;color:#526c5f;margin:0 0 14px}
+.wallet-delegation-dialog .wallet-directory-search{gap:7px;margin:0 0 10px}
+.wallet-directory-field{
+  flex:1 1 auto;display:flex;align-items:center;gap:8px;min-width:0;padding:0 12px;
+  border-radius:999px;background:#e4ede0;color:#527260
+}
+.wallet-directory-field>svg{width:20px;height:20px;flex:none}
+.wallet-delegation-dialog .wallet-directory-field input{
+  width:100%;min-width:0;min-height:46px;padding:10px 0;background:transparent;
+  border:0;border-radius:0;color:#153d2f;font-size:1rem
+}
+.wallet-directory-field input::placeholder{color:#617768;font-size:.85rem}
+.wallet-delegation-dialog .wallet-directory-search button{
+  border:0;border-radius:999px;padding:8px 16px;min-height:46px;
+  background:#153d2f;color:#f4f8ef;font-size:.84rem;font-weight:680
+}
+.wallet-delegation-dialog .wallet-directory-search button:hover:not(:disabled){background:#265644;color:#fff}
+.wallet-directory-progress{
+  display:none;align-items:center;justify-content:center;gap:9px;
+  padding:14px 9px;min-height:44px;background:#e8efe4;border-radius:13px
+}
+.wallet-directory-progress:is([data-phase=checking],[data-phase=error],[data-phase=invalid]),.wallet-directory-progress:has(#wallet-directory-status:not(:empty)){display:flex}
+.wallet-directory-progress #wallet-directory-status{margin:0;text-align:center;font-size:.79rem}
+.wallet-directory-loader{display:none;flex:none;width:20px;height:20px}
+.wallet-directory-loader i{width:50%;height:100%;display:block}
+.wallet-directory-loader i:first-child{border-radius:100% 0 0 100% / 50% 0 0 50%;background:#147052}
+.wallet-directory-loader i:last-child{border-radius:0 100% 100% 0 / 0 50% 50% 0;background:#8ebd64}
+.wallet-directory-progress[data-phase=checking] .wallet-directory-loader{display:flex;animation:directory-spin 1s linear infinite}
+.wallet-delegation-dialog .wallet-directory-results{
+  display:grid;gap:5px;margin:0;max-height:min(32dvh,284px);padding:7px;
+  min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+}
+.wallet-delegation-dialog .wallet-directory-results:empty{display:none}
+.wallet-delegation-dialog .wallet-directory-option{
+  box-sizing:border-box;display:grid;grid-template-columns:20px minmax(0,1fr);
+  align-items:center;gap:11px;width:100%;min-width:0;min-height:53px;text-align:start;padding:10px 12px;
+  border:0;border-radius:13px;background:#e7efe3;color:#153d2f;
+  transition:background-color .18s,color .18s,transform .18s
+}
+.wallet-delegation-dialog .wallet-directory-option:hover:not([aria-pressed=true]){background:#d9e8d7}
+.wallet-delegation-dialog .wallet-directory-option:active{transform:scale(.99)}
+.wallet-directory-details{display:grid;gap:4px;min-width:0}
+.wallet-directory-details strong{font-size:.88rem;font-weight:730}
+.wallet-directory-details code{
+  padding:0;background:transparent;color:#466453;font-size:.72rem;line-height:1.45;
+  white-space:normal;overflow-wrap:anywhere;word-break:break-word
+}
+.wallet-directory-details code:only-child{font-size:.78rem;color:inherit}
+.wallet-directory-mark{
+  display:grid;place-items:center;box-sizing:border-box;width:20px;height:20px;border:1.5px solid #89a590;
+  border-radius:50%;background:#f4f7f0;transition:background-color .18s,border-color .18s
+}
+.wallet-delegation-dialog .wallet-directory-option[aria-pressed=true]{background:#153d2f;color:#f4f8ef}
+.wallet-directory-option[aria-pressed=true] code{color:#dcebd6}
+.wallet-directory-option[aria-pressed=true] .wallet-directory-mark{border-color:#d4edb7;background:#d4edb7}
+.wallet-directory-option[aria-pressed=true] .wallet-directory-mark::after{
+  content:"";width:5px;height:9px;border:solid #153d2f;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)
+}
+.wallet-delegation-dialog .wallet-directory-pages{margin:8px 0;gap:5px;color:#526c5f}
+.wallet-delegation-dialog .wallet-directory-pages button{
+  min-height:44px;min-width:44px;border-radius:999px;padding:7px 13px;font-size:.78rem;
+  font-weight:650;background:#dfeadb;color:#315b47
+}
+.wallet-delegation-dialog .wallet-directory-pages button:disabled,
+.wallet-delegation-dialog .wallet-directory-search button:disabled{opacity:.48;cursor:not-allowed}
+.wallet-delegation-dialog .wallet-directory-selection{
+  margin:5px 0 0;padding:13px;border-radius:16px;background:#dcebd7;gap:6px
+}
+.wallet-directory-selected-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wallet-directory-selected-heading strong{font-size:.76rem;font-weight:680;color:#365b45}
+.wallet-selected-dot{width:8px;height:8px;border-radius:50%;background:#397758;flex:none}
+.wallet-directory-selection #wallet-directory-selected-label{font-weight:730;font-size:1rem;color:#153d2f}
+.wallet-directory-selection #wallet-directory-selected-id{background:transparent;padding:0;color:#315b47;font-size:.76rem;line-height:1.4}
+.wallet-delegation-dialog #wallet-directory-copy{
+  min-height:44px;border-radius:999px;background:#153d2f;color:#f4f8ef;font-weight:650;font-size:.84rem
+}
+.wallet-delegation-dialog #wallet-directory-copy:hover{background:#265644;color:#fff}
+.wallet-delegation-dialog .wallet-directory-selection p:empty{display:none}
+.wallet-directory-readonly{margin:12px 0 0;font-size:.72rem;color:#526c5f;line-height:1.45}
+@media(max-width:400px){
+  body.v2-shell .wallet-delegation-dialog{padding:17px;border-radius:23px}
+  .wallet-delegation-dialog .wallet-directory-search button{padding-inline:12px}
+  .wallet-directory-field{padding-inline:10px;gap:6px}
+}
+@media(prefers-reduced-motion:reduce){
+  .wallet-directory-progress[data-phase=checking] .wallet-directory-loader{animation:none}
+  .wallet-delegation-dialog .wallet-directory-option,.wallet-directory-mark{transition:none}
+  .wallet-delegation-dialog .wallet-directory-option:active{transform:none}
 }
