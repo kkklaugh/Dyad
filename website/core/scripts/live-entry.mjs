@@ -1,3 +1,15 @@
+import {firstChargeRoute} from './native-pay-first-charge.mjs';
+import {productPath} from './native-pay-product-rail.mjs';
+import {productReleaseRoute,productReleaseStage} from './native-pay-product-release-parent.mjs';
+import {productReleasePath} from '../../extras/v2.pay-product-release.mjs';
+import {nativeManualPath} from './native-manual-owner-wire.mjs';
+import {nativeManualDeploymentScope,nativeManualOrdinaryBlocked} from './native-manual-owner-isolation.mjs';
+import {nativeHandoffRoute} from './native-handoff.mjs';
+import {createBootstrapParent,recordBootstrapParentFailure,PATH as nativeBootstrapProbePath} from './native-bootstrap-probe.mjs';
+import {reviewedBootstrapParentPin} from './native-bootstrap-probe-pins.mjs';
+import {parentChainReadPath,createParentChainRead,nativeEvergreenRoute} from './parent-chain-read.mjs';
+import {walletPreparationPath} from './wallet-preparation-api.mjs';
+import {payWalletPath} from './pay-wallet-api.mjs';
 import {autopayPath} from './autopay-api.mjs';
 import {partnerPath} from './partner-api.mjs';
 
@@ -11,11 +23,20 @@ import {memberPosition} from './member-position.mjs';
 import {merchantSetup} from './merchant-setup.mjs';
 import {sharedDirectory} from './shared-directory.mjs';
 import {evergreen} from './evergreen.mjs';
-import {nativeHandoffRoute} from './native-handoff.mjs';
 const noStore={"Cache-Control":"no-store"};
 export default {async fetch(req,env,ctx){
  const url=new URL(req.url);
- if(partnerPath.test(url.pathname)||autopayPath.test(url.pathname)||nativeHandoffRoute.test(url.pathname))return evergreen(req);
+ const productRoute=productReleaseRoute(url,req.method,process.env);
+ if(url.pathname===productPath||url.pathname===productReleasePath)return productRoute?evergreen(req):Response.json({code:'native-pay-product-paused'},{status:404,headers:{'cache-control':'no-store'}});
+ if(!productRoute&&nativeManualOrdinaryBlocked(url,req.method,nativeManualDeploymentScope(process.env)))return Response.json({code:'native-manual-isolation-paused'},{status:503,headers:{'cache-control':'no-store'}});
+ if(url.pathname===nativeManualPath)return evergreen(req);
+ if(url.pathname===nativeBootstrapProbePath){
+  const proof=createBootstrapParent({env:process.env,pin:reviewedBootstrapParentPin,diagnostic:recordBootstrapParentFailure});
+  return proof?proof(req):Response.json({code:'probe-off'},{status:404,headers:{'cache-control':'no-store'}});
+ }
+ if(url.pathname===parentChainReadPath)return createParentChainRead()(req);
+ if(nativeHandoffRoute.test(url.pathname)||nativeEvergreenRoute.test(url.pathname))return evergreen(req);
+ if(walletPreparationPath.test(url.pathname)||payWalletPath.test(url.pathname)||partnerPath.test(url.pathname)||autopayPath.test(url.pathname))return evergreen(req);
  
  if (/^\/api\/v2\/evergreen(?:\/(?:challenge|prove|position|positions|quote|assemble|access-check|merchant-revenue|public-profile|pay-(?:quote|assemble|confirm|status|positions|access-check|portfolio-revoke)))?$/.test(url.pathname)) return evergreen(req);
  if (/^\/api\/v2\/directory(?:\/(?:challenge|update|offer))?$/.test(url.pathname)) return sharedDirectory(req);

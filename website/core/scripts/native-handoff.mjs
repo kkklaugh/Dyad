@@ -35,11 +35,11 @@ export function nativeHandoffMessage({state,challenge,address,expiresAt,sessionB
  if(!hash(state)||!hash(challenge)||!handoffAddress(address)||!hash(sessionBinding)||!hash(credentialBinding)||!int(expiresAt))throw Error('handoff-proof');
  return Buffer.from(JSON.stringify([handoffProtocol,nativePublicParentOrigin,handoffSigner,state,challenge,address,expiresAt,sessionBinding,credentialBinding]),'utf8');
 }
-export function createNativeHandoff({clock=Date.now,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,issuer,reply,reject,enabled=false}={}){
+export function createNativeHandoff({clock=Date.now,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,issuer,reply,reject,enabled=false,productHints=null}={}){
  if(!enabled||![clock,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,issuer?.start,issuer?.verifyRedeem,reply,reject].every(f=>typeof f==='function'))return null;
  return async function handle(action,input,origin){
   if(origin!==nativePublicParentOrigin)return reject('native-handoff-unavailable',503);
-  if(action==='native-handoff-terms')return reply({protocol:handoffProtocol,readOnly:true});
+  if(action==='native-handoff-terms')return reply({protocol:handoffProtocol,readOnly:true,...(productHints?{productHints:{stake:productHints.stake===true,pay:productHints.pay===true}}:{})});
   if(action==='native-handoff-start'){
    if(!exact(input,['challenge','expectedOwner','mode'])||!['connect','switch'].includes(input.mode)||input.mode==='switch'&&input.expectedOwner!==null||!hash(input.challenge)||(input.expectedOwner!==null&&!handoffAddress(input.expectedOwner)))return reject('native-handoff-invalid',400);
    const state=randomBytes(32).toString('hex'),nonce=randomBytes(16).toString('base64url'),issuedAt=clock(),expiresAt=issuedAt+handoffTTL;

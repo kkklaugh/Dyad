@@ -1,7 +1,14 @@
+import {firstChargeRoute} from '../core/scripts/native-pay-first-charge.mjs';
+import {productPath,productParent} from '../core/scripts/native-pay-product-rail.mjs';
+import {productReleaseRoute,productReleaseStage} from '../core/scripts/native-pay-product-release-parent.mjs';
+import {productReleasePath} from '../extras/v2.pay-product-release.mjs';
+import {nativeManualParent,nativeManualPath} from '../core/scripts/native-manual-owner-wire.mjs';
+import {nativeManualDeploymentScope,nativeManualOrdinaryBlocked} from '../core/scripts/native-manual-owner-isolation.mjs';
 import production from '../runtime/production.mjs';
 import {realGate} from "../server/member-gate.mjs";
 import google from '../server/google-api.cjs';
 import app from '../dist/index.js';
+import {PARENT as probeOrigin,PATH as probePath} from '../core/scripts/native-bootstrap-probe.mjs';
 export default {async fetch(req){
  if(process.env.VERCEL_ENV==='production')return production.fetch(req);
  const url=new URL(req.url);
@@ -13,8 +20,22 @@ export default {async fetch(req){
   url.pathname=path;
  }
  url.searchParams.delete('__dyad_path');
+ const manualMode=nativeManualDeploymentScope(process.env);
+ // Detached direct route is explicitly paused until actual reviewed
+ // signer/issuer/catalog adapter is mounted. No browser fallback.
+ const manual=url.pathname===nativeManualPath, product=[productPath,productReleasePath].includes(url.pathname),productRead=productReleaseRoute(url,req.method,process.env);
+ if(product&&!productRead)return Response.json({code:'native-pay-product-paused'},{status:404,headers:{'cache-control':'no-store'}});
+ if(manual&&!manualMode)return Response.json({code:'native-manual-paused'},{status:503,headers:{'cache-control':'no-store'}});
+ if(!productRead&&!(productReleaseStage(process.env)&&firstChargeRoute(new Request(url,{method:req.method,headers:req.headers})))&&nativeManualOrdinaryBlocked(url,req.method,manualMode))return Response.json({code:'native-manual-isolation-paused'},{status:503,headers:{'cache-control':'no-store'}});
  const partner=/^\/api\/partner\/v1\/(?:challenge|verify|check)$/.test(url.pathname);
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&(partner?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
+ // The exact reviewed service-to-service probe intentionally has NO browser
+ // Origin. It still requires the fixed Preview host and the downstream
+ // independent deployment JWT, HMAC, freshness and zero-money checks.
+ const probe=url.pathname===probePath;
+ if(manual&&(url.origin!==nativeManualParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-manual-denied'},{status:403});
+ if(product&&(url.origin!==productParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403});
+ if(probe&&(url.origin!==probeOrigin||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>k==='origin'||k==='cookie'||k==='referer'||k.startsWith('sec-fetch-'))))return Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;

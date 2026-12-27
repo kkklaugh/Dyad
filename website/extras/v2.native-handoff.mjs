@@ -18,12 +18,13 @@ const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-
 export function createNativeHandoffClient({request,location=globalThis.location,storage,fetcher=fetch,clock=Date.now,pin=PIN,navigate=url=>location.assign(url)}={}){
  try{storage=storage??globalThis.sessionStorage;}catch{storage=null;}
  const exactOrigin=()=>pin.enabled===true&&location?.origin===pin.parent;
- let running=false,generation=0,callbackCode=returnedCode;
+ let running=false,generation=0,callbackCode=returnedCode,hints={stake:false,pay:false};
  function removePending(){try{storage.removeItem(key);}catch{}}
  function clear(){generation++;removePending();callbackCode=null;}
  function previousOwner(){try{const x=storage.getItem(ownerKey);return addr(x)?x:null;}catch{return null;}}
  function pending(){try{return typeof callbackCode==='string'||storage.getItem(key)!==null;}catch{return typeof callbackCode==='string';}}
- async function available(){if(!exactOrigin())return false;try{const x=await request(api+'terms');return x?.protocol===protocol&&x.readOnly===true;}catch{return false;}}
+ async function available(){hints={stake:false,pay:false};if(!exactOrigin())return false;try{const x=await request(api+'terms');const ok=x?.protocol===protocol&&x.readOnly===true;if(ok)hints={stake:x.productHints?.stake===true,pay:x.productHints?.pay===true};return ok;}catch{return false;}}
+ const productReady=kind=>exactOrigin()&&hints[kind]===true;
  async function begin(view='catalog',{switchWallet=false}={}){
   if(!exactOrigin()||running)throw Error('native-handoff-invalid');running=true;
   try{
@@ -82,5 +83,5 @@ export function createNativeHandoffClient({request,location=globalThis.location,
   const denied=()=>Promise.reject(Error('native-handoff-read-only'));
   return {name:'Dyad wallet · read-only',async enable(){assertLive();return {nativeHandoffReadOnly:true,getNetworkId:async()=>{assertLive();return 0;},getChangeAddress:async()=>{assertLive();return address;},getUsedAddresses:async()=>{assertLive();return [address];},getUtxos:async()=>(await read()).utxos,getBalance:async()=>(await read()).balanceCbor,signData:denied,signTx:denied,submitTx:denied};}};
  }
- return {available,begin,resume,pending,clear,provider,previousOwner,revoke};
+ return {available,productReady,begin,resume,pending,clear,provider,previousOwner,revoke};
 }

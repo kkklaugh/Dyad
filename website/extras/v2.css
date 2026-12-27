@@ -1190,3 +1190,42 @@ body.v2-shell[data-v2-input=pointer] :is(button,a[href],summary,[role=tab],#wall
 .v2-shell .legacy-google-wallet{margin-top:10px;background:#e9eeea;color:#38574a}
 .v2-shell .legacy-google-wallet .wallet-choice-meta{white-space:normal;text-align:right}
 .v2-shell #wallet-utxos-note{margin:6px 0 4px}
+/* Pay Smart Wallet feature-gated UI; no changes to legacy V2 cards. */
+.v3-wallet-card{background:#d4e8d2;color:#173e30;padding:18px;border-radius:24px;margin-bottom:12px;min-width:0}
+.v3-wallet-heading,.v3-wallet-mandate-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.v3-wallet-heading h4,.v3-wallet-heading h2,.v3-wallet-mandate-head h5{margin:0;font-weight:700;font-size:1rem}.v3-wallet-heading h2{font-size:1.2rem}
+.v3-wallet-badge{font-size:.69rem;font-weight:700;color:#3b6550;background:#edf4e9;padding:.34rem .55rem;border-radius:999px}
+.v3-wallet-balance-label{display:block;font-size:.78rem;margin-top:16px}.v3-wallet-balance{display:block;font-size:clamp(1.5rem,4vw,2.4rem);line-height:1.2;font-weight:750;overflow-wrap:anywhere}.v3-wallet-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:10px 0}
+.v3-wallet-fact{display:grid;gap:4px;min-width:0;font-size:.76rem}.v3-wallet-fact strong{font-size:.88rem;overflow-wrap:anywhere}.v3-wallet-note{font-size:.78rem;color:#375c49;margin:8px 0;line-height:1.45}
+.v3-wallet-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.v3-wallet-actions button,.v3-wallet-secondary{min-height:44px;flex:auto;border:0;border-radius:12px;background:#3d5a4a;color:white;padding:10px 13px;font:inherit;font-size:.84rem}.v3-wallet-actions .dyad-cta{background:#153e2e;color:#fff}
+.v3-wallet-mandate{background:#eff7e8;padding:12px;border-radius:16px;margin-top:9px;min-width:0}.v3-wallet-warning{font-size:.84rem;background:#f7e7c9;color:#694b1a;padding:10px;border-radius:12px}
+#pay-smart-wallet-dialog{box-sizing:border-box;max-width:min(28rem,calc(100vw - 24px));width:100%;max-height:calc(100dvh - 28px);border:0;border-radius:24px;padding:18px;background:#f4f7f0;color:#173e30;overflow:auto}
+#pay-smart-wallet-dialog::backdrop{background:#183d2e75;backdrop-filter:blur(4px)}.v3-wallet-review{display:grid;gap:12px}.v3-wallet-review label{display:grid;gap:6px;font-size:.85rem}.v3-wallet-review input{width:100%;box-sizing:border-box;padding:12px;border:0;border-radius:12px;background:#e2ebdc;color:#173e30;font:inherit}.v3-wallet-review details{background:#e6efe0;padding:12px;border-radius:14px}.v3-wallet-review details p{font-size:.8rem}.v3-wallet-review button{min-height:44px;border-radius:13px;border:0}.v3-wallet-review button:disabled{opacity:.68;cursor:not-allowed}
+#v2-wallet-primary{margin:8px 0 12px}#wallet-chooser .google-wallet{background:#153f30;color:#fff;margin:0}#wallet-chooser .google-wallet:hover{background:#24533f}#wallet-chooser .google-wallet .wallet-choice-meta{color:#d4edb7}.wallet-secondary-heading{font-size:.8rem;font-weight:650;margin:12px 0 4px;color:#476053}
+
+/* Keep figures clean, compact and distinct from legacy pill labels. */
+#pay-smart-wallet .v3-wallet-card strong,#pay-smart-wallet-dialog .v3-wallet-review strong{background:none;padding:0;border-radius:0;color:#153e30;min-height:0}
+#pay-smart-wallet .v3-wallet-balance{font-size:clamp(1.9rem,5vw,2.6rem);font-weight:750}
+#pay-smart-wallet-dialog .v3-wallet-review>.v3-wallet-fact{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:10px}
+#pay-smart-wallet-dialog .v3-wallet-review>.v3-wallet-fact strong{text-align:right;white-space:normal}
+#pay-smart-wallet-dialog .v3-wallet-heading{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center}
+#pay-smart-wallet-dialog .v3-wallet-heading>button{width:auto;min-width:44px;padding:10px}
+#pay-smart-wallet-dialog .v3-wallet-heading .v3-wallet-badge{grid-column:2;justify-self:start}
+#pay-smart-wallet-dialog .v3-wallet-review{gap:10px}
+
+#pay-smart-wallet-dialog button.slide-grip{position:absolute;left:6px;top:6px;width:56px;height:56px;min-height:56px;padding:0;border:0;border-radius:999px;background:#f2f8ed;display:grid;place-items:center;touch-action:none;cursor:grab;transform:translateX(calc(var(--slide) * (100cqw - 68px)));transition:transform .28s cubic-bezier(.2,.72,.24,1);color:#153d2f}
+#pay-smart-wallet-dialog .slide-sign{container-type:inline-size}
+#pay-smart-wallet-dialog .slide-sign[data-dragging=true] button.slide-grip{transition:none;cursor:grabbing}
+@media(prefers-reduced-motion:reduce){#pay-smart-wallet-dialog button.slide-grip{transition:none}}
+
+.pay-funding-guide{border:0!important;min-width:0;background:#f4e8cf;color:#5b451e;border-radius:16px;padding:12px;display:grid;gap:7px;font-size:.83rem;line-height:1.45}.pay-funding-guide[hidden],#pay-funding-address-row[hidden]{display:none!important}.pay-funding-guide strong{color:inherit;font-weight:700;background:none!important;padding:0!important;white-space:normal}.pay-funding-guide p,.pay-funding-guide small{margin:0;color:inherit}.pay-funding-guide small{font-size:.75rem}#pay-funding-address-row{display:grid;gap:6px;min-width:0}#pay-funding-address-row input{width:100%;box-sizing:border-box;min-width:0;font-size:.8rem;background:#fff9eb;color:#49371b;border:0;border-radius:9px;padding:10px;user-select:text}#pay-funding-address-row label{font-weight:650;font-size:.78rem}#pay-funding-copy{min-height:44px!important;background:#4d583e!important;color:#fff!important;border:0!important;border-radius:12px!important;padding:9px 12px!important;width:100%}#pay-funding-copy-status{font-size:.75rem}
+
+/* Native testnet identity proof is explicit; this compact banner stays
+   visible while waiting without covering the mobile navigation or form. */
+body.v2-shell .native-portfolio-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;background:#e7eee5;border-radius:14px;color:#153d2f;margin:0 0 14px}
+body.v2-shell .native-portfolio-banner[hidden]{display:none!important}
+body.v2-shell .native-portfolio-copy{min-width:0;flex:1}
+body.v2-shell .native-portfolio-copy strong{display:block;font-size:0.98rem}
+body.v2-shell .native-portfolio-copy p{margin:4px 0 0;color:#465c50;font-size:.82rem;line-height:1.4}
+body.v2-shell #native-portfolio-action{flex:none;white-space:normal;max-width:44%;background:#153d2f;color:#fff;border:0;border-radius:100px;padding:10px 16px;font-size:.85rem;line-height:1.2}
+body.v2-shell #native-portfolio-action:disabled{opacity:.65}
+@media(max-width:760px){body.v2-shell .native-portfolio-banner{padding:12px;gap:10px;margin-bottom:10px}body.v2-shell #native-portfolio-action{max-width:42%;padding:10px 12px}}

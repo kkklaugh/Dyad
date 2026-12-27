@@ -26,3 +26,14 @@ node --experimental-transform-types checks/autopay-member-fee.mjs
 
 node checks/v2-member-fee.mjs
 node checks/autopay-funding.mjs
+
+# Additional reviewed product source regressions (no external network).
+node checks/v3-pay-wallet-ui.mjs
+node checks/v3-pay-product-pending.mjs
+node checks/v3-pay-wallet-actions.mjs
+node --experimental-transform-types checks/pay-wallet-v3-recovery.mjs
+node --experimental-transform-types checks/pay-wallet-v3.mjs
+node checks/native-stp-release-journal.mjs
+node checks/native-public-owner-wrapper.mjs
+# Pair fixture is run against the separately built exact signer closure.
+# DYAD_STP_SIGNER_SOURCE=<closure> node checks/native-stp-pair-owner-scope.mjs

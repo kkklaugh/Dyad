@@ -1,7 +1,7 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {deserializeAddress} from '@meshsdk/core';
+import {deserializeAddress,TxBuilder,certificate,validity} from '@meshsdk/core';
 import {hybridAddress,stakeAddress} from '../src/subscription.ts';
-import {assembleWalletWitness,createKoiosPreprodReads} from '../worker-beta/unsigned-preprod.ts';
+import {assembleWalletWitness,createKoiosPreprodReads,decodeWallet,verifiedJoinInputs} from '../worker-beta/unsigned-preprod.ts';
 import {buildPay} from '../worker-beta/pay-preprod.ts';
 import {buildEvergreenExit,buildEvergreenJoin} from '../worker-beta/evergreen-preprod.ts';
 import {decimal,getTier,hash28,hash32,index,isSelf,network,version,walletIdentity,historicalPoolRate,activationQuote,tiers,evaluateEligibility,stakeMarkerAmount,validTierLovelace} from './evergreen-policy.mjs';
@@ -337,6 +337,18 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       return results;
     },
     async hasPosition(owner,member){return (await positionsAt(owner,member)).length>0;},
+    async verifyRetainedJoin(row,owner,member){
+      if(!hash32.test(row?.txHash??'')||!index(row?.until)||!owner||!member)return false;
+      const [h,m]=await Promise.all([tip(),txInfo([row.txHash])]);
+      const valid=(tx,head)=>{
+        if(!tx||tx.tx_hash!==row.txHash||head.height-tx.block_height<6||!index(tx.absolute_slot)||tx.absolute_slot>=row.until||tx.absolute_slot>head.slot||tx.valid_contract===false||!Array.isArray(tx.collateral_inputs)||tx.collateral_inputs.length!==0||tx.collateral_output!==null||!Array.isArray(tx.plutus_contracts)||tx.plutus_contracts.length!==0||!Array.isArray(tx.native_scripts)||tx.native_scripts.length!==0||!Array.isArray(tx.outputs))return null;
+        const out=tx.outputs.filter(o=>index(o.tx_index)&&parsePosition(tx,o.tx_index,member,owner));return out.length===1?out[0].tx_index:null;
+      };
+      const tx=m.get(row.txHash),position=valid(tx,h);if(position===null)return false;
+      const [fresh,second]=await Promise.all([tip(),txInfo([row.txHash])]),again=second.get(row.txHash);
+      return fresh.height>=h.height&&fresh.slot>=h.slot&&valid(again,fresh)===position&&again.block_height===tx.block_height&&again.block_hash===tx.block_hash;
+    },
+
     async volume(owners){
       const head=await tip();
       const confirmedHeight=head.height-2;
@@ -421,6 +433,22 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
           outputs[0].value!==expected.lovelace || tx.outputs.some(row=>
             row.payment_addr?.bech32!==recipient && paymentAt(row.payment_addr?.bech32)!==member.payment)) return {status:'unverified'};
       return {status:'confirmed',confirmedAt:tx.tx_timestamp*1000};
+    },
+    // Native wallet creator quote is intentionally separate from legacy v1
+    // bundled runtime (which has incompatible/unbounded TTL assumptions).
+    async nativeStake(wallet,action){
+      if(!['register','delegate'].includes(action))throw Error('stake-action');
+      const payer=await decodeWallet(wallet,true),owner=walletIdentity(wallet.changeAddress);
+      if(!owner||payer.paymentHash!==owner.payment||payer.stakeHash!==owner.stake)throw Error('wallet-address');
+      const reward=stakeAddress(owner.stake),head=await tip();
+      const [account,blocks,params,verified]=await Promise.all([query('account_info',{_stake_addresses:[reward]}),query('blocks?limit=1'),chain.protocol(head.epoch),verifiedJoinInputs(chain,payer,'')]);
+      if(account.length>1||account.length===1&&(account[0].stake_address!==reward||!['registered','deregistered','not registered'].includes(account[0].status))||Boolean(account[0]?.status==='registered')!==(action==='delegate')||blocks.length!==1||!pool.test(blocks[0].pool))throw Error('stake-account');
+      const poolId=blocks[0].pool,inputs=verified.filter(u=>u.output.address===payer.address),expiresAtSlot=head.slot+120;
+      if(!inputs.length)throw Error('no-funds');
+      const cert=action==='register'?certificate.stakeVoteRegistrationAndDelegation({stake:reward,pool:poolId,drep:'alwaysAbstain'}):certificate.stakeAndVoteDelegation({stake:reward,pool:poolId,drep:'alwaysAbstain'});
+      const built=await new TxBuilder({network:'preprod',params,evaluator:null}).build([validity({invalidHereafter:expiresAtSlot}),cert],{payer:{changeAddress:payer.address,utxos:inputs}});
+      if(!built.outputs.length||built.outputs.some(o=>o.address!==payer.address))throw Error('stake-output');
+      return {network,action:'stake',creatorAction:action,pool:poolId,unsignedCbor:built.tx,txHash:built.txHash,feeLovelace:String(built.fee),expiresAtSlot};
     },
     async exit(wallet,hash,outputIndex) {
       const tx = (await txInfo([hash])).get(hash);

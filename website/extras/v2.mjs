@@ -1,8 +1,15 @@
+import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
+import {bindPayWalletV3} from '/v2.pay-wallet.mjs';
+import {bindWalletPreparation} from '/v2.prepare-wallet-actions.mjs';
+import {bindV3OwnerActions,approvedPayWalletOrigin,sameNativePayOwner} from '/v2.pay-wallet-actions.mjs';
+import {makeIndependentV3Guard} from '/v2.pay-wallet-ledger.mjs';
+import {createParentChainReadFetcher} from '/v2.chain-read.mjs';
 import {walletControls} from '/wallet-controls.mjs';
 import {bindSlideSign} from '/slide-sign.mjs';
 import {walletProviderID,prepareHostedWallet,getHostedWalletProvider,clearHostedConnection} from '/google/google-wallet.mjs';
 import {WalletSession} from '/wallet.mjs';
+import {nativeWalletAvailable,nativeWalletId,getNativeWalletProvider,clearNativeConnection,focusNativeConnection} from '/native-wallet-bridge.mjs';
 import {createNativeHandoffClient,nativePublicWalletId} from '/v2.native-handoff.mjs';
 import {mergeWitness} from '/parity/merge-witness.mjs';
 import {assertAssembledPreview,assertAutopayQuoteRisk,assertPinnedAutopayTerms,assertAutopayWalletIntent} from '/autopay-assemble-guard.mjs';
@@ -11,6 +18,7 @@ import {displayWalletAddress} from '/wallet-address.mjs';
 import {getTier,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
+  nativeSameTabReturning:['正在完成 Google 錢包登入…','Finishing Google wallet sign-in…'],nativeSameTabReturningCompact:['登入中…','Signing in…'],nativeSameTabFailed:['登入未完成，請使用原本的 Google 帳號及 Passkey 重試。','Sign-in did not finish. Retry with your original Google account and passkey.'],nativeSameTabExpired:['唯讀登入已到期，請重新登入。','Read-only session expired. Sign in again.'],nativeSameTabFailedTitle:['Google 登入尚未完成','Google sign-in incomplete'],nativeSameTabReadOnly:['Google 錢包為唯讀 Beta，請連接交易錢包。','Google wallet is read-only beta. Connect a transaction-capable wallet.'],nativeSameTabSwitch:['切換 Google 帳號','Switch Google account'],nativeSameTabLabel:['Google · 唯讀','Google · Read-only'],nativeGoogleSignIn:['使用 Google 登入','Sign in with Google'],nativeGoogleComing:['正在確認 Google 登入服務…','Checking Google sign-in…'],nativeGoogleUnavailable:['Google 登入暫時無法使用。其他錢包不受影響。','Google sign-in is temporarily unavailable. Other wallets remain available.'],nativeReadBadge:['唯讀 Beta','Read-only beta'],nativeCip30Label:['CIP-30 錢包（支援交易）','CIP-30 wallets (transactions)'],nativeChooserNote:['Google 登入與 Passkey 在同一分頁完成；目前僅供查詢 Preprod 錢包。','Google sign-in and passkey complete in this tab. Wallet reads on Preprod only.'],nativeTransactionNote:['交易可使用 CIP-30 或既有 UTXOS Google 錢包；不同地址為不同帳戶，資產不會自動移轉。','Use a CIP-30 wallet or your existing UTXOS Google wallet for transactions. Different addresses are separate accounts; assets are not moved.'],nativeReadTitle:['Google 錢包 · 唯讀 Beta','Google wallet · Read-only beta'],nativeReadNote:['可查詢餘額、訂閱與商家資訊；尚不能使用此 Google 錢包交易。','View balance, subscriptions and merchant data. Transactions from this Google wallet are not yet enabled.'],nativeUseCip30:['連接交易錢包','Use transaction wallet'],nativeReconnect:['重新登入','Sign in again'],nativeLegacyChoice:['UTXOS Google 錢包','UTXOS Google wallet'],nativeLegacyName:['UTXOS · Google','UTXOS · Google'],nativeLegacyTx:['交易','Transactions'],nativeLegacyNote:['既有 UTXOS 帳戶；使用原本的登入流程，可能另開視窗。','Existing UTXOS account; the original sign-in flow may open a separate window.'],nativeLegacyLoading:['正在確認既有 UTXOS 錢包…','Checking existing UTXOS wallet…'],nativeLegacyUnavailable:['UTXOS 錢包目前無法使用，仍可連接 CIP-30 錢包。','UTXOS is currently unavailable. You can still use a CIP-30 wallet.'],
   payAutoRefund:['預計退款（不含手續費）','Refund (before network fee)'],payAutoDeposit:['預存總額','Total deposit'],
   payAutoLedger:['可退回的鏈上保留額','Refundable ledger reserve'],payAutoCollateral:['獨立抵押輸入（非費用）','Separate collateral input (not a fee)'],payAutoCollateralRisk:['交易失敗最高抵押損失','Maximum collateral at risk'],payAutoCollateralReturn:['抵押返還額','Collateral return'],
   payAutoRemaining:['未使用訂閱費','Unused subscription funds'],payBudgetNetwork:['可退手續費預算','Refundable fee budget'],payBudgetNetworkCap:['每次扣款最多 1 tADA','Up to 1 tADA per charge'],payAutoFeeRemaining:['剩餘手續費預算','Unused fee budget'],payAutoFeePaid:['已確認扣款手續費','Confirmed charge fees'],payAutoRefundable:['可退回總額（含保留額）','Total refundable (incl. reserve)'],payAutoWalletFee:['本次錢包交易費','Wallet transaction fee'],payAutoLegacy:['舊版授權 · 僅供退款','Legacy authorization · recovery only'],payAutoUnknownFees:['手續費資料尚未確認','Fee details not verified'],payAutoPeriodsLeft:['剩餘期數','Periods remaining'],payAutoPaidUntil:['已付資格至','Paid access until'],
@@ -40,7 +48,6 @@ const copy = {
   payAutoOpenSuccess:['自動續訂授權已確認','Auto-renew authorized'],payAutoOpenSuccessHelp:['已確認預存授權，付款資格以鏈上實際扣款為準。','Your funding authorization is confirmed. Access depends on the actual confirmed payment.'],
   payAutoCancelSuccessHelp:['已取消未來扣款，退款以鏈上交易為準。','Future charges are canceled; refund is recorded on-chain.'],
 
-  nativeSameTabReturning:['正在完成 Google 錢包登入…','Finishing Google wallet sign-in…'],nativeSameTabReturningCompact:['登入中…','Signing in…'],nativeSameTabFailed:['登入未完成，請使用原本的 Google 帳號及 Passkey 重試。','Sign-in did not finish. Retry with your original Google account and passkey.'],nativeSameTabExpired:['唯讀登入已到期，請重新登入。','Read-only session expired. Sign in again.'],nativeSameTabFailedTitle:['Google 登入尚未完成','Google sign-in incomplete'],nativeSameTabReadOnly:['Google 錢包為唯讀 Beta，請連接交易錢包。','Google wallet is read-only beta. Connect a transaction-capable wallet.'],nativeSameTabSwitch:['切換 Google 帳號','Switch Google account'],nativeSameTabLabel:['Google · 唯讀','Google · Read-only'],nativeGoogleSignIn:['使用 Google 登入','Sign in with Google'],nativeGoogleComing:['正在確認 Google 登入服務…','Checking Google sign-in…'],nativeGoogleUnavailable:['Google 登入暫時無法使用。其他錢包不受影響。','Google sign-in is temporarily unavailable. Other wallets remain available.'],nativeReadBadge:['唯讀 Beta','Read-only beta'],nativeCip30Label:['CIP-30 錢包（支援交易）','CIP-30 wallets (transactions)'],nativeChooserNote:['Google 登入與 Passkey 在同一分頁完成；目前僅供查詢 Preprod 錢包。','Google sign-in and passkey complete in this tab. Wallet reads on Preprod only.'],nativeTransactionNote:['交易可使用 CIP-30 或既有 UTXOS Google 錢包；不同地址為不同帳戶，資產不會自動移轉。','Use a CIP-30 wallet or your existing UTXOS Google wallet for transactions. Different addresses are separate accounts; assets are not moved.'],nativeReadTitle:['Google 錢包 · 唯讀 Beta','Google wallet · Read-only beta'],nativeReadNote:['可查詢餘額、訂閱與商家資訊；尚不能使用此 Google 錢包交易。','View balance, subscriptions and merchant data. Transactions from this Google wallet are not yet enabled.'],nativeUseCip30:['連接交易錢包','Use transaction wallet'],nativeReconnect:['重新登入','Sign in again'],nativeLegacyChoice:['UTXOS Google 錢包','UTXOS Google wallet'],nativeLegacyName:['UTXOS · Google','UTXOS · Google'],nativeLegacyTx:['交易','Transactions'],nativeLegacyNote:['既有 UTXOS 帳戶；使用原本的登入流程，可能另開視窗。','Existing UTXOS account; the original sign-in flow may open a separate window.'],nativeLegacyLoading:['正在確認既有 UTXOS 錢包…','Checking existing UTXOS wallet…'],nativeLegacyUnavailable:['UTXOS 錢包目前無法使用，仍可連接 CIP-30 錢包。','UTXOS is currently unavailable. You can still use a CIP-30 wallet.'],
   portfolioOverview:['訂閱總覽','Subscription overview'],portfolioTotal:['總訂閱金額','Total subscription amount'],
   portfolioTotalNote:['當期 Pay 費用 ＋ Stake 本金（非總支出）','Current Pay fees + Stake principal (not total spending)'],
   portfolioCount:['訂閱數量','Subscriptions'],portfolioCountNote:['有效及待確認方案','Active and pending plans'],
@@ -48,6 +55,18 @@ const copy = {
   yieldNotLive:['尚未開放 Yield 訂閱。','Yield subscriptions are not yet available.'],
   portfolioRetry:['重試登入驗證','Retry wallet verification'],portfolioConnecting:['正在確認錢包身份…','Verifying wallet identity…'],
   portfolioRetryHint:['登入驗證未完成。請重試，才能查看私人 Pay 訂閱。','Wallet verification did not complete. Retry to view private Pay memberships.'],
+  nativeProofReady:['錢包已連接，確認身分','Wallet connected · verify identity'],
+  nativeProofReadyNote:['只需確認一次唯讀會員訊息，不會花費 tADA。','Confirm one read-only membership message. No tADA will be spent.'],
+  nativeProofChallenge:['正在準備身分驗證','Preparing identity verification'],
+  nativeProofReview:['等待錢包確認','Waiting for wallet confirmation'],
+  nativeProofReviewNote:['請切回原先開啟的 Dyad 錢包分頁，確認唯讀會員訊息；不要關閉分頁。','Switch back to the existing Dyad wallet tab and confirm the read-only membership message. Keep both tabs open.'],
+  nativeProofFocus:['回到錢包確認','Return to wallet'],
+  nativeProofFinishing:['正在驗證唯讀訊息','Verifying read-only message'],
+  nativeProofTimeout:['驗證等候逾時，請重新連接','Verification timed out · reconnect'],
+  nativeProofTimeoutNote:['使用原有 Passkey 重新連接即可，不需建立新錢包。','Reconnect with your existing passkey. Do not create a new wallet.'],
+  nativeProofReconnect:['重新連接','Reconnect'],
+  nativeProofClosed:['錢包連線已中斷','Wallet connection closed'],
+  nativeSameTabReturning:['正在完成錢包登入…','Finishing wallet sign-in…'],nativeSameTabReturningCompact:['登入中…','Signing in…'],nativeSameTabFailed:['登入未完成，請用原本的 Google 帳號與 Passkey 重新連接。','Sign-in was not completed. Reconnect using your original Google account and passkey.'],nativeSameTabReadOnly:['目前為唯讀測試錢包，尚未開放交易。','This test wallet is read-only; transactions are not enabled.'],nativeSameTabSwitch:['切換 Google 帳號','Switch Google account'],nativeSameTabLabel:['Google 錢包 · 唯讀','Google wallet · read-only'],
   payEventExpiry:['會員資格到期日','Membership expires'],payEventPending:['付款待確認','Payment pending'],payEventActive:['會員付款已確認','Membership payment confirmed'],
 
   payRevenueTitle:['Pay 已確認收款','Confirmed Pay receipts'],payRevenueNote:['累計鏈上確認的直接付款，不包含質押本金或手續費。','Cumulative confirmed direct payments, excluding stake principal and network fees.'],
@@ -235,7 +254,7 @@ const copy = {
   slideHint:['滑到底端後放開，或聚焦後按 Enter 開啟錢包。','Release at the end, or press Enter when focused.'],
   walletSignPending:['等待錢包確認','Waiting for wallet confirmation'],
   exitPrincipal:['退出部位','Position to exit'],
-  joinReview:['本金由你掌控，商家取得質押權，交易確認後即可使用會員服務。','You retain control of principal. The merchant receives staking rights; access opens after confirmation.'],
+  joinReview:['本金由你掌控。符合啟用條件並確認入鏈後可使用會員服務，否則須等待質押快照驗證。','You retain control of principal. Access opens after confirmation if activation conditions are met; otherwise it waits for a verified stake snapshot.'],
   exitReview:['從這筆雙憑證部位取回測試 ADA，扣除該筆交易費用。','Return test ADA from this dual-credential position, less the transaction fee.'],
   setupReview:['向 Preprod 註冊或委託這個商家的質押憑證。請先核對錢包顯示的憑證、質押池和費用。','Register or delegate this merchant stake credential on Preprod. Check the credential, pool and fee in your wallet.'],
   fee:['交易手續費','Transaction fee'],
@@ -266,8 +285,8 @@ const copy = {
   wrong:['請切換到 Cardano Preprod。','Switch to Cardano Preprod.'],
   missing:['找不到可用的擴充錢包。','No supported wallet extension found.'],
   error:['錢包或 Preprod 暫時無法完成查詢。','The wallet or Preprod could not complete the request.'],
-  googleFailed:['Google 錢包未能連線。','Google wallet could not connect.'],
-  google:['使用 Google 錢包','Use Google wallet'], googleName:['Google 錢包','Google wallet'],
+  googleFailed:['Google 錢包未能連線。','Google wallet could not connect.'],nativeChainUnavailable:['Passkey 已驗證，但 Cardano Preprod 鏈上資料暫時無法讀取。請稍後重新連線，不必重新建立錢包或 Passkey。','Passkey verified, but Cardano Preprod data is temporarily unavailable. Reconnect later; do not recreate the wallet or passkey.'],
+  googlePrimary:["登入 Google","Continue with Google"],googleSecondary:["其他 Cardano 錢包","Other Cardano wallets"],google:['使用 Google 錢包','Use Google wallet'], googleName:['Google 錢包','Google wallet'],
   googleComing:['正在查詢 Google 錢包。','Checking Google wallet.'],
   googleUnavailable:['這個網址尚無 Google 錢包設定。','Google wallet is not configured for this origin.'],
   installed:['已安裝','Installed'], switchWallet:['切換錢包','Switch wallet'], disconnect:['中斷連線','Disconnect'],
@@ -330,6 +349,8 @@ let listings=[],membershipGroups=[], observed, merchantChain, profile, quote, re
 let feedback='',receiptChecking=false,positionRequest=0,directoryRequest=false,creatorRequest=false,subscriptionReads=0;
 let marketMode='stake',merchantMode='stake';
 let portfolioPass=null,portfolioExpiry=0,portfolioAuthorizing=false;
+let nativeProductDraft=null;
+let nativeProofPhase='',nativeProofTimer=null,nativeProofDeadline=0;
 let autopayConfig=null,autopayChecked=false,autopayTermsRequest=null,autopayPositions=[],payMethodSelection=null,payFundingIssue=null,payFundingCopyFeedback='';
 const payFundingCodes=new Set(['autopay-collateral','autopay-funding-shortfall','no-funds','unverified-wallet']);
 const autoEligible=p=>p.eligible===true&&Number(p.paidUntil)>Date.now()&&amountOK(p.lovelace);
@@ -338,6 +359,7 @@ const autopayLabel=p=>p.state==='cancelled'?'payAutoCancelled':p.state==='openin
 const displayDate=n=>Number.isSafeInteger(n)&&n>0?new Date(n).toLocaleString(language?'en-US':'zh-TW',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
 const validPortfolio=()=>Boolean(portfolioPass&&Date.now()<portfolioExpiry-5000);
 const nativeReadOnly=()=>session.current?.api?.nativeHandoffReadOnly===true;
+const nativeIdentity=()=>session.current?.id===nativePublicWalletId||session.current?.id===nativeWalletId;
 const payEligible=position=>position.state==='eligible'&&Number(position.expiresAt)>Date.now();
 let payListings=[],payMemberships=[],payDirectoryState='checking',payMemberState='noWallet',payPositionRequest=0,lastPayDirectoryCheck=0,lastPayPositionCheck=0;
 const marketModeTabs=['pay','stake','yield'];
@@ -538,10 +560,12 @@ async function request(path,body) {
   const response=await fetch(path,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout([API+'/prove',API+'/merchant-revenue'].includes(path)?50000:24000),
     ...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
   const result=await response.json();
-  if (!response.ok) throw Object.assign(Error('request'),{code:result.code});
+  if (!response.ok) throw Object.assign(Error('request'),{code:result.code,...(result.code==='wallet-collateral'?{failureTicket:result.failureTicket,requiredOrdinary:result.requiredOrdinary}:{})});
   if (path.startsWith(API) && (result.network!=='preprod'||result.version!==version)) throw Error('version');
   return result;
 }
+const nativeHandoff=createNativeHandoffClient({request});
+let nativeSameTabReady=false;
 const statusKey=error=>Object.hasOwn(copy,error?.code??'')?error.code:['TimeoutError','AbortError'].includes(error?.name)?'request-timeout':'error';
 
 function refreshState(id,loading,disabled=false) {
@@ -551,10 +575,8 @@ function refreshState(id,loading,disabled=false) {
   el.setAttribute('aria-disabled',String(loading||disabled));
   el.disabled=disabled||loading;
 }
-const nativeHandoff=createNativeHandoffClient({request});
-let nativeSameTabReady=false;
 function requireTransactionWallet(){
-  if(!nativeReadOnly())return true;
+  if(!nativeIdentity())return true;
   feedback='nativeSameTabReadOnly';render();walletUi.transactionChooser();return false;
 }
 function renderNativeRead(){
@@ -575,8 +597,8 @@ function decorateActions() {
       const label=make('span');
       label.className='wallet-trigger-label';el.setAttribute('aria-label',full);
       const wide=make('span',full);wide.className='wallet-trigger-wide';label.append(wide);
-      if(!session.current||nativeReadOnly()){
-        const compact=make('span',nativeReadOnly()?'Google':t(walletState==='nativeSameTabReturning'?'nativeSameTabReturningCompact':walletState==='changed'?'reconnectCompact':'connectCompact'));
+      if(!session.current||nativeIdentity()){
+        const compact=make('span',nativeIdentity()?'Google':t(walletState==='nativeSameTabReturning'?'nativeSameTabReturningCompact':walletState==='changed'?'reconnectCompact':'connectCompact'));
         compact.className='wallet-trigger-compact';label.append(compact);
       }
       el.replaceChildren(label);
@@ -586,6 +608,29 @@ function decorateActions() {
     mark.append(make('i'),make('i'));el.append(mark);
   }
 }
+function renderNativePortfolio(){
+ const native=session.current?.id===nativeWalletId;
+ const visible=(native&&!validPortfolio())||nativeProofPhase==='timeout';
+ const el=$('native-portfolio-banner'),btn=$('native-portfolio-action');
+ el.hidden=!visible;if(!visible)return;
+ const phase=nativeProofPhase||'ready';
+ const titles={ready:'nativeProofReady',challenge:'nativeProofChallenge',review:'nativeProofReview',finishing:'nativeProofFinishing',timeout:'nativeProofTimeout'};
+ $('native-portfolio-title').textContent=t(titles[phase]??'nativeProofReady');
+ $('native-portfolio-note').textContent=t(phase==='review'?'nativeProofReviewNote':phase==='timeout'?'nativeProofTimeoutNote':'nativeProofReadyNote');
+ btn.textContent=t(phase==='timeout'?'nativeProofReconnect':portfolioAuthorizing?'nativeProofFocus':'payVerify');
+ btn.disabled=(!portfolioAuthorizing&&busy)||phase==='challenge'||phase==='finishing';
+}
+function nativePortfolioAction(){
+ if(expireNativeProof())return;
+ if(portfolioAuthorizing&&session.current?.id===nativeWalletId){if(nativeProofPhase==='review')focusNativeConnection();return;}
+ if(!session.current&&nativeProofPhase==='timeout'){$('wallet-toggle').click();return;}
+ void authorizePayPortfolio();
+}
+function stopNativeProofTimer(){clearTimeout(nativeProofTimer);nativeProofTimer=null;nativeProofDeadline=0;}
+function expireNativeProof(){
+ if(!nativeProofDeadline||Date.now()<nativeProofDeadline||!portfolioAuthorizing||validPortfolio())return false;
+ clearWallet('nativeProofTimeout');nativeProofPhase='timeout';render();return true;
+}
 function render() {
   document.documentElement.lang = language ? 'en' : 'zh-Hant';
   document.title='Dyad';
@@ -594,7 +639,6 @@ function render() {
   $('language').textContent=language?'中文':'EN';
   $('language').setAttribute('aria-label',language?'繁體中文':'English');
   walletUi.render({walletState,memberState:payMemberships.some(payEligible)||autopayPositions.some(autoEligible)?'eligible':memberState,creatorState,merchantPage:false});
-  renderNativeRead();
   $('evergreen-feedback').textContent=feedback?t(feedback):receiptState==='awaiting'?'':receiptState==='expired'?t('receiptExpired'):'';
 
   $('tier-mainnet').textContent='';$('tier-mainnet').hidden=true;
@@ -643,14 +687,14 @@ function render() {
   $('review-feedback').hidden=!quote||!feedback;
   $('review-feedback').textContent=feedback?t(feedback):'';
   $('slide-sign-track').querySelector('.slide-sign-label').textContent=t(busy?'walletSignPending':'slideSign');
-  slideSign.update(quote?.txHash??null,Boolean(quote&&!locked&&!nativeReadOnly()));
+  slideSign.update(quote?.txHash??null,Boolean(quote&&!locked));
   renderReceiptArchive();
   {
     renderRevenue();
     $('merchant-stake').textContent=t(creatorState);
     refreshState('refresh-merchant',creatorState==='checking',!session.current||locked);
     $('merchant-name').hidden=Boolean(profile);
-    $('merchant-name').disabled=!session.current||locked||Boolean(profile)||nativeReadOnly();
+    $('merchant-name').disabled=!session.current||locked||Boolean(profile)||nativeIdentity();
     $('merchant-name-value').hidden=!profile;
     $('merchant-name-value').textContent=profile?.name??'';
     $('merchant-name-label').htmlFor=profile?'':'merchant-name';
@@ -659,13 +703,13 @@ function render() {
     $('merchant-stake-help').hidden=Boolean(profile&&merchantChain?.delegated);
     $('register-stake').textContent=t(!profile&&merchantChain?.delegated?'registerMerchant':merchantChain?.registered?'delegate':'stakeSetup');
     $('register-stake').hidden=Boolean(profile&&merchantChain?.delegated);
-    $('register-stake').disabled=!session.current || locked||profileLoading||nativeReadOnly()||(!merchantChain&&creatorState==='checking');
-    $('load-profile').disabled=!session.current || locked||profileLoading||nativeReadOnly();
-    $('activation-fee').disabled=!profile||locked||profileLoading||nativeReadOnly();
-    renderMerchantMode(locked||nativeReadOnly());
-    $('publish-tiers').disabled=!profile||(merchantMode==='stake'&&!merchantChain?.delegated) || locked||profileLoading||nativeReadOnly();
+    $('register-stake').disabled=!session.current || locked||profileLoading||(!merchantChain&&creatorState==='checking')||nativeIdentity();
+    $('load-profile').disabled=!session.current || locked||profileLoading||nativeIdentity();
+    $('activation-fee').disabled=!profile||locked||profileLoading||nativeIdentity();
+    renderMerchantMode(locked||nativeIdentity());
+    $('publish-tiers').disabled=!profile||(merchantMode==='stake'&&!merchantChain?.delegated) || locked||profileLoading||nativeIdentity();
     $('unlist-tiers').textContent=t('unlistMode');
-    $('unlist-tiers').disabled=!(merchantMode==='pay'?profile?.payOffers:profile?.offers)?.some(o=>o.enabled!==false) || locked||profileLoading||nativeReadOnly();
+    $('unlist-tiers').disabled=!(merchantMode==='pay'?profile?.payOffers:profile?.offers)?.some(o=>o.enabled!==false) || locked||profileLoading||nativeIdentity();
     for (const el of document.querySelectorAll('[data-tier-copy]')) el.textContent=t('perks');
   }
   {
@@ -680,6 +724,8 @@ function render() {
   renderShell();
   renderPayMethod();
   decorateActions();
+  renderNativeRead();
+  renderNativePortfolio();
   renderWait();
 }
 
@@ -1032,6 +1078,7 @@ function renderPosition() {
   renderPayPositions();
 }
 function renderPayPositions(){
+  v3Wallet.render();
   const section=$('pay-memberships');
   section.hidden=false;
   $('pay-verify').hidden=!session.current||validPortfolio()||portfolioAuthorizing;
@@ -1163,14 +1210,18 @@ function applyPayProfile(value){
     $('pay-amount-'+tier.id).value=offer?amountInput(offerAmount(offer,'pay')):'';
   }
 }
-function clearWallet(state) {
-  if(session.current&&portfolioPass){const address=session.current.address,pass=portfolioPass;
+function clearWallet(state,{retainPortfolio=false}={}) {
+  nativeProductDraft=null;
+  stopNativeProofTimer();nativeProofPhase='';
+  if(!retainPortfolio&&session.current&&portfolioPass){const address=session.current.address,pass=portfolioPass;
     void request(API+'/pay-portfolio-revoke',{wallet:{networkId:0,changeAddress:address},accessPass:pass}).catch(()=>{});
   }
   generation++;positionRequest++;foregroundJobs.clear();successNotice=null;freshJoin=null;freshReceipt=null;receiptChecking=false;creatorRequest=false;waitDismissed=false;manualWaitOpen=false;resetIsland();
   session.disconnect();
+  v3Wallet.clear();
   closePayMethod();
   clearHostedConnection();
+  clearNativeConnection();
   nativeHandoff.clear();
   walletState=state;
   memberState=creatorState='noWallet';
@@ -1184,43 +1235,58 @@ function clearWallet(state) {
 async function recheck(active,generationAtStart=generation) {
   if (session.current!==active || generationAtStart!==generation) return false;
   try { await session.snapshot({identityOnly:true}); }
-  catch { if(generationAtStart===generation) clearWallet(active.api.nativeHandoffReadOnly?'nativeSameTabExpired':'changed'); return false; }
+  catch { if(generationAtStart===generation) clearWallet(nativeIdentity()?'nativeSameTabExpired':'changed'); return false; }
   return generationAtStart===generation && session.current===active;
 }
-async function connect(providerId,{completed=null,switchWallet=false,legacyWallet=false}={}) {
-  const native=providerId===nativePublicWalletId;
-  clearWallet(native&&completed?'nativeSameTabReturning':'connecting');
-  const token=generation;
-  if(native&&!completed){
-    if(!publicPreprod||!nativeSameTabReady){clearWallet('nativeSameTabFailed');return;}
-    try{await nativeHandoff.begin(view,{switchWallet});}catch{if(token===generation)clearWallet('nativeSameTabFailed');}return;
-  }
-  const hosted=providerId===walletProviderID;
-  // Public native never falls back automatically; use the original UTXOS
-  // provider only from the separately labeled, explicit user choice.
-  if(hosted&&publicPreprod&&legacyWallet!==true){clearWallet('googleFailed');return;}
-  let providers;
-  try{providers=native?{[nativePublicWalletId]:nativeHandoff.provider(completed)}:hosted?{[walletProviderID]:getHostedWalletProvider()}:window.cardano;}
-  catch{if(native)void nativeHandoff.revoke(completed);if(token===generation)clearWallet(native?'nativeSameTabFailed':'googleFailed');return;}
-  const result=await session.connect(providers,providerId);
-  if (token!==generation){if(native)void nativeHandoff.revoke(completed);return;}
-  if (!session.current) {
-    if(native)void nativeHandoff.revoke(completed);
-    clearWallet(native?'nativeSameTabFailed':({denied:'denied','wrong-network':'wrong',missing:'missing'}[result.state]??(hosted?'googleFailed':'error')));
-    return;
-  }
-  if (!walletIdentity(session.current.address)||native&&session.current.address!==completed.address) {if(native)void nativeHandoff.revoke(completed);clearWallet(native?'nativeSameTabFailed':'wrong');return;}
-  if(native){portfolioPass=completed.accessPass;portfolioExpiry=completed.accessPassExpiresAt;payMemberState='checking';}
+async function connect(providerId,options={}) {
+ const completed=options.completed??null,product=options.product??null,stake=options.stake??null;
+ const nativeRead=providerId===nativePublicWalletId,typed=providerId===nativeWalletId,native=nativeRead||typed;
+ const kept=typed&&nativeIdentity()&&validPortfolio()&&session.current.address===(product?.owner??stake?.owner)?{address:session.current.address,accessPass:portfolioPass,accessPassExpiresAt:portfolioExpiry,view}:null;
+ if(typed&&(!kept||!nativeWalletAvailable()||!product&&!stake||(stake&&!nativeHandoff.productReady('stake'))||(product&&!nativeHandoff.productReady('pay')))){feedback='nativeSameTabReadOnly';render();return;}
+ clearWallet(nativeRead&&completed?'nativeSameTabReturning':'connecting',{retainPortfolio:!!kept});
+ const token=generation;
+ if(nativeRead&&!completed){
+  if(!publicPreprod||!nativeSameTabReady){clearWallet('nativeSameTabFailed');return;}
+  try{await nativeHandoff.begin(view,{switchWallet:options.switchWallet===true});}catch{if(token===generation)clearWallet('nativeSameTabFailed');}return;
+ }
+ const hosted=providerId===walletProviderID;
+ if(hosted&&publicPreprod&&options.legacyWallet!==true){clearWallet('googleFailed');return;}
+ let providers;
+ const restore=async()=>{
+  if(!kept||token!==generation){if(token===generation)clearWallet('nativeSameTabFailed');return;}
+  clearNativeConnection();
+  try{await session.connect({[nativePublicWalletId]:nativeHandoff.provider(kept)},nativePublicWalletId);
+   if(token!==generation||session.current?.address!==kept.address)throw Error('wallet-changed');
+   portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';feedback='nativeSameTabReadOnly';render();walletUi.connected();void readPayPositions();
+  }catch{if(token===generation)clearWallet('nativeSameTabFailed');}
+ };
+ try{providers=typed?{[nativeWalletId]:getNativeWalletProvider()}:nativeRead?{[nativePublicWalletId]:nativeHandoff.provider(completed)}:hosted?{[walletProviderID]:getHostedWalletProvider()}:window.cardano;}
+ catch{if(nativeRead)void nativeHandoff.revoke(completed);if(typed)return restore();if(token===generation)clearWallet(native?'nativeSameTabFailed':'googleFailed');return;}
+ const result=await session.connect(providers,providerId);
+ if(token!==generation){if(nativeRead)void nativeHandoff.revoke(completed);return;}
+ if(!session.current||!walletIdentity(session.current.address)||nativeRead&&session.current.address!==completed.address){
+  if(nativeRead)void nativeHandoff.revoke(completed);if(typed)return restore();
+  clearWallet(native?'nativeSameTabFailed':({denied:'denied','wrong-network':'wrong',missing:'missing'}[result.state]??(hosted?'googleFailed':'error')));return;
+ }
+ if(typed){
+  if(session.current.address!==kept.address||stake&&(!stpCapability(session.current.api.nativeStpProduct)||session.current.api.nativeStpProductStatusEnabled!==true)||product&&!sameNativePayOwner(session.current,kept.address,{statusOnly:product.draft.action==='status'}))return restore();
+  portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;payMemberState='checking';
+  if(product)nativeProductDraft={...product,active:session.current};
+ }
   walletState='connected';
+  if(completed){
+    if(session.current.address!==completed.address){clearWallet('nativeSameTabFailed');return;}
+    portfolioPass=completed.accessPass;portfolioExpiry=completed.accessPassExpiresAt;payMemberState='checking';nativeProofPhase='';
+  }
   try{
     const stored=JSON.parse(localStorage.getItem(profileStorageKey()));
     if(merchantId.test(stored?.id??'')&&typeof stored.name==='string'&&Array.isArray(stored.offers)&&typeof stored.public==='boolean')applyProfile(stored);
   }catch{}
   loadReceiptArchive();
-  const choice=pendingChoice;pendingChoice=null;
-  if(!native)try {
+  const choice=product||stake?null:pendingChoice;pendingChoice=null;
+  try {
     const previous=JSON.parse(localStorage.getItem(receiptKey()));
-    if (hash32.test(previous?.txHash) && ['join','exit','stake','pay','autopay-open','autopay-cancel'].includes(previous.action) &&
+    if (hash32.test(previous?.txHash) && (!nativeRead||previous.kind==='stake-to-perk') && ['join','exit','stake','pay','autopay-open','autopay-cancel'].includes(previous.action) &&
         (!previous.expiresAtSlot || Number.isSafeInteger(previous.expiresAtSlot))) {
       receipt=previous;
       receiptState=['included','expired'].includes(previous.status)?previous.status:'awaiting';
@@ -1238,16 +1304,53 @@ async function connect(providerId,{completed=null,switchWallet=false,legacyWalle
   void syncPublicProfile(session.current);
   // Wallet consent precedes one address-bound, read-only identity signature.
   // Never issue another signature automatically on navigation or polling.
-  if(native){await readPayPositions();if(merchantPage&&revenueTab)void readRevenue();}
-  else await authorizePayPortfolio();
+  if(native){nativeProofPhase='';render();await readPayPositions();if(revenueTab)await readRevenue();if(product)await resumeNativePayHandoff();}else await authorizePayPortfolio();
   if(token!==generation||!session.current)return;
   if(merchantPage&&revenueTab&&!validPortfolio())void readRevenue();
+  if(stake){if(stake.statusOnly){if(receipt?.kind==='stake-to-perk')await checkReceipt();}else await runNativeStp(stake.selection);return;}
   if (receipt) void checkReceipt();
   if(!native&&choice&&!merchantPage&&receiptState!=='awaiting')choose(choice.merchant,choice.tier,choice.mode);
 }
+const useNative=publicPreprod;
 const walletUi=walletControls({session,connect,t,hosted:publicPreprod?{id:nativePublicWalletId,native:true,prepare:async()=>{nativeSameTabReady=await nativeHandoff.available();return nativeSameTabReady;},canSwitch:()=>Boolean(nativeHandoff.previousOwner())}:{id:walletProviderID,prepare:prepareHostedWallet},
   legacyHosted:publicPreprod?{id:walletProviderID,prepare:prepareHostedWallet}:null,
   disconnect:()=>clearWallet('noWallet'),recheck});
+const v3Context=()=>session.current?{active:session.current,accessPass:validPortfolio()?portfolioPass:null,snapshot:options=>session.snapshot(options??{identityOnly:true}),sign:(cbor,options)=>session.sign(cbor,options),submit:cbor=>{const active=session.current;if(!active)throw Error('wallet-changed');return active.api.submitTx(cbor);}}:null;
+// This lazy-loaded guard exists only when the audited V3 build is present.
+const parentChainRead=createParentChainReadFetcher();
+const v3Guard=makeIndependentV3Guard({fetcher:parentChainRead,assertAssembled:assertAssembledPreview,payerAddress:displayWalletAddress});
+const v3Actions=bindV3OwnerActions({request,context:v3Context,guard:v3Guard});
+let prepGuardModule=null;
+const prepareGuard={ready:()=>!!prepGuardModule,assertQuote:(...a)=>prepGuardModule.assertQuote(...a),assertAssembled:(...a)=>prepGuardModule.assertAssembled(...a),confirm:(...a)=>prepGuardModule.confirm(...a)};
+const prepareActions=bindWalletPreparation({request,context:v3Context,guard:prepareGuard});
+const initPreparation=async()=>{if(!prepGuardModule){const m=await import('/wallet-preparation-browser.mjs');prepGuardModule=m.createPreparationBrowserGuard({fetcher:parentChainRead,payerAddress:displayWalletAddress});}return prepareActions;};
+const v3Wallet=bindPayWalletV3({request,context:v3Context,actions:v3Actions,preparation:prepareActions,initPreparation,slideBinder:bindSlideSign,language:()=>language,connect:()=>$('wallet-toggle').click(),refresh:next=>setView(next,{push:true}),handoff:beginNativePayHandoff});
+function beginNativePayHandoff(draft){
+  const active=session.current;
+  if(busy||!active?.api?.nativeHandoffReadOnly||!validPortfolio()||!nativeHandoff.productReady('pay')||!v3Wallet.canHandoff(draft.action))return;
+  // This is a deliberate opener action. Never send a quote, witness,
+  // bearer or redirect payload with the connection.
+  void connect(nativeWalletId,{product:{owner:active.address,draft:{...draft,selection:draft.selection?{...draft.selection}:null}}});
+}
+async function resumeNativePayHandoff(){
+  const next=nativeProductDraft;
+  if(!next||session.current!==next.active||!validPortfolio())return;
+  nativeProductDraft=null;
+  if(next.draft.action==='mandate'){
+    // A saved selection is a hint. Exact terms and receiver must still match
+    // the current published offer before redisplaying the ordinary V2 draft.
+    const directory=await request(API);
+    const merchant=directory.listings?.find(x=>x.id===next.draft.selection?.shop);
+    const offer=merchant?.payOffers?.find(x=>x.id===next.draft.selection?.tier&&x.enabled!==false);
+    if(!offer||offer.lovelace!==next.draft.selection.lovelace||
+       offer.recipientAddress!==next.draft.selection.recipientAddress){feedback='price-changed';return;}
+    next.draft.selection={...next.draft.selection,merchantName:merchant.name};
+  }
+  if(session.current!==next.active||!validPortfolio())return;
+  await v3Wallet.read();
+  if(session.current===next.active&&validPortfolio()&&!v3Wallet.resumeHandoff(next.draft))feedback='nativeSameTabReadOnly';
+}
+if(approvedPayWalletOrigin(globalThis.location?.href))void v3Guard.init().then(()=>v3Wallet.render());
 
 async function readCreator(foreground=false,showWait=foreground) {
   const active=session.current,token=generation;
@@ -1277,7 +1380,8 @@ async function readDirectory(foreground=false,showWait=foreground) {
     const result=await request(API);
     if (!Array.isArray(result.listings)) throw Error();
     listings=result.listings;
-    await readAutopayTerms().catch(()=>{});
+    await Promise.all([readAutopayTerms().catch(()=>{}),v3Wallet.readTerms()]);
+    void v3Wallet.read();
     payListings=listings.filter(x=>Array.isArray(x.payOffers)&&x.payOffers.length).map(x=>({...x,offers:x.payOffers}));
     listings=listings.filter(x=>Array.isArray(x.offers)&&x.offers.length);
     directoryState=payDirectoryState='ready';lastPayDirectoryCheck=lastDirectoryCheck;
@@ -1328,7 +1432,7 @@ async function readPayDirectory(foreground=false){return readDirectory(foregroun
 async function authorizePayPortfolio(){
   if(!session.current||portfolioAuthorizing||busy)return;
   if(validPortfolio()){void readPayPositions();return;}
-  if(nativeReadOnly()){clearWallet('nativeSameTabExpired');return;}
+  if(nativeIdentity()){clearWallet('nativeSameTabExpired');return;}
   const token=generation;
   portfolioAuthorizing=true;payMemberState='checking';render();
   await run(async active=>{
@@ -1362,18 +1466,19 @@ async function readPayPositions(){
     if(!Array.isArray(result.memberships)||!Array.isArray(auto.positions))throw Error();
     if(token===payPositionRequest&&await recheck(active)){
       payMemberships=result.memberships;autopayPositions=auto.positions;payMemberState='ready';
+      void v3Wallet.read();
       const pending=payMemberships.find(p=>hash32.test(p.pendingTxHash??''));
-      if(!nativeReadOnly()&&pending&&receiptState!=='awaiting'&&!quote){
+      if(!nativeIdentity()&&pending&&receiptState!=='awaiting'&&!quote){
         receipt={action:'pay',shop:pending.shop,txHash:pending.pendingTxHash,tier:pending.pendingTier??pending.tier,recordedAt:Date.now()};
         receiptState='awaiting';try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{}
         void checkReceipt();
       }
     }
-  }catch(error){if(token===payPositionRequest&&session.current===active){payMemberState='unknown';if(error?.code==='proof'||error?.code==='forbidden'){if(nativeReadOnly()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;payMemberState='auth';}payMemberships=[];autopayPositions=[];}}
+  }catch(error){if(token===payPositionRequest&&session.current===active){payMemberState='unknown';if(error?.code==='proof'||error?.code==='forbidden'){if(nativeIdentity()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;payMemberState='auth';}payMemberships=[];autopayPositions=[];}}
   finally{subscriptionReads--;render();}
 }
 function choose(merchant,tier,mode='stake') {
-  if(busy||receiptState==='awaiting'||!requireTransactionWallet())return;
+  if(busy||receiptState==='awaiting')return;
   feedback='';shop=merchant;selectedTier=tier;
   observed=membershipGroups.find(g=>g.shop===merchant)??null;
   const next=new URL(location.href);
@@ -1382,12 +1487,15 @@ function choose(merchant,tier,mode='stake') {
   window.history.replaceState(null,'',next);
   render();
   if (!session.current) { pendingChoice={merchant,tier,mode};$('wallet-toggle').click(); return; }
+  if(nativeIdentity()&&mode==='pay'&&!(v3Wallet.enabled()&&(session.current.id===nativeWalletId||nativeHandoff.productReady('pay')))){feedback='nativeSameTabReadOnly';render();return;}
+  if(nativeIdentity()&&mode==='stake'&&!nativeHandoff.productReady('stake')){feedback='nativeSameTabReadOnly';render();return;}
   if(mode==='stake'&&observed?.positions.length){feedback='already-subscribed';render();return;}
   if(mode==='pay'&&payMemberships.some(p=>p.shop===merchant&&p.pendingTxHash)){feedback='pay-pending';render();void readPayPositions();return;}
   const selected=(mode==='pay'?payListings:listings).find(x=>x.id===shop)?.offers.find(x=>x.id===tier);
   const lovelace=selected?offerAmount(selected,mode):null;
   if(!lovelace)return;
   if(mode==='pay'&&autopayPositions.some(p=>p.shop===merchant&&autoLive(p))){feedback='payAutoOpenPending';setView('subscriptions',{push:true});feedback='payAutoOpenPending';render();return;}
+  if(mode==='pay'&&v3Wallet.enabled()){if(payMemberships.some(p=>p.shop===merchant&&payEligible(p))){setView('subscriptions',{push:true});return;}v3Wallet.choose({shop,tier,lovelace,merchantName:payListings.find(x=>x.id===shop)?.name??t('shopUnknown'),recipientAddress:selected.recipientAddress});return;}
   if(mode==='pay'&&(!autopayChecked||autopayConfig&&payMemberState!=='ready')){feedback='autopay-unavailable';render();void readPayPositions();return;}
   if(mode==='pay'&&!memberFeeTerms(autopayConfig)){feedback='autopay-enrollment-paused';render();return;}
   if(mode==='pay'&&autopayConfig){
@@ -1447,20 +1555,19 @@ function renderPayMethod(){
 function closePayMethod(){
   const dialog=$('pay-authorize-dialog');if(dialog.open)dialog.close();payMethodSelection=null;payFundingIssue=null;payFundingCopyFeedback='';$('pay-funding-address').value='';
 }
-async function run(task) {
-  if(!requireTransactionWallet())return;
+async function run(task,{showWait=true}={}) {
   const active=session.current;
   if (busy || !active) return;
   busy=true;
   feedback='';
-  const wait=startWait();
+  const wait=showWait?startWait():null;
   render();
   try {
     await task(active);
   } catch(error) {
     if (session.current===active) feedback=statusKey(error);
   } finally {
-    finishWait(wait);
+    if(wait)finishWait(wait);
     if(session.current===active) { busy=false; render(); }
   }
 }
@@ -1514,7 +1621,40 @@ async function prove(operation,params={},mode='stake') {
     if(operation==='publish'||operation==='register'||operation==='unlist'){successNotice=operation==='publish'&&!(params.offers??params.payOffers??[]).some(o=>o.enabled!==false)?'unlist':operation;if(operation!=='register')void readDirectory();}
   });
 }
+// Existing green merchant cards / exit actions route only typed selections;
+// the private signer independently obtains and displays the final actual fee.
+function nativeStpSelection(input){
+ if(input.action==='join'){
+  const entry=listings.find(x=>x.id===input.shop),offer=entry?.offers?.find(x=>x.id===input.tier&&x.enabled!==false);
+  if(!offer||offerAmount(offer,'stake')!==input.lovelace)return null;
+  return {kind:'stake-to-perk',action:'join',shop:input.shop,tier:input.tier,principalLovelace:input.lovelace,activationFee:entry.activationFee===true};
+ }
+ const position=membershipGroups.flatMap(g=>g.positions).find(p=>p.txHash===input.txHash&&p.outputIndex===input.outputIndex);
+ return {kind:'stake-to-perk',action:'exit',position:{txHash:input.txHash,outputIndex:input.outputIndex},principalLovelace:position?.lovelace??null};
+}
+async function runNativeStp(selection){
+ const active=session.current;if(!active||!nativeIdentity()||busy||!stpSelection(selection))return;
+ if(active.api.nativeHandoffReadOnly){if(!nativeHandoff.productReady('stake')){feedback='nativeSameTabReadOnly';render();return;}void connect(nativeWalletId,{stake:{owner:active.address,selection}});return;}
+ if(!stpCapability(active.api.nativeStpProduct)||!active.api.nativeStpProductStatusEnabled){feedback='nativeSameTabReadOnly';render();return;}
+ await run(async wallet=>{
+  const previous=await wallet.api.stpProductPending();
+  const install=p=>{if(!stpPending(p)||!p)return false;receipt={kind:p.kind,action:p.action,txHash:p.txHash,expiresAtSlot:p.expiresAtSlot,recordedAt:Date.now()};receiptState='awaiting';try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{};rememberReceipt(receipt,'awaiting');return true;};
+  if(previous){install(previous);render();return;}
+  if(!stpModeAllows(wallet.api.nativeStpProduct,selection.action)){feedback='nativeSameTabReadOnly';return;}
+  const result=await wallet.api.executeStpProduct(selection,wallet.address);
+  if(!await recheck(wallet)||!stpReceipt(result))return;
+  if(result.status==='declined'){feedback='sign-cancelled';return;}
+  if(!['submitted','pending'].includes(result.status))throw Error('wallet-request-denied');
+  const pending=await wallet.api.stpProductPending();
+  if(!pending||pending.txHash!==result.txHash||!install(pending))throw Error('wallet-request-denied');
+  receipt.shop=selection.shop;receipt.tier=selection.tier;freshReceipt=receipt.txHash;if(receipt.action==='join')freshJoin=receipt.txHash;
+  try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{}
+  render();
+ });
+ if(receipt?.kind==='stake-to-perk'&&receiptState==='awaiting')void checkReceipt();
+}
 async function prepare(input) {
+  if(nativeIdentity()&&['join','exit'].includes(input.action)){const selection=nativeStpSelection(input);if(!selection||!stpSelection(selection)){feedback='price-changed';render();return;}return runNativeStp(selection);}
   if(!requireTransactionWallet())return;
   if (receiptState==='awaiting'||busy) return;
   if(input.action==='pay'||input.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true)){
@@ -1534,7 +1674,7 @@ async function prepare(input) {
     }
     const auto=isAutoAction(input.action);
     const result=auto?await request(AUTO+(input.action==='autopay-open'?'/open-quote':'/cancel-quote'),input.action==='autopay-open'?{shop:input.shop,tier:input.tier,lovelace:input.lovelace,cycles:input.cycles,wallet}:{vaultId:input.vaultId,wallet}):input.action==='stake'
-      ? await request('/api/demo-creator',{action:merchantChain?.registered?'delegate':'register',wallet})
+      ? (active.id===nativeWalletId?await request(API+'/native-stake-quote',{creatorAction:merchantChain?.registered?'delegate':'register',wallet}):await request('/api/demo-creator',{action:merchantChain?.registered?'delegate':'register',wallet}))
       : await request(API+(input.action==='pay'?'/pay-quote':'/quote'),{...input,wallet});
     if (!await recheck(active)) return;
     if (!hash32.test(result.txHash)||typeof result.unsignedCbor!=='string') throw Error();
@@ -1546,7 +1686,7 @@ async function prepare(input) {
       try{assertAutopayWalletIntent(result,autopayConfig,input,wallet,displayWalletAddress(wallet.changeAddress));}catch{throw Object.assign(Error('autopay transaction intent'),{code:'witness-mismatch'});}
       if(input.action==='autopay-cancel'&&(result.vaultId!==input.vaultId||result.refundLovelace!==input.refundLovelace||memberFeeTerms(autopayConfig)&&!validMemberFeeCancelQuote(result)))throw Object.assign(Error('quote amount'),{code:'autopay-state-changed'});
     }
-    quote={...result,action:input.action,shop:input.shop,tier:input.tier};
+    quote={...result,action:input.action,shop:input.shop,tier:input.tier,...(input.action==='exit'?{positionInput:{txHash:input.txHash,outputIndex:input.outputIndex,principalLovelace:result.principalLovelace}}:{})};
     render();
     // The modal remains focus-trapped; the grip becomes enabled when preparation completes.
   });
@@ -1588,14 +1728,16 @@ async function sign() {
 }
 async function checkReceipt() {
   const active=session.current,tx=receipt,token=generation;
-  if (!active||!tx||receiptChecking||nativeReadOnly()) return;
+  if (!active||!tx||receiptChecking) return;
+  const typedStake=tx.kind==='stake-to-perk';
+  if(typedStake){if(active.id!==nativeWalletId||active.api.nativeStpProductStatusEnabled!==true||typeof active.api.stpProductStatus!=='function')return;}else if(nativeIdentity())return;
   receiptChecking=true;lastReceiptCheck=Date.now();render();
   try {
     const query=tx.expiresAtSlot?'?expires='+tx.expiresAtSlot:'';
     const automatic=isAutoAction(tx.action);
-    const result=automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):await request('/api/demo-receipt/'+tx.txHash+query);
+    const result=typedStake?await active.api.stpProductStatus({kind:'stake-to-perk',action:tx.action,txHash:tx.txHash,expiresAtSlot:tx.expiresAtSlot}):automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):await request('/api/demo-receipt/'+tx.txHash+query);
     if (!await recheck(active)||receipt!==tx) return;
-    receiptState=automatic?((result.confirmed===true&&(tx.action==='autopay-open'?result.openTxHash===tx.txHash:result.state==='cancelled'&&result.txHash===tx.txHash))?'included':tx.action==='autopay-open'&&result.state==='opening-expired'?'expired':'awaiting'):tx.action==='pay'&&result.status==='confirmed'?'included':['included','expired'].includes(result.status)?result.status:'awaiting';
+    receiptState=typedStake?(result.status==='confirmed'?'included':['expired-unconfirmed','absent-never-reserved'].includes(result.status)?'expired':'awaiting'):automatic?((result.confirmed===true&&(tx.action==='autopay-open'?result.openTxHash===tx.txHash:result.state==='cancelled'&&result.txHash===tx.txHash))?'included':tx.action==='autopay-open'&&result.state==='opening-expired'?'expired':'awaiting'):tx.action==='pay'&&result.status==='confirmed'?'included':['included','expired'].includes(result.status)?result.status:'awaiting';
     if(automatic&&receiptState==='awaiting'&&tx.expiresAtSlot){
       try{const q=await request('/api/demo-receipt/'+tx.txHash+query);if(q.status==='expired'&&result.txHash!==tx.txHash&&(tx.action==='autopay-cancel'||result.state==='opening-expired'))receiptState='expired';}catch{}
     }
@@ -1630,13 +1772,15 @@ const slideSign=bindSlideSign($('slide-sign-track'),$('confirm-transaction'),sig
 function cancelReview(){if(!busy){quote=null;slideSign.reset();render();}}
 $('cancel-transaction').onclick=cancelReview;
 $('evergreen-review').addEventListener('cancel',event=>{event.preventDefault();cancelReview();});
-$('check-receipt').onclick=()=>checkReceipt();
+function recoverReceiptClick(){const a=session.current;if(receipt?.kind==='stake-to-perk'&&a?.api.nativeHandoffReadOnly){void connect(nativeWalletId,{stake:{owner:a.address,statusOnly:true}});return;}void checkReceipt();}
+$('check-receipt').onclick=recoverReceiptClick;
 $('export-receipts').onclick=exportReceipts;
 $('v2-status-close').onclick=dismissWait;
 $('island-action').onclick=dismissIsland;
 $('v2-status-dialog').addEventListener('cancel',event=>{event.preventDefault();dismissWait();});
 function autoUpdate(){
-  if(document.hidden||busy||quote||$('wallet-chooser').open||$('pay-authorize-dialog').open)return;
+  if(!document.hidden&&expireNativeProof())return;
+  if(document.hidden||busy||quote||$('wallet-chooser').open||$('pay-authorize-dialog').open||$('pay-smart-wallet-dialog').open)return;
   const now=Date.now();
   if(receiptState==='awaiting'&&!receiptChecking&&now-lastReceiptCheck>=12000)void checkReceipt();
   if(view==='catalog'&&marketMode==='stake'&&now-lastDirectoryCheck>=90000)void readDirectory();
@@ -1645,7 +1789,7 @@ function autoUpdate(){
   if(now-lastCreatorCheck>=90000)void readCreator();
   if(now-lastPositionCheck>=45000)void readPosition();
   if(validPortfolio()&&now-lastPayPositionCheck>=45000)void readPayPositions();
-  if(portfolioPass&&!validPortfolio()){if(nativeReadOnly()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;render();}
+  if(portfolioPass&&!validPortfolio()){if(nativeIdentity()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;render();}
   if(merchantPage&&revenueTab&&now-lastRevenueCheck>=90000)void readRevenue();
 }
 setInterval(autoUpdate,4000);
@@ -1656,8 +1800,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoUpdate
   $('merchant-settings-tab').onclick=()=>{revenueTab=false;renderRevenue();};
   $('merchant-revenue-tab').onclick=()=>{revenueTab=true;renderRevenue();if(Date.now()-lastRevenueCheck>=60000||validPortfolio()&&revenueData?.payConfirmedTotal==null)void readRevenue();};
   $('refresh-revenue').onclick=()=>readRevenue();
-  $('pay-revenue-verify').onclick=authorizePayPortfolio;
-  $('pay-verify').onclick=authorizePayPortfolio;
+  $('pay-revenue-verify').onclick=nativePortfolioAction;
+  $('pay-verify').onclick=nativePortfolioAction;
+  $('native-portfolio-action').onclick=nativePortfolioAction;
   $('pay-method-back').onclick=closePayMethod;
   $('pay-authorize-dialog').addEventListener('cancel',event=>{event.preventDefault();closePayMethod();});
   $('pay-budget-count').onchange=renderPayMethod;
@@ -1691,7 +1836,6 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoUpdate
   };
   $('evergreen-merchant').onsubmit=event=>{
     event.preventDefault();
-    if(!requireTransactionWallet())return;
     const pay=merchantMode==='pay',prefix=pay?'pay-':'';
     const offers=[];
     for(const tier of tiers){
@@ -1749,7 +1893,7 @@ function pullAction(){
   const rule=view==='catalog'?['retry',()=>refreshDirectory(false),marketMode,directoryRequest]:
     view==='subscriptions'?['check-position',()=>refreshSubscriptions(false),'',subscriptionReads>0]:
     view==='merchant'?(revenueTab?['refresh-revenue',readRevenue,'',revenueLoading]:['refresh-merchant',()=>readCreator(true,false),'',creatorRequest]):
-    view==='settings'&&readOnlyReceipt?['check-receipt',checkReceipt,'',receiptChecking]:null;
+    view==='settings'&&readOnlyReceipt?['check-receipt',recoverReceiptClick,'',receiptChecking]:null;
   if(!rule)return null;
   const [id,run,detail,reading]=rule,control=$(id);
   if(control.closest('[hidden],[inert]'))return null;
@@ -1773,15 +1917,17 @@ $('setting-en').onclick=()=>{if(!language)$('language').click();};
 $('setting-wallet').onclick=()=>$('wallet-toggle').click();
 render();
 if(publicPreprod&&nativeHandoff.pending()){
-  const returningGeneration=generation;walletState='nativeSameTabReturning';render();
-  void (async()=>{try{
-    const completed=await nativeHandoff.resume();
-    if(returningGeneration!==generation){if(completed)void nativeHandoff.revoke(completed);return;}
-    if(!completed){clearWallet('nativeSameTabFailed');return;}
-    nativeSameTabReady=true;
-    if(completed.view!==view){const path=completed.view==='merchant'?'/v2/merchant':completed.view==='catalog'?'/v2':'/v2?view='+completed.view;history.replaceState(null,'',path);setView(completed.view,{push:false});}
-    await connect(nativePublicWalletId,{completed});
-  }catch{if(returningGeneration===generation)clearWallet('nativeSameTabFailed');}})();
+ const returningGeneration=generation;
+ walletState='nativeSameTabReturning';render();
+ void (async()=>{try{
+   const completed=await nativeHandoff.resume();
+   if(returningGeneration!==generation){if(completed)void request(API+'/pay-portfolio-revoke',{wallet:{networkId:0,changeAddress:completed.address},accessPass:completed.accessPass}).catch(()=>{});return;}
+   if(!completed)throw Error('no handoff');
+   nativeSameTabReady=await nativeHandoff.available();
+   if(returningGeneration!==generation){void nativeHandoff.revoke(completed);return;}
+   if(completed.view==='subscriptions')setView('subscriptions',{push:false});
+   await connect(nativePublicWalletId,{completed});
+ }catch{if(returningGeneration===generation){clearWallet('nativeSameTabFailed');feedback='nativeSameTabFailed';render();}}})();
 }
 syncPullRefresh=bindPullRefresh({media:mobileChromeMedia,indicator:$('v2-pull-indicator'),
   header:document.querySelector('body>header'),surface:document.querySelector('main.shell-main'),status:$('v2-pull-status'),text:t,getAction:pullAction});
