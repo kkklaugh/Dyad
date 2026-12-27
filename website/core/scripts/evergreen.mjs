@@ -1,3 +1,8 @@
+import {firstChargeRoute,firstChargeOperatorPin} from './native-pay-first-charge.mjs';
+import {createNativeProductParent} from './native-pay-product-parent.mjs';
+import {productPath,productParent} from './native-pay-product-rail.mjs';
+import {createProductReleaseParent,productReleaseRoute} from './native-pay-product-release-parent.mjs';
+import {productReleasePath,productTermsPath} from '../../extras/v2.pay-product-release.mjs';
 import {createNativeManualOwnerApi} from './native-manual-owner.mjs';
 import {createNativeManualQuoteReads,probeNativeManualQuoteReadiness} from './native-manual-quote-reads.mjs';
 import {diagnoseNativeKoiosTransport} from './native-koios-transport-diagnostics.mjs';
@@ -178,7 +183,7 @@ export async function evergreen(req) {
     // Only the isolated signer gets the separately scoped listing read
     // capability. Neither Vercel OIDC admission nor public directory access
     // is an application-level native signer credential.
-    const nativeTermsAccess=nativeTermsStageAccess({env,origin,walletConfig,scope,knownTokens:[key,walletToken,token,healthToken]});
+    const nativeTermsAccess=nativeTermsStageAccess({env,origin,walletConfig,scope,knownTokens:[key,walletToken,token,healthToken,env.DYAD_NATIVE_PAY_PRODUCT_TRANSPORT_SECRET]});
     const handoffIssuer=oidc&&nativeHandoffScope(env,origin,scope)?nativeHandoffParentIssuer(env):null;
     const manualMode=oidc&&walletConfig?.mode==='preview'?nativeManualEndpointMode(env,origin,scope):null;
     const nativeHandoffConfig=handoffIssuer?{issuer:handoffIssuer,snapshot:createNativeHandoffSnapshot(fetch,Date.now),
@@ -194,7 +199,28 @@ export async function evergreen(req) {
       authorize:(phase,p)=>!!nativeManualEndpointMode(env,origin,scope)&&manualOwnerBound(p)&&(['status','pending-status','cancel-unreserved'].includes(phase)||env.DYAD_NATIVE_MANUAL_OWNER_ENABLED==='1'),
       currentSigner:(_phase,p)=>manualOwnerBound(p),
       verifyLocalJournalAttestation:p=>manualOwnerBound(p)&&p.journalDigest===manualJournalDigest(p)}:undefined;
-    return createEvergreen({store,partnerConfig,nativeManualConfig,nativeHandoffConfig,nativeTermsAccess,nativeStakeQuoteAllowed:nativeStakeQuoteScope(env,origin,walletConfig),secret,verifyProof:verifyWalletProof,chain,autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace:scope.namespace,enrollmentAllowed,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha:walletConfig?env.VERCEL_GIT_COMMIT_SHA:undefined,preparationRuntime:walletConfig?.mode==='preview'?createWalletPreparationRuntime(fetch):undefined})(req);
+    const finiteCharge=v3Preview&&origin===productParent&&firstChargeRoute(req);
+    const productRelease=oidc&&v3Preview&&origin===productParent&&(finiteCharge||productReleaseRoute(new URL(req.url),req.method,env)||new URL(req.url).pathname==='/api/v3/pay-wallet/terms')?createProductReleaseParent({env,origin,store}):null;
+    if(new URL(req.url).pathname===productReleasePath)return productRelease?productRelease.release(req):Response.json({code:'product-release-paused'},{status:404,headers:{'cache-control':'no-store'}});
+    const releaseAccess=await productRelease?.resolve();
+    if(productReleaseRoute(new URL(req.url),req.method,env)&&!releaseAccess)return Response.json({code:'product-release-paused'},{status:403,headers:{'cache-control':'no-store'}});
+    const productConfig=()=>{
+      const p=releaseAccess?.config;
+      return p&&oidc&&origin==='https://stake-to-perk-preprod-git-staging-pay-wallet-v3-uni-ser-vity.vercel.app'&&walletConfig?.mode==='preview'&&walletConfig.writesEnabled!==true&&walletConfig.chargesEnabled!==true&&scope.namespace===p.namespace&&scope.path==='dyad-evergreen-pay-wallet-v3-preview/'+p.namespace+'/catalog-v1.json'?p:null;
+    };
+    const nativeProductConfig=productConfig()?{current:productConfig,refresh:async()=>await releaseAccess.check('status')?productConfig():null,check:releaseAccess.check,createOwnerApi:createNativeProductParent,snapshot:createNativeHandoffSnapshot(fetch,Date.now),
+      quoteFactory:({mac,deadline})=>{const scoped=createNativeManualQuoteReads({fetcher:fetch,now:Date.now,deadline});const chain=evergreenChain(scoped.fetch,Date.now,secret);const snapshot=createNativeHandoffSnapshot(scoped.fetch,Date.now,{parallel:true,manualQuote:true});return {walletChain:createPayWalletChain({tip:chain.tip,mac,fetcher:scoped.fetch,nativeQuotePayerReads:snapshot.payerReads,keeperPayment:walletPin.keeperPayment,expectedPolicy:walletPin.policy,expectedAddress:walletPin.scriptAddress}),snapshot,close:scoped.close};},
+      proveTerminal:createNativeOwnerTerminal({fetcher:fetch,now:Date.now})}:undefined;
+    // Only the exact first-charge request receives this callback. Re-read
+    // independently signed release on every keeper phase; no flag-only route.
+    const firstChargeRuntime=finiteCharge?async()=>{
+      if(!productRelease||!oidc||!v3Preview||origin!==productParent||walletConfig?.mode!=='preview'||walletConfig.writesEnabled!==false||walletConfig.chargesEnabled!==false)return null;
+      const a=await productRelease.resolve(),c=a?.config,m=a?.record?.manifest;
+      if(!c||!m||scope.path!=='dyad-evergreen-pay-wallet-v3-preview/'+c.namespace+'/catalog-v1.json'||scope.namespace!==c.namespace||!await a.check('status'))return null;
+      return {release:c.release,ownerDigest:c.ownerDigest,namespace:c.namespace,parentDeploymentId:m.parentDeploymentId,parentCommitSha:m.parentCommitSha,mode:c.mode,status:c.status,writes:c.writes};
+    }:undefined;
+    const productTermsGuard=new URL(req.url).pathname===productTermsPath?await productRelease?.terms(req,releaseAccess):null;
+    return createEvergreen({store,partnerConfig,nativeProductConfig,firstChargeRuntime,firstChargePin:firstChargeOperatorPin,productReadIdentity:!!releaseAccess,productTermsGuard,nativeManualConfig,nativeHandoffConfig,nativeTermsAccess,nativeStakeQuoteAllowed:nativeStakeQuoteScope(env,origin,walletConfig),secret,verifyProof:verifyWalletProof,chain,autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace:scope.namespace,enrollmentAllowed,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha:walletConfig?env.VERCEL_GIT_COMMIT_SHA:undefined,preparationRuntime:walletConfig?.mode==='preview'?createWalletPreparationRuntime(fetch):undefined})(req);
   } catch { return unavailable(); }
 }
 

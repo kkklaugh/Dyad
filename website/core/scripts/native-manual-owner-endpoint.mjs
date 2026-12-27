@@ -19,8 +19,7 @@ async function boundedJson(body,max){
 }
 // Independent Vercel RS256/JWKS validation. The platform trusted-source
 // admission alone is NEVER accepted. No request-derived discovery/JWKS URL.
-function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now}){
- const audience=nativeManualAudience;
+export function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now,audience=nativeManualAudience}){
  if(!audience||!pin||!slug(pin.ownerSlug)||pin.signerProjectId!==signerProjectId||pin.audience!==audience||!deployment(pin.signerDeploymentId))return null;
  const issuer='https://oidc.vercel.com/'+pin.ownerSlug,jwks=issuer+'/.well-known/jwks';
  return async token=>{

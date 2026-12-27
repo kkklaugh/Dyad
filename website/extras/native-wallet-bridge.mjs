@@ -5,6 +5,7 @@
 import {nativePin as NATIVE_PIN} from './native-wallet-pins.mjs';
 export const nativeWalletId='dyad-native';
 export const nativeWalletAvailable=()=>NATIVE_PIN.enabled&&globalThis.location?.origin===NATIVE_PIN.parent;
+import {productCapability,payProductIntent,payProductQuote,payProductEnvelope,payProductReceipt,payProductStatusQuery,payProductPendingRecord} from './v2.pay-receipt-wire.mjs';
 const MAX_REQUESTS=32,REQUEST_TIMEOUT_MS=120000,HELLO_TIMEOUT_MS=180000,CLOSE_CHECK_MS=1000;
 let connection=null;
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -49,18 +50,30 @@ export function getNativeWalletProvider(){
    if(Date.now()>=p.deadline)return abortConnection(c,'wallet-request-timeout');
    try{
     send({type:'dyad-native-request',id:p.id,method:p.method,args:p.args});
-    if(p.method==='signTx'||p.method==='signData')popup.focus();
+    if(p.method==='signTx'||p.method==='signData'||p.method==='executePayProduct')popup.focus();
    }catch{abortConnection(c,'wallet-disconnected');}
   }
   c.listen=e=>{
    if(connection!==c||e.source!==popup||e.origin!==NATIVE_PIN.signer||e.data?.channel!==channel)return;
    if(e.data.type==='dyad-native-ready'){
     if(c.ready)return;
+    c.payProductStatus=e.data.nativePayProductStatusEnabled===true;
+    // A partially advertised receipt-only capability must not silently
+    // downgrade this channel to the legacy raw sign/submit surface.
+    if(e.data.nativePayProduct!=null&&(!c.payProductStatus||!productCapability(e.data.nativePayProduct)))return abortConnection(c,'wallet-invalid-receipt');
+    c.payProduct=c.payProductStatus&&productCapability(e.data.nativePayProduct)?Object.freeze({...e.data.nativePayProduct}):null;
     c.ready=true;clearInterval(c.helloTimer);clearTimeout(c.helloDeadline);readyResolve();drain();
    }else if(e.data.type==='dyad-native-result'&&c.active?.id===e.data.id){
     const p=c.active;
     if(Date.now()>=p.deadline)return abortConnection(c,'wallet-request-timeout');
     if(e.data.ok!==true)return abortConnection(c,e.data.code==='chain-read-unavailable'?'wallet-chain-unavailable':'wallet-request-denied');
+    if(p.method==='executePayProduct'||p.method==='payProductStatus'){
+     const status=p.method==='payProductStatus',x=p.args[0];
+     const q=status?x:{kind:x.kind,txHash:x.quote.txHash,action:x.intent.action};
+     if(!payProductReceipt(e.data.value,q,status))return abortConnection(c,'wallet-invalid-receipt');
+    }
+    if(p.method==='payProductPending'&&!payProductPendingRecord(e.data.value))return abortConnection(c,'wallet-invalid-receipt');
+    if(p.method==='quotePayProduct'&&!payProductQuote(e.data.value,p.args[0],c.payProduct,p.args[1]))return abortConnection(c,'wallet-invalid-quote');
     c.active=null;clearTimeout(p.timeout);p.resolve(e.data.value);drain();
    }
   };
@@ -91,14 +104,39 @@ export function getNativeWalletProvider(){
    });
   }
   return {
+   nativePayProduct:c.payProduct,
+   nativePayProductStatusEnabled:c.payProductStatus,
+   ...(c.payProduct?{
+    quotePayProduct:async (intent,owner)=>{
+     if(!payProductIntent(intent))throw Error('wallet-request-invalid');
+     return call('quotePayProduct',[intent,owner]);
+    },
+    executePayProduct:async e=>{
+     if(!payProductEnvelope(e,c.payProduct,e?.quote?.nativeProduct?.owner))throw Error('wallet-request-invalid');
+     return call('executePayProduct',[e]);
+    }
+   }:{}),
+   ...(c.payProductStatus?{
+    payProductPending:()=>call('payProductPending'),
+    payProductStatus:async q=>{
+     if(!payProductStatusQuery(q))throw Error('wallet-request-invalid');
+     return call('payProductStatus',[q]);
+    }
+   }:{}),
    getNetworkId:()=>call('getNetworkId'),
    getChangeAddress:()=>call('getChangeAddress'),
    getUsedAddresses:()=>call('getUsedAddresses'),
    getUtxos:()=>call('getUtxos'),
    getBalance:()=>call('getBalance'),
-   signTx:(cbor,partial=true,options={})=>call('signTx',[cbor,partial,options.intentEnvelope??null]),
+   signTx:async(cbor,partial=true,options={})=>{
+    if(c.payProduct||c.payProductStatus||options.intentEnvelope?.kind==='pay-wallet-v3')throw Error('wallet-receipt-only');
+    return call('signTx',[cbor,partial,options.intentEnvelope??null]);
+   },
    signData:(address,payload)=>call('signData',[address,payload]),
-   submitTx:cbor=>call('submitTx',[cbor])
+   submitTx:async cbor=>{
+    if(c.payProduct||c.payProductStatus)throw Error('wallet-receipt-only');
+    return call('submitTx',[cbor]);
+   }
   };
  }};
 }

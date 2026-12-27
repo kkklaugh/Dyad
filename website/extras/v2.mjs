@@ -1,7 +1,7 @@
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
 import {bindPayWalletV3} from '/v2.pay-wallet.mjs';
 import {bindWalletPreparation} from '/v2.prepare-wallet-actions.mjs';
-import {bindV3OwnerActions,approvedPayWalletOrigin} from '/v2.pay-wallet-actions.mjs';
+import {bindV3OwnerActions,approvedPayWalletOrigin,sameNativePayOwner} from '/v2.pay-wallet-actions.mjs';
 import {makeIndependentV3Guard} from '/v2.pay-wallet-ledger.mjs';
 import {createParentChainReadFetcher} from '/v2.chain-read.mjs';
 import {walletControls} from '/wallet-controls.mjs';
@@ -347,6 +347,7 @@ let listings=[],membershipGroups=[], observed, merchantChain, profile, quote, re
 let feedback='',receiptChecking=false,positionRequest=0,directoryRequest=false,creatorRequest=false,subscriptionReads=0;
 let marketMode='stake',merchantMode='stake';
 let portfolioPass=null,portfolioExpiry=0,portfolioAuthorizing=false;
+let nativeProductDraft=null;
 let nativeProofPhase='',nativeProofTimer=null,nativeProofDeadline=0;
 let autopayConfig=null,autopayChecked=false,autopayTermsRequest=null,autopayPositions=[],payMethodSelection=null,payFundingIssue=null,payFundingCopyFeedback='';
 const payFundingCodes=new Set(['autopay-collateral','autopay-funding-shortfall','no-funds','unverified-wallet']);
@@ -1192,6 +1193,7 @@ function applyPayProfile(value){
   }
 }
 function clearWallet(state) {
+  nativeProductDraft=null;
   stopNativeProofTimer();nativeProofPhase='';
   if(session.current&&portfolioPass){const address=session.current.address,pass=portfolioPass;
     void request(API+'/pay-portfolio-revoke',{wallet:{networkId:0,changeAddress:address},accessPass:pass}).catch(()=>{});
@@ -1220,10 +1222,11 @@ async function recheck(active,generationAtStart=generation) {
 }
 async function connect(providerId,options={}) {
   const completed=options.completed??null;
+  const product=options.product??null;
   clearWallet('connecting');
   const token=generation;
   const native=providerId===nativeWalletId;
-  if(native&&!completed&&nativeSameTabReady){
+  if(native&&!completed&&!product&&nativeSameTabReady){
     try{await nativeHandoff.begin(view,{switchWallet:options.switchWallet===true});}catch{if(token===generation){clearWallet('nativeSameTabFailed');feedback='nativeSameTabFailed';render();}}
     return;
   }
@@ -1236,6 +1239,12 @@ async function connect(providerId,options={}) {
     return;
   }
   if (!walletIdentity(session.current.address)) { clearWallet('wrong'); return; }
+  if(product){
+    if(!native||!sameNativePayOwner(session.current,product.owner,{statusOnly:product.draft.action==='status'})){
+      clearWallet('nativeSameTabFailed');feedback='nativeSameTabReadOnly';render();return;
+    }
+    nativeProductDraft={...product,active:session.current};
+  }
   walletState='connected';
   if(completed){
     if(session.current.address!==completed.address){clearWallet('nativeSameTabFailed');return;}
@@ -1246,7 +1255,7 @@ async function connect(providerId,options={}) {
     if(merchantId.test(stored?.id??'')&&typeof stored.name==='string'&&Array.isArray(stored.offers)&&typeof stored.public==='boolean')applyProfile(stored);
   }catch{}
   loadReceiptArchive();
-  const choice=pendingChoice;pendingChoice=null;
+  const choice=product?null:pendingChoice;pendingChoice=null;
   try {
     const previous=JSON.parse(localStorage.getItem(receiptKey()));
     if (hash32.test(previous?.txHash) && ['join','exit','stake','pay','autopay-open','autopay-cancel'].includes(previous.action) &&
@@ -1286,7 +1295,32 @@ let prepGuardModule=null;
 const prepareGuard={ready:()=>!!prepGuardModule,assertQuote:(...a)=>prepGuardModule.assertQuote(...a),assertAssembled:(...a)=>prepGuardModule.assertAssembled(...a),confirm:(...a)=>prepGuardModule.confirm(...a)};
 const prepareActions=bindWalletPreparation({request,context:v3Context,guard:prepareGuard});
 const initPreparation=async()=>{if(!prepGuardModule){const m=await import('/wallet-preparation-browser.mjs');prepGuardModule=m.createPreparationBrowserGuard({fetcher:parentChainRead,payerAddress:displayWalletAddress});}return prepareActions;};
-const v3Wallet=bindPayWalletV3({request,context:v3Context,actions:v3Actions,preparation:prepareActions,initPreparation,slideBinder:bindSlideSign,language:()=>language,connect:()=>$('wallet-toggle').click(),refresh:next=>setView(next,{push:true})});
+const v3Wallet=bindPayWalletV3({request,context:v3Context,actions:v3Actions,preparation:prepareActions,initPreparation,slideBinder:bindSlideSign,language:()=>language,connect:()=>$('wallet-toggle').click(),refresh:next=>setView(next,{push:true}),handoff:beginNativePayHandoff});
+function beginNativePayHandoff(draft){
+  const active=session.current;
+  if(busy||!active?.api?.nativeHandoffReadOnly||!validPortfolio()||!v3Wallet.canHandoff(draft.action))return;
+  // This is a deliberate opener action. Never send a quote, witness,
+  // bearer or redirect payload with the connection.
+  void connect(nativeWalletId,{product:{owner:active.address,draft:{...draft,selection:draft.selection?{...draft.selection}:null}}});
+}
+async function resumeNativePayHandoff(){
+  const next=nativeProductDraft;
+  if(!next||session.current!==next.active||!validPortfolio())return;
+  nativeProductDraft=null;
+  if(next.draft.action==='mandate'){
+    // A saved selection is a hint. Exact terms and receiver must still match
+    // the current published offer before redisplaying the ordinary V2 draft.
+    const directory=await request(API);
+    const merchant=directory.listings?.find(x=>x.id===next.draft.selection?.shop);
+    const offer=merchant?.payOffers?.find(x=>x.id===next.draft.selection?.tier&&x.enabled!==false);
+    if(!offer||offer.lovelace!==next.draft.selection.lovelace||
+       offer.recipientAddress!==next.draft.selection.recipientAddress){feedback='price-changed';return;}
+    next.draft.selection={...next.draft.selection,merchantName:merchant.name};
+  }
+  if(session.current!==next.active||!validPortfolio())return;
+  await v3Wallet.read();
+  if(session.current===next.active&&validPortfolio()&&!v3Wallet.resumeHandoff(next.draft))feedback='nativeSameTabReadOnly';
+}
 if(approvedPayWalletOrigin(globalThis.location?.href))void v3Guard.init().then(()=>v3Wallet.render());
 
 async function readCreator(foreground=false,showWait=foreground) {
@@ -1390,6 +1424,9 @@ async function authorizePayPortfolio(){
     portfolioPass=result.accessPass;portfolioExpiry=result.accessPassExpiresAt;payMemberState='checking';
     if(native){stopNativeProofTimer();nativeProofPhase='';render();}
     await readPayPositions();
+    if(nativeProductDraft){
+      try{await resumeNativePayHandoff();}catch{if(session.current===active)feedback='nativeSameTabReadOnly';}
+    }
     if(revenueTab)await readRevenue();
   },{showWait:!native});
   if(token===generation){if(native){stopNativeProofTimer();nativeProofPhase=validPortfolio()?'':'ready';}portfolioAuthorizing=false;if(!validPortfolio())payMemberState='auth';render();}
@@ -1429,7 +1466,7 @@ function choose(merchant,tier,mode='stake') {
   window.history.replaceState(null,'',next);
   render();
   if (!session.current) { pendingChoice={merchant,tier,mode};$('wallet-toggle').click(); return; }
-  if(session.current.api.nativeHandoffReadOnly){feedback='nativeSameTabReadOnly';render();return;}
+  if(session.current.api.nativeHandoffReadOnly&&!(mode==='pay'&&v3Wallet.canHandoff('mandate'))){feedback='nativeSameTabReadOnly';render();return;}
   if(mode==='stake'&&observed?.positions.length){feedback='already-subscribed';render();return;}
   if(mode==='pay'&&payMemberships.some(p=>p.shop===merchant&&p.pendingTxHash)){feedback='pay-pending';render();void readPayPositions();return;}
   const selected=(mode==='pay'?payListings:listings).find(x=>x.id===shop)?.offers.find(x=>x.id===tier);

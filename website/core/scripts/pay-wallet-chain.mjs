@@ -177,15 +177,64 @@ export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=c
     return {walletId:id,confirmed:!!stable&&!pending,state:pending?'pending-confirmation':closed?'closed':'open',
       txHash:latest.txHash,balanceLovelace:String(coin),minimumStateLovelace:String(minimumCoin),spendableLovelace:String(max(0n,coin-minimumCoin)),mandates};
   }
-  async function quote(operation,{wallet,latest,head,amount,offer,shop,revision,nonce,nativeManualOwner=false}){
+  async function verifyFirstChargeCollateral(ref,head){
+    if(typeof ref!=='string'||!/^([a-f0-9]{64})#(?:0|[1-9][0-9]{0,9})$/.test(ref))throw conflict('wallet-collateral');
+    const [hash,i]=ref.split('#'),index=Number(i),keeperAddress=addressFor({payment:keeperPayment,stake:keeperPayment});
+    const [us,ts]=await Promise.all([request('utxo_info',{_utxo_refs:[ref],_extended:true}),request('tx_info',{_tx_hashes:[hash],_inputs:true,_assets:true,_scripts:true})]);
+    const u=us.length===1?us[0]:null,t=ts.length===1?ts[0]:null,o=t?.outputs?.find(x=>x.tx_index===index);
+    if(!u||!t||!o||u.tx_hash!==hash||u.tx_index!==index||u.address!==keeperAddress||u.payment_cred!==keeperPayment||u.is_spent!==false||u.value!=='5000000'||!Array.isArray(u.asset_list)||u.asset_list.length||u.datum_hash||u.inline_datum||u.reference_script||t.tx_hash!==hash||t.block_height!==u.block_height||!Number.isSafeInteger(t.block_height)||head.height-t.block_height<6||o.payment_addr?.bech32!==keeperAddress||o.value!=='5000000'||!Array.isArray(o.asset_list)||o.asset_list.length||o.datum_hash||o.inline_datum||o.reference_script)throw conflict('wallet-collateral');
+    return true;
+  }
+  // Invalid inclusion is distinct from expiry. Two fresh exact observations,
+  // explicit script failure, exact collateral consumed/return and unchanged vault.
+  async function verifyFirstChargeInvalid({txHash,source,collateralRef,validFromSlot,expiresAtSlot,risk,fee},head){
+    const wanted=source?.utxo?.input,keeperAddress=addressFor({payment:keeperPayment,stake:keeperPayment});
+    if(!wanted||!source.confirmed||source.closed||!format(hash32,txHash)||!/^([a-f0-9]{64})#(?:0|[1-9][0-9]{0,9})$/.test(collateralRef)||!index(validFromSlot)||!index(expiresAtSlot)||!decimal.test(risk)||!decimal.test(fee)||BigInt(risk)<1n||BigInt(risk)>1500000n||BigInt(fee)<1n||BigInt(fee)>1000000n)throw Error('wallet-invalid-scope');
+    const c=collateralRef.split('#'),refMatch=(row,hash,i)=>row?.tx_hash===hash&&row.tx_index===i;
+    const pureKeeper=(o,coin)=>o?.payment_addr?.bech32===keeperAddress&&String(o.value)===String(coin)&&Array.isArray(o.asset_list)&&o.asset_list.length===0&&!o.datum_hash&&!o.inline_datum&&!o.reference_script;
+    const onlyReturn=o=>pureKeeper(o,5000000n-BigInt(risk)),empty=x=>Array.isArray(x)&&x.length===0;
+    async function check(h){
+      const rs=await request('tx_info',{_tx_hashes:[txHash],_inputs:true,_assets:true,_scripts:true,_metadata:true,_withdrawals:true,_certs:true,_governance:true});
+      if(rs.length===0)return null;
+      const t=rs[0];if(rs.length!==1||t.tx_hash!==txHash)throw Error('wallet-invalid-evidence');
+      if(t.valid_contract===true||Array.isArray(t.plutus_contracts)&&t.plutus_contracts.length&&t.plutus_contracts.every(x=>x.valid_contract===true))return null;
+      if(!index(t.block_height)||!index(t.absolute_slot)||t.absolute_slot<validFromSlot||t.absolute_slot>=expiresAtSlot||t.absolute_slot>h.slot||h.height-t.block_height<6)return null;
+      // Koios may expose unapplied body details, or (current primary SQL)
+      // only applied collateral inputs/return for tx.valid_contract=false.
+      // Second variant relies on prior exact archived+validated guarded body,
+      // never an inferred script failure from a spent UTxO.
+      const common=empty(t.assets_minted)&&empty(t.native_scripts);
+      const bodyShape=(!Object.hasOwn(t,'valid_contract')||t.valid_contract===false)&&Array.isArray(t.plutus_contracts)&&t.plutus_contracts.length===1&&t.plutus_contracts[0]?.script_hash===policy&&t.plutus_contracts[0]?.valid_contract===false&&
+         Array.isArray(t.collateral_inputs)&&t.collateral_inputs.length===1&&refMatch(t.collateral_inputs[0],c[0],Number(c[1]))&&
+         Array.isArray(t.inputs)&&(t.inputs.length===0||t.inputs.length===1&&refMatch(t.inputs[0],wanted.txHash,wanted.outputIndex))&&
+         Array.isArray(t.outputs)&&(t.outputs.length===0||t.outputs.length===1&&onlyReturn(t.outputs[0]))&&onlyReturn(t.collateral_output)&&String(t.fee)===fee;
+      const appliedShape=t.valid_contract===false&&empty(t.plutus_contracts)&&empty(t.collateral_inputs)&&t.collateral_output===null&&
+         Array.isArray(t.inputs)&&t.inputs.length===1&&refMatch(t.inputs[0],c[0],Number(c[1]))&&pureKeeper(t.inputs[0],5000000n)&&
+         Array.isArray(t.outputs)&&t.outputs.length===1&&t.outputs[0].tx_index===2&&onlyReturn(t.outputs[0])&&
+         empty(t.reference_inputs)&&empty(t.withdrawals)&&empty(t.certificates)&&empty(t.proposal_procedures)&&empty(t.voting_procedures)&&t.metadata===null&&String(t.deposit)==='0'&&String(t.treasury_donation)==='0'&&[fee,risk].includes(String(t.fee));
+      if(!common||!(bodyShape||appliedShape))throw Error('wallet-invalid-evidence');
+      const spent=await request('utxo_info',{_utxo_refs:[collateralRef],_extended:false});
+      if(spent.length!==1||!refMatch(spent[0],c[0],Number(c[1]))||spent[0].is_spent!==true)throw Error('wallet-invalid-collateral');
+      const proof=await observe(source.state.walletId,h),current=proof.latest;
+      if(!current?.confirmed||current.txHash!==wanted.txHash||current.utxo?.input.outputIndex!==wanted.outputIndex||current.coin!==source.coin||!eq(current.state,source.state)||proof.entries.some(e=>e.txHash===txHash)||await verifyUnspent(current)!==true)throw Error('wallet-invalid-source');
+      return {block:t.block_height,slot:t.absolute_slot};
+    }
+    const first=await check(head);if(!first)return null;
+    const fresh=await clock(),wall=wallSlot();if(fresh.height<head.height||fresh.slot<head.slot||wall<fresh.slot||wall-fresh.slot>30)throw Error('wallet-invalid-tip');
+    const second=await check(fresh);if(!second||!eq(first,second))throw Error('wallet-invalid-evidence');
+    return {block:second.block,observedAtSlot:fresh.slot,confirmedDepth:fresh.height-second.block};
+  }
+  async function quote(operation,{wallet,latest,head,amount,offer,shop,revision,nonce,nativeManualOwner=false,nativePayProduct=false,firstChargeCollateral}){
     const close=operation==='close',charge=operation==='charge',open=operation==='open';
     if(recoveryOnly&&!['close','withdraw','cancel','prune'].includes(operation))throw conflict('wallet-recovery-only');
-    const [{payer,coin,available},{params,costModels}]=await Promise.all([payerInputs(wallet,charge||close,head,nativeManualOwner),protocol(head.epoch),open?null:verifyUnspent(latest)]);
+    const [{payer,coin,available},{params,costModels}]=await Promise.all([payerInputs(wallet,charge||close,head,nativeManualOwner||nativePayProduct),protocol(head.epoch),open?null:verifyUnspent(latest)]);
+    if(firstChargeCollateral!==undefined){if(!charge||exactRef(coin)!==firstChargeCollateral||chainCoin(coin)!==5000000n)throw conflict('wallet-collateral');await verifyFirstChargeCollateral(firstChargeCollateral,head);}
     const builder=new TxBuilder({network:'preprod',params,costModels});
     // Refresh after every remote read; short validity only after state and wallet checks.
     const fresh=await clock();if(fresh.epoch!==head.epoch||fresh.slot<head.slot)throw conflict('wallet-state-changed');
     if(nativeManualOwner===true&&(!['open','topup','close'].includes(operation)||wallSlot()<fresh.slot||wallSlot()-fresh.slot>30))throw conflict('wallet-quote-stale');
-    const lower=fresh.slot,upper=lower+(charge||nativeManualOwner===true?120:90),upperTime=timing.timeAt(upper);
+    if(nativePayProduct===true&&(nativeManualOwner===true||!['open','mandate','cancel','close'].includes(operation)||wallSlot()<fresh.slot||wallSlot()-fresh.slot>30))throw conflict('wallet-quote-stale');
+    const lower=fresh.slot,upper=lower+(charge||nativeManualOwner===true||nativePayProduct===true?120:90),upperTime=timing.timeAt(upper);
     if(upper<=wallSlot()+50)throw conflict('wallet-quote-stale');
     let state,after,balanceBefore=0n,balanceAfter,parts,feeParts=null,selectedMandate=null;
     if(open){
@@ -281,5 +330,5 @@ export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=c
     const observed=await request('utxo_info',{_utxo_refs:refs,_extended:false});
     return observed.length===refs.length&&new Set(observed.map(r=>r.tx_hash+'#'+r.tx_index)).size===refs.length&&observed.every(r=>r.is_spent===false&&refs.includes(r.tx_hash+'#'+r.tx_index))?scope:null;
   }
-  return {terms,clock,wallSlot,observe,locateCurrent,display,quote,verifyAbsent,verifyUnspent,authentic,authenticMandate,authenticPaid,restoreNativeOwnerPreview,verifyNativeOwnerPreview,assemble:assembleWalletWitness};
+  return {terms,clock,wallSlot,observe,locateCurrent,display,quote,verifyAbsent,verifyUnspent,verifyFirstChargeCollateral,verifyFirstChargeInvalid,authentic,authenticMandate,authenticPaid,restoreNativeOwnerPreview,verifyNativeOwnerPreview,assemble:assembleWalletWitness};
 }

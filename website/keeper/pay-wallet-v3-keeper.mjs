@@ -3,6 +3,7 @@
 // charge quote and assembly. This separate guard checks independent chain data
 // and the serialized body; it never takes the catalog MAC key.
 import {createRequire} from 'node:module';
+import {request as httpsRequest} from 'node:https';
 import {createPublicKey,verify} from 'node:crypto';
 import {createPayWalletChain,decodePayWallet,chargeSuccessor,payWalletPolicyFor} from '../.work/off-chain/scripts/pay-wallet-chain.mjs';
 import {assertAutopayWalletCosts} from '../.work/off-chain/scripts/autopay-chain.mjs';
@@ -27,14 +28,31 @@ export function configV3(env=process.env,now=Date.now()){
  check(env.DYAD_V3_KEEPER_NETWORK==='preprod'&&env.DYAD_V3_KEEPER_ORIGIN===V3.origin&&env.DYAD_V3_KEEPER_PAYMENT===V3.keeperPayment&&env.DYAD_V3_KEEPER_POLICY===V3.policy&&env.DYAD_V3_KEEPER_SCRIPT===V3.scriptAddress&&valid(32,env.DYAD_V3_KEEPER_NAMESPACE)&&valid(64,env.DYAD_V3_KEEPER_TOKEN)&&valid(40,env.DYAD_V3_KEEPER_DEPLOYMENT_SHA),'v3-scope');
  const armed=env.DYAD_V3_KEEPER_SUBMIT==='1',until=Number(env.DYAD_V3_KEEPER_UNTIL_MS||0);
  if(armed)check(env.DYAD_V3_KEEPER_EXPLICIT_ISOLATED_TEST==='1'&&safe(until)&&until>now&&until<=now+3600000&&txid(env.DYAD_V3_KEEPER_WALLET_ID)&&txid(env.DYAD_V3_KEEPER_OPEN_TX)&&shopid(env.DYAD_V3_KEEPER_SHOP)&&decimal(env.DYAD_V3_KEEPER_NONCE)&&txid(env.DYAD_V3_KEEPER_COLLATERAL_TX)&&safe(Number(env.DYAD_V3_KEEPER_COLLATERAL_INDEX)),'v3-arming');
- return {armed,until,namespace:env.DYAD_V3_KEEPER_NAMESPACE,token:env.DYAD_V3_KEEPER_TOKEN,deployment:env.DYAD_V3_KEEPER_DEPLOYMENT_SHA,walletId:env.DYAD_V3_KEEPER_WALLET_ID,openTxHash:env.DYAD_V3_KEEPER_OPEN_TX,shop:env.DYAD_V3_KEEPER_SHOP,nonce:env.DYAD_V3_KEEPER_NONCE,collateralRef:env.DYAD_V3_KEEPER_COLLATERAL_TX+'#'+env.DYAD_V3_KEEPER_COLLATERAL_INDEX};
+ const first=env.DYAD_V3_KEEPER_FIRST_CHARGE==='1';
+ const firstCharge=first?{permitId:env.DYAD_V3_KEEPER_FIRST_PERMIT_ID,release:env.DYAD_V3_KEEPER_FIRST_RELEASE,ownerAddress:env.DYAD_V3_KEEPER_FIRST_OWNER_ADDRESS,mandateTx:env.DYAD_V3_KEEPER_FIRST_MANDATE_TX,mandateIndex:Number(env.DYAD_V3_KEEPER_FIRST_MANDATE_INDEX),revision:env.DYAD_V3_KEEPER_FIRST_REVISION,tier:env.DYAD_V3_KEEPER_FIRST_TIER,recipientAddress:env.DYAD_V3_KEEPER_FIRST_RECIPIENT,lovelace:env.DYAD_V3_KEEPER_FIRST_LOVELACE}:null;
+ if(first)check(txid(firstCharge.permitId)&&txid(firstCharge.release)&&/^00[a-f0-9]{112}$/.test(firstCharge.ownerAddress??'')&&txid(firstCharge.mandateTx)&&safe(firstCharge.mandateIndex)&&txid(firstCharge.revision)&&['sPlus','sPro','sUltra'].includes(firstCharge.tier)&&typeof firstCharge.recipientAddress==='string'&&/^addr_test1[a-z0-9]{20,120}$/.test(firstCharge.recipientAddress)&&decimal(firstCharge.lovelace)&&BigInt(firstCharge.lovelace)>0n&&txid(env.DYAD_V3_KEEPER_WALLET_ID)&&txid(env.DYAD_V3_KEEPER_OPEN_TX)&&shopid(env.DYAD_V3_KEEPER_SHOP)&&decimal(env.DYAD_V3_KEEPER_NONCE),'v3-first-arming');
+ return {firstCharge,armed,until,namespace:env.DYAD_V3_KEEPER_NAMESPACE,token:env.DYAD_V3_KEEPER_TOKEN,deployment:env.DYAD_V3_KEEPER_DEPLOYMENT_SHA,walletId:env.DYAD_V3_KEEPER_WALLET_ID,openTxHash:env.DYAD_V3_KEEPER_OPEN_TX,shop:env.DYAD_V3_KEEPER_SHOP,nonce:env.DYAD_V3_KEEPER_NONCE,collateralRef:env.DYAD_V3_KEEPER_COLLATERAL_TX+'#'+env.DYAD_V3_KEEPER_COLLATERAL_INDEX};
 }
 export const validPageFor=(scope,page,config,after)=>{
  check(page?.scheme===scope.scheme&&page.policy===scope.policy&&page.periodMs===scope.periodMs&&page.namespace===config.namespace&&Array.isArray(page.wallets)&&page.wallets.length<=8&&page.wallets.every((w,i)=>txid(w.walletId)&&txid(w.openTxHash)&&safe(w.expiresAtSlot)&&w.walletId>(page.wallets[i-1]?.walletId??after??''))&&(page.next===null||page.wallets.length===8&&page.next===page.wallets.at(-1).walletId),'v3-directory');
  return page;
 };
 export const validPage=(page,config,after)=>validPageFor(V3,page,config,after);
-export function scopedRequestFor(scope,{config,accessHeaders={},fetcher=fetch}){
+// Node fetch adds browser Sec-Fetch-Mode: finite keeper uses explicit TLS.
+export function strictKeeperHttps(url,headers,body,{request=httpsRequest,deadline=8000}={}){
+ check(url.startsWith(V3.origin+'/api/v3/pay-wallet/')&&/^\/api\/v3\/pay-wallet\/(keeper-vaults|charge-quote|charge-check|assemble)$/.test(new URL(url).pathname)&&!new URL(url).search&&!new URL(url).hash&&Object.keys(headers).every(k=>['content-type','origin','x-dyad-keeper-token','x-vercel-protection-bypass','x-vercel-trusted-oidc-idp-token'].includes(k))&&headers.origin===V3.origin&&valid(64,headers['x-dyad-keeper-token'])&&headers['content-type']==='application/json'&&Object.values(headers).every(v=>typeof v==='string'&&v.length<=16384&&!/[\r\n]/.test(v))&&Number.isSafeInteger(deadline)&&deadline>=1&&deadline<=8000,'v3-transport');
+ const data=Buffer.from(body);check(data.length>0&&data.length<=600000,'v3-transport');
+ return new Promise((resolve,reject)=>{
+  let req,res,finished=false;const end=(e,v)=>{if(finished)return;finished=true;clearTimeout(timer);if(e){res?.destroy();req?.destroy();reject(Error('v3-transport'));}else resolve(v);};
+  const abort=()=>end(true),timer=setTimeout(abort,deadline);
+  try{req=request(new URL(url),{method:'POST',headers:{...headers,'content-length':String(data.length)},agent:false,rejectUnauthorized:true},r=>{
+   res=r;if(finished){r.destroy();return;}if(!Number.isInteger(r.statusCode)||r.statusCode<200||r.statusCode>599||r.statusCode>=300&&r.statusCode<400||[204,205].includes(r.statusCode)||!/^application\/json(?:\s*;|$)/i.test(r.headers['content-type']??'')||!valid(40,r.headers['x-dyad-v3-deployment-sha']))return abort();
+   let size=0;const parts=[],length=r.headers['content-length'];if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>1000000))return abort();
+   r.on('error',abort);r.on('aborted',abort);r.on('close',()=>{if(!r.complete)abort();});r.on('data',b=>{if(finished)return;size+=b.length;if(size>1000000)return abort();parts.push(Buffer.from(b));});r.on('end',()=>{if(finished)return;if(length!==undefined&&Number(length)!==size)return abort();try{end(false,new Response(Buffer.concat(parts,size),{status:r.statusCode,headers:{'content-type':r.headers['content-type'],'x-dyad-v3-deployment-sha':r.headers['x-dyad-v3-deployment-sha']}}));}catch{abort();}});
+  });req.on('error',abort);if(finished)req.destroy();else req.end(data);}catch{abort();}
+ });
+}
+export function scopedRequestFor(scope,{config,accessHeaders={},fetcher=fetch,httpsTransport=strictKeeperHttps}){
  // Never let a generalized adapter send a keeper capability to arbitrary
  // caller-supplied origin or policy. Stage remains exactly pinned; public
  // must derive its own distinct approved policy from its configured key.
@@ -50,7 +68,8 @@ export function scopedRequestFor(scope,{config,accessHeaders={},fetcher=fetch}){
  check(keys.every(k=>['x-vercel-protection-bypass','x-vercel-trusted-oidc-idp-token'].includes(k)),'v3-access');
  return async(action,input)=>{
   check(['keeper-vaults','charge-quote','charge-check','assemble'].includes(action),'v3-route');
-  const response=await fetcher(scope.origin+'/api/v3/pay-wallet/'+action,{method:'POST',headers:{'content-type':'application/json',origin:scope.origin,'x-dyad-keeper-token':config.token,...accessHeaders},body:JSON.stringify(input),redirect:'error',cache:'no-store',signal:timeout()});
+  const url=scope.origin+'/api/v3/pay-wallet/'+action,headers={'content-type':'application/json',origin:scope.origin,'x-dyad-keeper-token':config.token,...accessHeaders},body=JSON.stringify(input);
+  const response=config.firstCharge?await httpsTransport(url,headers,body):await fetcher(url,{method:'POST',headers,body,redirect:'error',cache:'no-store',signal:timeout()});
   if(!response.headers.get('content-type')?.includes('application/json')||response.headers.get('x-dyad-v3-deployment-sha')!==config.deployment)err('v3-stage-unavailable');
   const raw=await response.text();check(raw.length<=1000000,'v3-response');const result=JSON.parse(raw);
   // Only expected nonmutating public quote denials may skip an offer; all
@@ -135,7 +154,8 @@ export const newJournalV3=namespace=>({version:1,scheme:V3.scheme,policy:V3.poli
 function checkJournal(j,config){
  check(j?.version===1&&j.scheme===V3.scheme&&j.policy===V3.policy&&j.namespace===config.namespace&&typeof j.used==='boolean','v3-journal');
  check(j.pending===null||j.pending&&typeof j.pending==='object'&&!Array.isArray(j.pending),'v3-journal');
- if(j.pending!==null){const p=j.pending;check(j.used&&txid(p.hash)&&txid(p.walletId)&&txid(p.openTxHash)&&txid(p.fromTx)&&safe(p.validUntil)&&shopid(p.shop)&&decimal(p.nonce)&&BigInt(p.nonce)<9007199254740991n&&decimal(p.fee)&&BigInt(p.fee)>0n&&BigInt(p.fee)<=1000000n&&['reserved','signed','sent'].includes(p.phase)&&(p.phase==='reserved'?p.cbor===null:typeof p.cbor==='string'&&p.cbor.length<=500000&&/^(?:[a-f0-9]{2})+$/.test(p.cbor)),'v3-journal');}
+ if(j.firstChargeIntent!==undefined)check(config.firstCharge&&j.used&&j.firstChargeIntent?.permitId===config.firstCharge.permitId&&j.firstChargeIntent.release===config.firstCharge.release&&Object.keys(j.firstChargeIntent).length===2,'v3-first-journal');
+ if(j.pending!==null){const p=j.pending;check((config.firstCharge? p.firstChargePermitId===config.firstCharge.permitId&&decimal(p.risk)&&BigInt(p.risk)>0n&&BigInt(p.risk)<=1500000n:!Object.hasOwn(p,'firstChargePermitId'))&&j.used&&txid(p.hash)&&txid(p.walletId)&&txid(p.openTxHash)&&txid(p.fromTx)&&safe(p.validUntil)&&shopid(p.shop)&&decimal(p.nonce)&&BigInt(p.nonce)<9007199254740991n&&decimal(p.fee)&&BigInt(p.fee)>0n&&BigInt(p.fee)<=1000000n&&['reserved','signed','sent'].includes(p.phase)&&(p.phase==='reserved'?p.cbor===null:typeof p.cbor==='string'&&p.cbor.length<=500000&&/^(?:[a-f0-9]{2})+$/.test(p.cbor)),'v3-journal');}
  return j;
 }
 /*
@@ -160,10 +180,11 @@ export async function runV3Cycle({config,store,ledger,request,verifyDeployment,s
  const discover=async()=>{
   let after=null;
   for(let i=0;i<16;i++){
-   const page=validPage(await request('keeper-vaults',{after}),config,after);
+   const page=validPage(await request('keeper-vaults',{after,...(config.firstCharge?{firstChargePermitId:config.firstCharge.permitId}:{})}),config,after);
+   if(config.firstCharge){check(after===null&&page.next===null&&page.wallets.length===1&&page.firstChargePermitId===config.firstCharge.permitId&&page.release===config.firstCharge.release&&page.wallets[0].walletId===config.walletId&&page.wallets[0].openTxHash===config.openTxHash,'v3-first-directory');}
    if(!config.walletId)return {page,count:page.wallets.length};
    const match=page.wallets.find(w=>w.walletId===config.walletId);
-   if(match){check(match.openTxHash===config.openTxHash,'v3-opening');return {row:match};}
+   if(match){check(match.openTxHash===config.openTxHash,'v3-opening');return {row:match,...(config.firstCharge?{use:page.firstChargeUse}:{})};}
    if(page.next===null)return {};
    after=page.next;
   }
@@ -181,17 +202,34 @@ export async function runV3Cycle({config,store,ledger,request,verifyDeployment,s
     // hides HMAC-dependent payment. Validate successor/deduction from exact state.
     const m=from.state.mandates.find(x=>x.shop===pending.shop&&x.nonce===pending.nonce);
     check(m&&m.enabled&&done.coin===from.coin-BigInt(m.amount)-BigInt(pending.fee)&&eq(done.state,chargeSuccessor(from.state,m,timing.timeAt(pending.validUntil))),'v3-confirmation');
-    await save({...record.journal,pending:null});return {state:'confirmed',txHash:pending.hash};
+    if(config.firstCharge){const ack=await request('keeper-vaults',{after:null,settle:pending.hash});check(ack?.scheme===V3.scheme&&ack.network===V3.network&&ack.policy===V3.policy&&ack.txHash===pending.hash&&ack.state==='confirmed','v3-first-terminal');}
+    const {firstChargeIntent:_,...rest}=record.journal;await save({...rest,pending:null});return {state:'confirmed',txHash:pending.hash};
+   }
+   if(config.firstCharge&&!done&&h.latest?.txHash===pending.fromTx&&h.latest.utxo?.input.outputIndex===config.firstCharge.mandateIndex){
+    const invalid=await chain.verifyFirstChargeInvalid({txHash:pending.hash,source:h.latest,collateralRef:config.collateralRef,validFromSlot:pending.validUntil-120,expiresAtSlot:pending.validUntil,risk:pending.risk,fee:pending.fee},head);
+    if(invalid){const ack=await request('keeper-vaults',{after:null,settle:pending.hash});check(ack?.scheme===V3.scheme&&ack.network===V3.network&&ack.policy===V3.policy&&ack.txHash===pending.hash&&ack.state==='confirmed-invalid','v3-first-terminal');const {firstChargeIntent:_,...rest}=record.journal;await save({...rest,pending:null});return {state:'confirmed-invalid',txHash:pending.hash};}
    }
    if(done||head.slot<=pending.validUntil+120)return {state:'awaiting-confirmation',txHash:pending.hash};
    // No rebroadcast or replacement. After TTL+120, prove exact tx absent
    // and confirmed original or competing successor. Never trust empty index.
    await chain.verifyAbsent(pending.hash);
    check(h.latest?.confirmed,'v3-history');
+   if(config.firstCharge)check(h.latest.txHash===pending.fromTx&&h.latest.utxo?.input.outputIndex===config.firstCharge.mandateIndex,'v3-first-terminal');
    if(h.latest.txHash===pending.fromTx)await chain.verifyUnspent(h.latest);
-   await save({...record.journal,pending:null});return {state:'expired-or-superseded',txHash:pending.hash};
+   if(config.firstCharge){const ack=await request('keeper-vaults',{after:null,settle:pending.hash});check(ack?.scheme===V3.scheme&&ack.network===V3.network&&ack.policy===V3.policy&&ack.txHash===pending.hash&&ack.state==='expired-unconfirmed','v3-first-terminal');}
+   const {firstChargeIntent:_,...rest}=record.journal;await save({...rest,pending:null});return {state:'expired-or-superseded',txHash:pending.hash};
   }
-  if(record.journal.used)return {state:'one-shot-complete'};
+  if(record.journal.used){
+   if(!config.firstCharge||!record.journal.firstChargeIntent)return {state:'one-shot-complete'};
+   // We persisted an attempt before the very first quote HTTP request. An
+   // HTTP loss cannot trigger a second quote. Recover only exact catalog
+   // metadata, then the original chain reconciliation path; never sign.
+   const {use}=await discover();
+   if(!use)return {state:'quote-outcome-unknown'};
+   check(Object.keys(use).length===6&&decimal(use.risk)&&BigInt(use.risk)>0n&&BigInt(use.risk)<=1500000n&&txid(use.txHash)&&use.fromTx===config.firstCharge.mandateTx&&safe(use.validUntil)&&decimal(use.fee)&&BigInt(use.fee)>0n&&BigInt(use.fee)<=1000000n&&['reserved','assembled','dispatch-authorized','confirmed','confirmed-invalid','expired-unconfirmed'].includes(use.phase),'v3-first-recovery');
+   const pending={phase:'reserved',hash:use.txHash,walletId:config.walletId,openTxHash:config.openTxHash,fromTx:use.fromTx,shop:config.shop,nonce:config.nonce,validUntil:use.validUntil,fee:use.fee,risk:use.risk,cbor:null,firstChargePermitId:config.firstCharge.permitId};
+   await save({...record.journal,pending});return {state:'awaiting-confirmation',txHash:pending.hash};
+  }
   const head=await chain.clock(),found=await discover();
   if(!config.armed)return {state:'dry-run',listed:found.count??(found.row?1:0)};
   await permission();check(found.row,'v3-wallet-not-listed');
@@ -199,19 +237,26 @@ export async function runV3Cycle({config,store,ledger,request,verifyDeployment,s
   check(h.entries[0]?.confirmed&&h.entries[0].txHash===found.row.openTxHash&&latest?.confirmed&&!latest.closed&&latest.utxo,'v3-history');
   const mandate=latest.state.mandates.find(m=>m.shop===config.shop&&m.nonce===config.nonce);
   if(!mandate?.enabled||head.now<mandate.nextDue)return {state:'not-due'};
+  if(config.firstCharge){const f=config.firstCharge;check(latest.txHash===f.mandateTx&&latest.utxo.input.outputIndex===f.mandateIndex&&'00'+latest.state.owner+latest.state.refund.stake===f.ownerAddress&&mandate.paid===null&&mandate.revision===f.revision&&['sPlus','sPro','sUltra'][mandate.tier]===f.tier&&addr(mandate.recipient)===f.recipientAddress&&mandate.amount===f.lovelace&&!h.entries.some(e=>e.state.mandates.some(x=>x.shop===mandate.shop&&x.paid!==null)),'v3-first-scope');}
   const [collateral]=await Promise.all([ledger.collateral(config.collateralRef,head),chain.verifyUnspent(latest)]);
   await permission();
+  if(config.firstCharge){
+   // Catalog reservation occurs before its response. Fence the local journal
+   // first too. If save or quote outcome is uncertain, never send another.
+   await save({...record.journal,used:true,firstChargeIntent:{permitId:config.firstCharge.permitId,release:config.firstCharge.release}});await permission();
+  }
   const quote=await request('charge-quote',{wallet:collateral.wallet,walletId:config.walletId,shop:config.shop,nonce:config.nonce});
+  if(config.firstCharge)check(quote.firstChargePermitId===config.firstCharge.permitId&&quote.release===config.firstCharge.release,'v3-first-quote');
   const checked=guardCharge({quote,latest,mandate,head,collateral});
   check(typeof quote.ticket==='string'&&quote.ticket.length<=206000&&quote.ticket.length>0&&checked.validUntil>chain.wallSlot()+50,'v3-quote-stale');
   // Reserve journal intent BEFORE signing/assembly. A crash or lost assembly
   // response cannot cause a new quote or duplicate debit attempt.
-  const next={phase:'reserved',hash:checked.txHash,walletId:config.walletId,openTxHash:config.openTxHash,fromTx:latest.txHash,shop:config.shop,nonce:config.nonce,validUntil:checked.validUntil,fee:checked.feeLovelace,cbor:null};
+  const next={phase:'reserved',hash:checked.txHash,walletId:config.walletId,openTxHash:config.openTxHash,fromTx:latest.txHash,shop:config.shop,nonce:config.nonce,validUntil:checked.validUntil,fee:checked.feeLovelace,cbor:null,...(config.firstCharge?{firstChargePermitId:config.firstCharge.permitId,risk:quote.collateralAtRiskLovelace}:{})};
   await save({...record.journal,used:true,pending:next});
   await permission();
   const authorize=async(phase,proofHead)=>checkChargeAuthorization(await request('charge-check',{ticket:quote.ticket,txHash:quote.txHash,phase}),{quote,mandate,latest,phase,head:proofHead,wallSlot:chain.wallSlot()});
   await authorize('before-sign',head);
-  check(typeof signWitness==='function'&&checked.validUntil>chain.wallSlot()+35,'v3-sign');
+  check(typeof signWitness==='function'&&checked.validUntil>chain.wallSlot()+(config.firstCharge?50:35),'v3-sign');
   const witness=await signWitness(checked.txHash,{quote,latest,mandate,head,collateral,pending:structuredClone(record.journal.pending)});
   check(typeof witness==='string'&&witness.length<=16000&&/^(?:[0-9a-f]{2})+$/.test(witness),'v3-witness');
   // Current catalog HMAC/offer/price is independently verified by this API
@@ -232,10 +277,10 @@ export async function runV3Cycle({config,store,ledger,request,verifyDeployment,s
   const fresh=await chain.clock();await Promise.all([chain.verifyUnspent(latest),ledger.collateral(config.collateralRef,fresh)]);
   await permission();
   await authorize('before-submit',fresh);
-  check(checked.validUntil>Math.max(fresh.slot,chain.wallSlot())+15,'v3-submit-stale');
+  check(checked.validUntil>Math.max(fresh.slot,chain.wallSlot())+(config.firstCharge?50:15),'v3-submit-stale');
   await save({...record.journal,pending:{...signed,phase:'sent'}});
-  check(validLease&&now()+10000<config.until&&checked.validUntil>chain.wallSlot()+10,'v3-submit-stale');
-  let accepted=false;try{accepted=await submit(signed.cbor,signed.hash,{quote,latest,mandate,head,collateral,pending:structuredClone(record.journal.pending)})===signed.hash;}catch{}
+  check(validLease&&now()+10000<config.until&&checked.validUntil>chain.wallSlot()+(config.firstCharge?50:10),'v3-submit-stale');
+  let accepted=false;try{accepted=await submit(signed.cbor,signed.hash,{quote,latest,mandate,head,dispatchHead:fresh,collateral,pending:structuredClone(record.journal.pending)})===signed.hash;}catch{}
   return {state:accepted?'submitted':'submission-uncertain',txHash:signed.hash};
  }finally{
   // CAS outcome uncertain: never clear or overwrite another worker's lease.

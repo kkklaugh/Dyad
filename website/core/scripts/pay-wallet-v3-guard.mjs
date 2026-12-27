@@ -24,6 +24,10 @@ export function assertPinnedPayWalletV3Terms(terms,origin){const pin=pinForActua
 // priorLedger must come from independent current Preprod index proof, not quote.
 // datumCbor is exact inline datum bytes from ledger; refuse unknown/missing proof.
 export function assertPayWalletV3Quote(input,origin){return assertQuote(input,origin,90);}
+export function assertNativePayProductQuote(input,origin){
+ require(origin===payWalletPreviewOrigin&&['open','mandate','cancel','close'].includes(input?.intent?.action));
+ return assertQuote(input,origin,120);
+}
 export function assertNativeManualOwnerQuote(input,origin){
  require(origin===payWalletPreviewOrigin&&['open','topup','close'].includes(input?.intent?.action));
  return assertQuote(input,origin,120);

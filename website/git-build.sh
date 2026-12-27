@@ -32,6 +32,7 @@ node checks/wallet-preparation-ledger.mjs
 node checks/wallet-preparation-ui.mjs
 node --experimental-transform-types .work/off-chain/wallet-preparation.mjs
 node checks/v3-pay-wallet-ui.mjs
+node checks/v3-pay-product-pending.mjs
 node checks/v3-pay-wallet-actions.mjs
 node checks/v3-pay-wallet-ledger.mjs
 node checks/parent-chain-read.mjs
@@ -41,6 +42,9 @@ node checks/native-bootstrap-preview-wrapper.mjs
 node --experimental-transform-types checks/pay-wallet-v3.mjs
 node --experimental-transform-types checks/pay-wallet-v3-adversarial.mjs
 node checks/native-manual-owner-transport.mjs
+node --experimental-transform-types checks/native-pay-product-parent.mjs
+node checks/native-pay-product-release.mjs --wrapper
+node --experimental-transform-types checks/native-pay-first-charge.mjs
 node --experimental-transform-types checks/pay-wallet-v3-recovery.mjs
 
 node --experimental-transform-types checks/pay-wallet-v3-acceptance.mjs

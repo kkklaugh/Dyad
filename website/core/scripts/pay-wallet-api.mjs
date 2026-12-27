@@ -1,3 +1,4 @@
+import {createFiniteFirstChargeApi} from './native-pay-first-charge.mjs';
 // Private experimental Smart Pay Wallet API. Registration/operation tickets
 // use the existing catalog CAS; the catalog is an index, never chain evidence.
 import {preparationFailureTicket} from './wallet-preparation-api.mjs';
@@ -65,7 +66,7 @@ export function createPayWalletAccounting({walletChain,mac,now=Date.now}){
   return {ownerKey,related,inspect,blocksLegacy,access,revenue};
 }
 
-export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,write,retryDelay,clock,seal,open,reply,reject,allowsPayPortfolio,allowsReadPortfolio=allowsPayPortfolio,config,keeperNamespace,preparationFence=()=>false}){
+export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,write,retryDelay,clock,seal,open,reply,reject,allowsPayPortfolio,allowsReadPortfolio=allowsPayPortfolio,config,keeperNamespace,preparationFence=()=>false,nativeProductFence=()=>false,firstChargeRuntime,firstChargePin,ownerLegacyPending=()=>true}){
   const {terms}=walletChain;
   const enabled=()=>config.uiEnabled===true&&config.writesEnabled===true;
   const chargeEnabled=()=>config.uiEnabled===true&&config.chargesEnabled===true;
@@ -80,6 +81,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
     if(typeof config.publicHealthRead!=='function')return false;
     return exactPublicHealthIntent(await config.publicHealthRead(),claim,phase);
   }
+  const finite=createFiniteFirstChargeApi({runtime:firstChargeRuntime,operatorPin:firstChargePin,walletChain,accounting,read,write,seal,open,reply,reject,clock,keeperNamespace,nativeProductFence,preparationFence,legacyBlocks,ownerLegacyPending});
   const quotePurpose=scheme+'-quote';
   const receipt=(row)=>({version:1,network:'preprod',scheme,policy:terms.policy,scriptAddress:terms.scriptAddress,keeperPayment:terms.keeperPayment,walletId:row.walletId,openTxHash:row.openTxHash});
   function listed(state,input){
@@ -93,6 +95,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
   // revoke a signed transaction already released to the network.
   async function validateCharge(claim,record,head,phase){
     if(!chargeEnabled())return {error:'wallet-enrollment-paused'};
+    if(nativeProductFence(record.state,claim.key))return {error:'wallet-state-changed'};
     if(claim.action!=='charge'||claim.policy!==terms.policy||!id(claim.walletId)||!format(hash28,claim.owner)||
        !id(claim.fromTx)||!index(claim.fromIndex)||!id(claim.revision)||!shopId(claim.shop)||!nonce(claim.nonce)||
        !id(claim.preview?.txHash)||!index(claim.preview.expiresAtSlot)||!index(claim.validFromSlot)||
@@ -124,6 +127,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
       const fresh=attempt?await walletChain.clock():head;if(fresh.slot>=claim.preview.expiresAtSlot||clock()>=claim.expires)return 'preview-expired';
       let record;try{record=await read(true);}catch(e){if(e?.code==='catalog-conflict')continue;throw e;}
       const rows=record.state.payWallets??[],current=rowFor(record.state,claim.walletId),member={payment:claim.owner};
+      if(nativeProductFence(record.state,claim.key))return 'wallet-state-changed';
       if(claim.action!=='charge'&&preparationFence(record.state,member))return 'wallet-preparation-pending';
       if(!format(hash28,claim.owner)||accounting.ownerKey(member)!==claim.key)return 'wallet-authentication';
       if(claim.action==='open'){
@@ -176,6 +180,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
   function empty(){return {walletId:null,confirmed:false,state:'not-created',balanceLovelace:'0',minimumStateLovelace:'0',spendableLovelace:'0',mandates:[]};}
   async function handle(action,input,origin,keeperAuthenticated=false){
     try{
+      if(finite&&!chargeEnabled()&&['keeper-vaults','charge-quote','charge-check','assemble'].includes(action))return keeperAuthenticated?finite(action,input,origin,true):reject('wallet-not-found',404);
       if(action==='terms')return reply({...terms,uiEnabled:config.uiEnabled===true,writesEnabled:enabled(),walletPreparationEnabled:enabled()&&config.walletPreparationEnabled===true,walletPreparationRecovery:config.walletPreparationRecovery===true});
       if(action==='keeper-vaults'){
         if(!keeperAuthenticated||!publicMode&&!chargeEnabled())return reject('wallet-not-found',404);
@@ -248,6 +253,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
 
       }
       const op=action.slice(0,-6),head=await walletChain.clock();
+      if(member&&nativeProductFence(state,accounting.ownerKey(member)))return reject('wallet-state-changed',409);
       if(op!=='charge'&&preparationFence(state,member))return reject('wallet-preparation-pending',409);
       if(action==='open-quote'){
         if(!await newOwnerWorkAllowed())return reject('wallet-enrollment-paused',503);
@@ -258,6 +264,7 @@ export function createPayWalletApi({walletChain,accounting,legacyBlocks,read,wri
       }
       if(!ops.includes(op)||!id(input.walletId))return reject('bad-request');
       const row=rowFor(state,input.walletId);if(!row)return reject('wallet-not-found',404);
+      if(nativeProductFence(state,row.key))return reject('wallet-state-changed',409);
       if(op==='charge'){
         if(!keeperAuthenticated||!chargeEnabled())return reject('wallet-not-found',404);
       }else if(row.key!==accounting.ownerKey(member))return reject('wallet-holder',403);

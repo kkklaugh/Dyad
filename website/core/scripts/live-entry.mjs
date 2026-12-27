@@ -1,3 +1,7 @@
+import {firstChargeRoute} from './native-pay-first-charge.mjs';
+import {productPath} from './native-pay-product-rail.mjs';
+import {productReleaseRoute,productReleaseStage} from './native-pay-product-release-parent.mjs';
+import {productReleasePath} from '../../extras/v2.pay-product-release.mjs';
 import {nativeManualPath} from './native-manual-owner-wire.mjs';
 import {nativeManualDeploymentScope,nativeManualOrdinaryBlocked} from './native-manual-owner-isolation.mjs';
 import {nativeHandoffRoute} from './native-handoff.mjs';
@@ -22,7 +26,9 @@ import {evergreen} from './evergreen.mjs';
 const noStore={"Cache-Control":"no-store"};
 export default {async fetch(req,env,ctx){
  const url=new URL(req.url);
- if(nativeManualOrdinaryBlocked(url,req.method,nativeManualDeploymentScope(process.env)))return Response.json({code:'native-manual-isolation-paused'},{status:503,headers:{'cache-control':'no-store'}});
+ const productRoute=productReleaseRoute(url,req.method,process.env);
+ if(url.pathname===productPath||url.pathname===productReleasePath)return productRoute?evergreen(req):Response.json({code:'native-pay-product-paused'},{status:404,headers:{'cache-control':'no-store'}});
+ if(!productRoute&&!(productReleaseStage(process.env)&&firstChargeRoute(req))&&nativeManualOrdinaryBlocked(url,req.method,nativeManualDeploymentScope(process.env)||productReleaseStage(process.env)))return Response.json({code:'native-manual-isolation-paused'},{status:503,headers:{'cache-control':'no-store'}});
  if(url.pathname===nativeManualPath)return evergreen(req);
  if(url.pathname===nativeBootstrapProbePath){
   const proof=createBootstrapParent({env:process.env,pin:reviewedBootstrapParentPin,diagnostic:recordBootstrapParentFailure});

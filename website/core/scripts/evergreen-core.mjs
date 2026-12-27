@@ -1,10 +1,14 @@
+import {validFirstChargeState,firstChargeRoute} from './native-pay-first-charge.mjs';
+import {validProductReleaseCatalog} from './native-pay-product-release-parent.mjs';
+import {nativeProductBlocks,validNativeProductRows} from './native-pay-product-schema.mjs';
+import {createProductEndpoint,productPath,productIsolation} from './native-pay-product-rail.mjs';
 import {nativeManualPath} from './native-manual-owner-wire.mjs';
 import {createNativeManualEndpoint} from './native-manual-owner-endpoint.mjs';
 import {validNativeManualCatalog} from './native-manual-owner-schema.mjs';
 import {createNativeHandoff} from './native-handoff.mjs';
 import {walletPreparationPath,validPreparationRows,createWalletPreparationApi,preparationBlocks} from './wallet-preparation-api.mjs';
 import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalletRows} from './pay-wallet-api.mjs';
-import {autopayPath,createAutopayApi,createAutopayAccounting,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
+import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
@@ -64,12 +68,12 @@ export function checkEvergreenState(state) {
       new Set(state.shops.map(s=>walletIdentity(s.address).payment)).size !== state.shops.length ||
       new Set(state.shops.map(s=>walletIdentity(s.address).stake)).size !== state.shops.length ||
       (state.joins!=null && (!Array.isArray(state.joins)||state.joins.length>240||!state.joins.every(row=>hash32.test(row?.key)&&hash32.test(row?.txHash)&&index(row.until))||new Set(state.joins.map(row=>row.key)).size!==state.joins.length))||
-      !validNativeManualCatalog(state) || !validPreparationRows(state.walletPreparations) || !validPayWalletRows(state.payWallets) || !validAutopayRows(state.autopayVaults) || !validAutopayRevenue(state.autopayRevenue) || !validPaySessions(state.paySessions) || !validNativeReadSessions(state.nativeReadSessions) || !validPayments(state.payments) || !validPayRevenue(state.payRevenue) || !Array.isArray(state.consumed) || state.consumed.length > 80 ||
+      !validProductReleaseCatalog(state) || !validNativeManualCatalog(state) || !validNativeProductRows(state) || !validFirstChargeState(state) || !validPreparationRows(state.walletPreparations) || !validPayWalletRows(state.payWallets) || !validAutopayRows(state.autopayVaults) || !validAutopayRevenue(state.autopayRevenue) || !validPaySessions(state.paySessions) || !validNativeReadSessions(state.nativeReadSessions) || !validPayments(state.payments) || !validPayRevenue(state.payRevenue) || !Array.isArray(state.consumed) || state.consumed.length > 80 ||
       !state.consumed.every(r=>Array.isArray(r) && r.length===2 && /^[A-Za-z0-9_-]{22}$/.test(r[0]) && index(r[1]))) throw Error('state');
   return state;
 }
 
-export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,partnerConfig=[],autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace,enrollmentAllowed=()=>true,allowLegacyManualForMigrationFixture=false,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha,preparationRuntime,nativeTermsAccess,nativeStakeQuoteAllowed=false,nativeHandoffConfig,nativeManualConfig}) {
+export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,partnerConfig=[],autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace,enrollmentAllowed=()=>true,allowLegacyManualForMigrationFixture=false,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha,preparationRuntime,nativeTermsAccess,nativeStakeQuoteAllowed=false,nativeHandoffConfig,nativeManualConfig,nativeProductConfig,productReadIdentity=false,productTermsGuard,firstChargeRuntime,firstChargePin}) {
   const mac = (purpose,data) => createHmac('sha256',secret).update(version+':'+purpose+':').update(data).digest();
   const shopId = identity => mac('shop',identity.payment).toString('hex').slice(0,32);
   const seal = (purpose,payload) => {
@@ -145,6 +149,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       let head,record;
       try{[head,record]=await Promise.all([chain.tip(),read(true)]);}catch(error){if(error?.code==='catalog-conflict')continue;throw error;}
       if(head.slot>=prepared.preview.expiresAtSlot)return 'preview-expired';
+      if(nativeProductBlocks(record.state,walletAccounting.ownerKey(member)))return 'wallet-state-changed';
       const current=record.state.shops.find(s=>s.id===prepared.shop&&s.public);
       const offer=current&&stakeOffer(current.offers,prepared.tier);
       if(!offer||Boolean(current.activationFee)!==Boolean(prepared.activationFee)||walletIdentity(current.address).payment!==owner.payment||walletIdentity(current.address).stake!==owner.stake)return 'not-listed';
@@ -192,7 +197,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
 
   const addressDigest=address=>createHash('sha256').update(address).digest('hex');
   function readNativeSession(input,origin){
-    if(!nativeHandoffConfig)return null;
+    if(!nativeHandoffConfig&&!productReadIdentity)return null;
     const claim=open('native-read-portfolio',input.accessPass,origin),address=input.wallet?.changeAddress;
     return claim&&claim.kind==='native-read-only'&&input.wallet?.networkId===0&&walletIdentity(address)&&claim.address===address&&noncePattern.test(claim.id??'')?claim:null;
   }
@@ -235,6 +240,23 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   const manualBlocks=(state,shop,member)=>manualPayBlocks(state,shop,member,mac,clock());
   const walletChain=walletFactory&&walletFactory(mac);
   const walletAccounting=createPayWalletAccounting({walletChain,mac,now:clock});
+  const nativeProduct=nativeProductConfig?.current();
+  // Historical legacy pending rows contain no original normal/collateral
+  // refs; do not silently reclaim them via this new rail. Owner-specific
+  // keys are checked across retained shops, even if unlisted.
+  const legacyPending=(state,member)=>state.shops.some(shop=>
+    (state.joins??[]).some(r=>r.key===joinKey(shop.id,member))||
+    (state.payments??[]).some(r=>r.key===payMembershipKey(mac,shop.id,member)&&r.confirmedAt===undefined));
+  const productEndpoint=nativeProduct&&walletChain&&typeof nativeProductConfig.createOwnerApi==='function'&&createProductEndpoint({config:nativeProduct,current:nativeProductConfig.refresh??nativeProductConfig.current,clock,fetcher:nativeProductConfig.fetcher,
+    serviceFor:async({phase,guard,deadline,requestDigest})=>{
+      const q=phase==='quote'?nativeProductConfig.quoteFactory?.({mac,deadline}):null;
+      const ownerChain=q?.walletChain??walletChain,accounting=q?createPayWalletAccounting({walletChain:ownerChain,mac,now:clock}):walletAccounting;
+      const svc=nativeProductConfig.createOwnerApi({config:nativeProductConfig.current,walletChain:ownerChain,accounting,read,write,seal,open,verifyProof,clock,
+        snapshot:q?.snapshot??nativeProductConfig.snapshot,proveTerminal:nativeProductConfig.proveTerminal,requestDigest,
+        preparationFence:(state,member)=>preparationBlocks(state,mac,member)||legacyPending(state,member),
+        legacyBlocks:async(state,shop,member,id)=>manualBlocks(state,shop,member)||await legacyAccounting.blocksManual(state,shop,member)||await walletAccounting.blocksLegacy(state,shop,member,id)});
+      if(q&&!svc){q.close();return null;}return q?async(phase,p,g)=>{try{return await svc(phase,p,g);}finally{q.close();}}:svc;
+    }});
   const manualEndpoint=nativeManualConfig&&typeof nativeManualConfig.createOwnerApi==='function'&&walletChain&&createNativeManualEndpoint({
     mode:nativeManualConfig.mode,now:clock,authorize:nativeManualConfig.authorize,currentSigner:nativeManualConfig.currentSigner,
     verifyLocalJournalAttestation:nativeManualConfig.verifyLocalJournalAttestation,measureQuoteRead:nativeManualConfig.measureQuoteRead,
@@ -243,7 +265,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       const q=phase==='quote'&&typeof nativeManualConfig.quoteFactory==='function'?nativeManualConfig.quoteFactory({mac,deadline,observe,measure}):null;
       const ownerChain=q?.walletChain??walletChain,accounting=q?createPayWalletAccounting({walletChain:ownerChain,mac,now:clock}):walletAccounting;
       const api=nativeManualConfig.createOwnerApi({walletChain:ownerChain,accounting,read,write,snapshot:q?.snapshot??nativeManualConfig.snapshot,seal,open,verifyProof,
-        verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,observe,clock});
+        verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,nativeProductFence:nativeProductBlocks,observe,clock});
       // The scoped retrying read adapter exists only for quote; close on all
       // outcomes (including uncertain CAS), never expose it to submit/status.
       if(q&&!api){q.close();return null;}return q?{quote:async x=>{try{return await api.quote(x);}finally{q.close();}}}:api;
@@ -255,7 +277,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
     async blocksManual(state,shop,member){return await legacyAccounting.blocksManual(state,shop,member)||await walletAccounting.blocksLegacy(state,shop,member);},
     async revenue(state,shop){const a=await legacyAccounting.revenue(state,shop),b=await walletAccounting.revenue(state,shop);return {total:String(BigInt(a.total)+BigInt(b.total)),count:a.count+b.count,activePayments:[...new Set([...a.activePayments,...b.activePayments])],coverage:a.coverage==='all-recorded'&&b.coverage==='all-recorded'?'all-recorded':'retained-plus-new'};}
   };
-  const walletApi=walletChain&&createPayWalletApi({walletChain,accounting:walletAccounting,legacyBlocks:async(state,shop,member)=>manualBlocks(state,shop,member)||await legacyAccounting.blocksManual(state,shop,member),read,write,retryDelay,clock,seal,open,reply,reject,allowsPayPortfolio,allowsReadPortfolio,config:walletConfig??{},keeperNamespace,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner)});
+  const walletApi=walletChain&&createPayWalletApi({walletChain,accounting:walletAccounting,legacyBlocks:async(state,shop,member)=>manualBlocks(state,shop,member)||await legacyAccounting.blocksManual(state,shop,member),read,write,retryDelay,clock,seal,open,reply,reject,allowsPayPortfolio,allowsReadPortfolio,config:walletConfig??{},keeperNamespace,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),nativeProductFence:(state,key,ownTx)=>nativeProductBlocks(state,key,ownTx),firstChargeRuntime,firstChargePin,ownerLegacyPending:(state,member)=>legacyPending(state,member)||(state.autopayVaults??[]).some(r=>r.key===autopayOwnerKey(mac,member))});
 
   const preparationApi=preparationRuntime&&walletChain&&createWalletPreparationApi({
     ...preparationRuntime,config:walletConfig??{},read,write,mac,seal,open,clock,allowsPayPortfolio,reply,reject,
@@ -266,6 +288,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(response.status!==409)return false;const data=await response.json();return data.code==='wallet-collateral'&&data.requiredOrdinary===claim.requiredOrdinary&&typeof data.failureTicket==='string';
     },
     blocksV3:async(state,owner)=>{
+      if(nativeProductBlocks(state,walletAccounting.ownerKey(owner)))return true;
       const rows=walletAccounting.related(state,owner);
       for(const row of rows){const r=await walletAccounting.inspect(row);
         if(r.pending||(!r.latest&&!r.reclaimable)||(r.latest&&!r.latest.confirmed))return true;}
@@ -279,6 +302,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
 
   return async function evergreen(req) {
     const url = new URL(req.url);
+    if(url.pathname===productPath)return productEndpoint?productEndpoint(req):reject('native-pay-product-paused',404);
+    if(url.pathname!==nativeManualPath&&productIsolation(url,req.method,nativeProduct))return reject('native-pay-product-isolation',503);
     if(url.pathname===nativeManualPath)return manualEndpoint?manualEndpoint(req):reject('native-manual-paused',503);
     if(/^\/api\/v2\/evergreen\/native-handoff-(?:terms|start|redeem|snapshot)$/.test(url.pathname)){
       if(!nativeHandoff||url.search)return reject('native-handoff-unavailable',503);
@@ -303,11 +328,21 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(!walletApi)return action==='terms'&&req.method==='GET'?reply({scheme:'dyad-pay-wallet-v3',uiEnabled:false,writesEnabled:false}):reject('wallet-disabled',503);
       const method=action==='terms'?'GET':'POST';
       if(req.method!==method)return reject('method',405);
-      if(method==='GET')return walletApi(action,{},url.origin);
+      if(method==='GET'){
+        const r=await walletApi(action,{},url.origin);
+        if(nativeProduct&&r.ok){
+          const terms=await r.json();
+          return reply({...terms,writesEnabled:nativeProduct.writes&&nativeProduct.mode==='active',nativePayProductWritesEnabled:nativeProduct.writes,nativePayProductStatusEnabled:true,
+            nativePayProductVersion:nativeProduct.capability.version,nativePayProductMode:nativeProduct.capability.mode,nativePayProductRelease:nativeProduct.release});
+        }
+        return r;
+      }
       if(req.headers.get('origin')!==url.origin)return reject('origin',403);
       let input;try{input=await jsonBody(req);}catch{return reject('bad-request');}
       if(handoffReadOnly(input,url.origin)&&!['positions','status'].includes(action))return reject('native-handoff-read-only',403);
       const keeper=walletKeeperAccess?.(req,url.origin)===true;
+      if(firstChargeRoute(req,firstChargePin)&&(!keeper||typeof firstChargeRuntime!=='function'||walletConfig?.mode!=='preview'||walletConfig?.chargesEnabled!==false||walletConfig?.writesEnabled!==false))return reject('wallet-not-found',404);
+      if(nativeProduct&&nativeProduct.mode!=='off'&&['keeper-vaults','charge-quote','charge-check','assemble'].includes(action)&&!keeper)return reject('wallet-not-found',404);
       if(keeper&&(typeof walletDeploymentSha!=='string'||!/^[a-f0-9]{40}$/.test(walletDeploymentSha)))return reject('wallet-unavailable',503);
       const response=await walletApi(action,input,url.origin,keeper);
       // Only authenticated isolated V3 worker requests get the exact actual
@@ -332,10 +367,11 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
     if(partnerPath.test(url.pathname))return partnerApi(req);
     const action = url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
     if (req.method==='GET'&&action==='native-terms') {
-      if(typeof nativeTermsAccess!=='function'||!nativeTermsAccess(req,url.origin)||!walletConfig?.uiEnabled)return reject('native-terms-disabled',403);
+      if(typeof nativeTermsAccess!=='function'||!nativeTermsAccess(req,url.origin)||!walletConfig?.uiEnabled||(productReadIdentity&&(!productTermsGuard||!await productTermsGuard())))return reject('native-terms-disabled',403);
       try{
         const {state}=await read();
-        return reply({listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:publicShop(s).offers,payOffers:publicShop(s).payOffers}))});
+        if(productReadIdentity&&!await productTermsGuard())return reject('native-terms-disabled',403);
+        return reply({network:'preprod',listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:publicShop(s).offers,payOffers:publicShop(s).payOffers}))});
       }catch{return reject('directory-unavailable',503);}
     }
     if (req.method === 'GET' && action === 'directory') {
@@ -351,6 +387,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if (payAction.test(action)){if(handoffReadOnly(input,url.origin)&&!['pay-positions','pay-status','pay-access-check'].includes(action))return reject('native-handoff-read-only',403);return await pay.handle(action,input,url.origin);}
       if (action === 'challenge') {
         const {operation,address} = input;
+        if(productReadIdentity&&(operation!=='pay-portfolio'||!nativeProduct||typeof address!=='string'||addressDigest(address)!==nativeProduct.ownerDigest||Object.keys(input).length!==2||!await nativeProductConfig.check('status')))return reject('proof',403);
         if (!['register','publish','unlist','profile','access','pay-access','pay-portfolio'].includes(operation) || !walletIdentity(address)) return reject('bad-request');
         const name = operation==='register' || operation==='publish' ? shopName(input.name) : undefined;
         const publish=operation==='publish';
@@ -366,13 +403,22 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         const claim = {operation,address,origin:url.origin,name,offers,payOffers,shop,activationFee,expires:clock()+challengeTTL,nonce:randomBytes(16).toString('base64url')};
         const text = message(claim);
         if (text.length>1500) return reject('perks-too-long');
-        return reply({challenge:seal('challenge',claim),message:text.toString('hex')});
+        return reply({challenge:seal(productReadIdentity?'native-product-read-challenge':'challenge',claim),message:text.toString('hex')});
       }
       if (action === 'prove') {
-        const claim = open('challenge',input.challenge,url.origin);
-        if (!claim || !verifyProof(input.signature,claim.address,message(claim))) return reject('proof',403);
+        const claim = open(productReadIdentity?'native-product-read-challenge':'challenge',input.challenge,url.origin);
+        if(productReadIdentity&&(claim?.operation!=='pay-portfolio'||!nativeProduct||addressDigest(claim.address)!==nativeProduct.ownerDigest||!await nativeProductConfig.check('status')))return reject('proof',403);
+        if (!claim || await verifyProof(input.signature,claim.address,message(claim))!==true) return reject('proof',403);
         const owner = walletIdentity(claim.address);
         if (claim.operation === 'pay-portfolio') {
+          if(productReadIdentity)return consume(claim,async(_shops,state)=>{
+            if(!await nativeProductConfig.check('status'))return {error:'proof',status:403};
+            const now=clock(),active=(state.nativeReadSessions??[]).filter(row=>row.expires>now);
+            if(active.length>=maxPaySessions)return {error:'portfolio-capacity',status:429};
+            const expires=now+paySessionTTL,id=claim.nonce,address=claim.address;
+            const accessPass=seal('native-read-portfolio',{id,expires,origin:url.origin,address,kind:'native-read-only'});
+            return {nativeReadSessions:[...active,{id,expires,addressDigest:addressDigest(address)}],reply:reply({accessPass,accessPassExpiresAt:expires})};
+          });
           return consume(claim,(_shops,state)=>{
             const now=clock();
             const active=(state.paySessions??[]).filter(row=>row.expires>now);
@@ -536,6 +582,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       let preview,activationFee=false,requestedStake;
       if (action==='quote' && input.action==='exit') {
         if (!hash32.test(input.txHash??'') || !index(input.outputIndex) || input.outputIndex>65535) return reject('outpoint');
+        const {state}=await read();if(nativeProductBlocks(state,walletAccounting.ownerKey(walletIdentity(wallet.changeAddress))))return reject('wallet-state-changed',409);
         preview = await chain.exit(wallet,input.txHash,input.outputIndex);
       } else {
         if (!merchantId.test(input.shop)) return reject('bad-request');
@@ -555,6 +602,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         if (isSelf(walletIdentity(wallet.changeAddress),owner)) return reject('same-role',409);
         if (!await chain.registered(owner.stake)) return reject('stake-registration',409);
         const member=walletIdentity(wallet.changeAddress);
+        if(nativeProductBlocks(state,walletAccounting.ownerKey(member)))return reject('wallet-state-changed',409);
         const pending=(state.joins??[]).find(row=>row.key===joinKey(shop.id,member));
         if(pending&&pending.until>(await chain.tip()).slot)return reject('join-pending',409);
         if(await chain.hasPosition(owner,member))return reject('already-subscribed',409);

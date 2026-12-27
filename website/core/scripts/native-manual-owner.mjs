@@ -9,7 +9,7 @@ import {validNativeManualRows,validNativeManualCatalog,manualPayLink as matchPay
 const purpose='native-manual-owner-ticket-v1',int=x=>Number.isSafeInteger(x)&&x>=0,need=x=>{if(!x)throw Error('native-manual-owner-denied');};
 const same=(a,b)=>a&&b&&a.payment===b.payment&&a.stake===b.stake;
 export {nativeManualScope} from './native-manual-owner-scope.mjs';
-export function createNativeManualOwnerApi({walletChain,accounting,read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,allowedOwnerDigest,authorize,observe=()=>{},clock=Date.now}={}){
+export function createNativeManualOwnerApi({walletChain,accounting,read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,nativeProductFence=()=>false,allowedOwnerDigest,authorize,observe=()=>{},clock=Date.now}={}){
  if(!walletChain||!accounting||!hash(allowedOwnerDigest)||![read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,authorize,clock,walletChain.clock,walletChain.quote,walletChain.verifyNativeOwnerPreview].every(x=>typeof x==='function'))return null;
  const terms=walletChain.terms;try{assertPinnedPayWalletV3Terms(terms,nativeManualParent);}catch{return null;}
  const allowed=owner=>manualOwner(owner)&&digest(owner)===allowedOwnerDigest;
@@ -21,7 +21,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   need(exact(x,['owner','sessionBinding','nonce','issuedAt','intent','proof'])&&hash(x.nonce)&&int(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=60000&&validProof(x.proof));const intent=manualIntent(x.intent);
   await guard('quote',x);need(await verifyProof(x.proof,x.owner,manualQuoteConsentBytes(x))===true);
   observe('quote-catalog');const c=await current(),rows=c.state.nativeManualIntents??[],member=walletIdentity(x.owner),key=accounting.ownerKey(member);
-  need(!c.state.nativeManualNonceTombstones?.some(t=>t.nonce===x.nonce)&&member&&!preparationFence(c.state,member)&&!rows.some(r=>r.nonce===x.nonce||r.ownerKey===key&&pending.has(r.phase))&&rows.length<24&&(intent.action==='close'||rows.filter(r=>r.scope.action!=='close').length<16));
+  need(!c.state.nativeManualNonceTombstones?.some(t=>t.nonce===x.nonce)&&member&&!preparationFence(c.state,member)&&!nativeProductFence(c.state,key)&&!rows.some(r=>r.nonce===x.nonce||r.ownerKey===key&&pending.has(r.phase))&&rows.length<24&&(intent.action==='close'||rows.filter(r=>r.scope.action!=='close').length<16));
   observe('quote-head');const head=await walletChain.clock(),payRows=c.state.payWallets??[],related=accounting.related(c.state,member);
   let latest=null,prior=null,source=null,s,state={state:'not-created'};
   if(intent.action==='open'){

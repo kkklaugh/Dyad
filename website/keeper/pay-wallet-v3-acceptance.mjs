@@ -50,7 +50,7 @@ export function createDpapiSigner({config,pythonExe,signerPath,signerSha256,veri
    const stat=await fs.lstat(file);ok(stat.isFile()&&!stat.isSymbolicLink(),'v3-dpapi-config');
   }
   ok(sha(await fs.readFile(signerPath))===signerSha256,'v3-dpapi-source');
-  guardCharge(ctx);ok(ctx.quote.expiresAtSlot>timing.slotAt(now())+35,'v3-dpapi-stale');
+  guardCharge(ctx);ok(ctx.quote.expiresAtSlot>timing.slotAt(now())+(config.firstCharge?50:35),'v3-dpapi-stale');
   const payload={network:V3.network,origin:V3.origin,policy:V3.policy,keeperPayment:V3.keeperPayment,deployment:config.deployment,walletId:config.walletId,openTxHash:config.openTxHash,shop:config.shop,nonce:config.nonce,hash,until:config.until};
   const env={};for(const k of ['SystemRoot','SYSTEMROOT','WINDIR','PATH','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA'])if(process.env[k])env[k]=process.env[k];
   // A sandbox may redirect LOCALAPPDATA. Use the real current user's fixed
@@ -70,7 +70,8 @@ export function createOneShotSubmit({config,verifyDeployment,fetcher=fetch,now=D
   guardCharge({...ctx,cbor});exactWitness(ctx.quote.unsignedCbor,cbor,hash);
   ok(await verifyDeployment(config.deployment,V3.origin)===true,'v3-submit-deployment');
   const tx=cst.Transaction.fromCbor(cbor),body=tx.body(),slot=timing.slotAt(now());
-  ok(String(tx.getId())===hash&&body.ttl()>slot+10&&body.validityStartInterval()<=slot+15&&now()+10000<config.until,'v3-submit-expired');
+  ok(String(tx.getId())===hash&&body.ttl()>Math.max(slot,ctx.dispatchHead?.slot??slot)+(config.firstCharge?50:10)&&body.validityStartInterval()<=slot+15&&now()+10000<config.until,'v3-submit-expired');
+  if(config.firstCharge){const h=ctx.dispatchHead;ok(h&&Number.isSafeInteger(h.slot)&&Number.isSafeInteger(h.blockTime)&&timing.timeAt(h.slot)===h.blockTime*1000&&slot>=h.slot&&slot-h.slot<=30,'v3-first-submit-head');}
   attempted=true;
   // Only this fixed public Preprod endpoint, no alternate route or retry.
   const r=await fetcher('https://preprod.koios.rest/api/v1/submittx',{method:'POST',headers:{'content-type':'application/cbor'},body:Buffer.from(cbor,'hex'),redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000)});

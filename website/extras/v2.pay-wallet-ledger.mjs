@@ -27,7 +27,7 @@ export function makeIndependentV3Guard({fetcher=fetch,load=()=>import('/pay-wall
  async function prior(quote,terms,state){
   if(!pinnedV3Terms(terms,origin()))throw Error('policy-pin');
   const head=await tip();
-  if(!ix(quote.validFromSlot)||!ix(quote.expiresAtSlot)||head.abs_slot<quote.validFromSlot||head.abs_slot>=quote.expiresAtSlot)throw Error('quote-expired-or-not-yet-valid');
+  if(!ix(quote.validFromSlot)||!ix(quote.expiresAtSlot)||head.abs_slot<quote.validFromSlot||head.abs_slot+(quote.nativeProduct?50:0)>=quote.expiresAtSlot)throw Error('quote-expired-or-not-yet-valid');
   if(quote.action==='open'){if(quote.sourceVaultRef!==null||quote.priorDatumCbor!==null||!['not-created','closed'].includes(state?.state))throw Error('unexpected-prior-state');return null;}
   const ref=quote.sourceVaultRef;
   if(!hash(ref?.txHash)||!ix(ref?.outputIndex)||!hash(quote.walletId)||state?.state!=='open'||state.confirmed!==true||state.pendingTxHash||state.walletId!==quote.walletId||state.txHash!==ref.txHash)throw Error('state-changed');
@@ -50,7 +50,7 @@ export function makeIndependentV3Guard({fetcher=fetch,load=()=>import('/pay-wall
   if(!receipt(p,r)||r.receipt.state!=='expired-unconfirmed'||r.receipt.confirmed!==false||r.receipt.observedAtSlot<=p.expiresAtSlot+120)return false;
   const [head,rows]=await Promise.all([tip(),txInfo(p.txHash)]);return head.abs_slot>p.expiresAtSlot+120&&rows.length===0;
  }
- return {init,ready:()=>!!audited,assertQuote:async(quote,terms,intent,wallet,state)=>{if(!audited||!pinnedV3Terms(terms,origin()))throw Error('guard-unavailable');audited.assertPinnedPayWalletV3Terms(terms);const priorLedger=await prior(quote,terms,state);return audited.assertPayWalletV3Quote({quote,terms,intent,wallet,payerAddress:payerAddress(wallet.changeAddress),priorLedger});},
+ return {init,ready:()=>!!audited,assertQuote:async(quote,terms,intent,wallet,state)=>{if(!audited||!pinnedV3Terms(terms,origin()))throw Error('guard-unavailable');audited.assertPinnedPayWalletV3Terms(terms);const priorLedger=await prior(quote,terms,state);const check=quote.nativeProduct?audited.assertNativePayProductQuote:audited.assertPayWalletV3Quote;if(typeof check!=='function')throw Error('guard-unavailable');return check({quote,terms,intent,wallet,payerAddress:payerAddress(wallet.changeAddress),priorLedger});},
  assertAssembled:(...args)=>{if(!audited)throw Error('guard-unavailable');return assertAssembled(...args);},confirmedReceipt,expiredReceipt,
  // Test harness can exercise strict independent reads without real signer.
  prior};

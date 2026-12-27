@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const signer='https://signer.fixture.invalid',parent='https://parent.fixture.invalid';
-const source=readFileSync(new URL('../../../extras/native-wallet-bridge.mjs',import.meta.url),'utf8').replace("import {nativePin as NATIVE_PIN} from './native-wallet-pins.mjs';",`const NATIVE_PIN={signer:'${signer}',parent:'${parent}',enabled:true};`);
+const source=readFileSync(new URL('../../../extras/native-wallet-bridge.mjs',import.meta.url),'utf8').replace("import {nativePin as NATIVE_PIN} from './native-wallet-pins.mjs';",`const NATIVE_PIN={signer:'${signer}',parent:'${parent}',enabled:true};`).replace("'./v2.pay-receipt-wire.mjs'",JSON.stringify(new URL('../../../extras/v2.pay-receipt-wire.mjs',import.meta.url).href));
 const real={window:globalThis.window,location:globalThis.location,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,now:Date.now};
 let now=100,start=0;const timers=new Map(),listeners=new Map(),popups=[];
 function timer(fn,ms,repeat){const key=++start;timers.set(key,{fn,ms,repeat,due:now+ms});return key;}
@@ -28,18 +28,19 @@ try{
  assert(nativeWalletAvailable());assert.equal(focusNativeConnection(),false);globalThis.location={origin:'https://public.fixture.invalid'};assert(!nativeWalletAvailable());assert.equal(getNativeWalletProvider(),null);globalThis.location={origin:parent};
  const requests=p=>p.sent.filter(x=>x.type==='dyad-native-request');
  function response(p,data,origin=signer,source=p){emit('message',{source,origin,data:{channel:p.sent[0].channel,...data}});}
- async function connect(){
+ async function connect(product,status=!!product){
   const pending=getNativeWalletProvider().enable(),p=popups.at(-1);assert.equal(p.sent[0].type,'dyad-native-hello');
-  response(p,{type:'dyad-native-ready'},'https://wrong.invalid');
+  response(p,{type:'dyad-native-ready',nativePayProduct:{version:'dyad-native-pay-product-v1',release:'a'.repeat(64),mode:'active'}},'https://wrong.invalid');
   response(p,{type:'dyad-native-ready'},signer,{});
   response(p,{type:'dyad-native-ready',channel:'wrong'});
-  assert.equal(requests(p).length,0);response(p,{type:'dyad-native-ready'});
+  assert.equal(requests(p).length,0);response(p,{type:'dyad-native-ready',nativePayProduct:product,nativePayProductStatusEnabled:status});
   return {p,api:await pending};
  }
  function finish(p,ok,value){
   const x=requests(p).at(-1);response(p,{type:'dyad-native-result',id:x.id,ok,value});return x;
  }
  let {p,api}=await connect();
+ assert.equal(api.nativePayProduct,null);
  assert.equal(focusNativeConnection(),true);assert.equal(p.focused,1);assert.equal(requests(p).length,0);p.focused=0;
  const mutable={kind:'wallet-preparation',quote:{amount:'5'}};
  const calls=[api.getNetworkId(),api.getChangeAddress(),api.getUsedAddresses(),api.signTx('00',true,{intentEnvelope:mutable}),api.submitTx('01')];
@@ -86,6 +87,26 @@ try{
  const oldOutcome=Promise.allSettled([abandoned]);const replacement=getNativeWalletProvider().enable(),fresh=popups.at(-1);
  assert((await oldOutcome)[0].status==='rejected');assert(old.closed);assert(!fresh.closed);
  response(old,{type:'dyad-native-ready'});response(fresh,{type:'dyad-native-ready'});await replacement;assert(!fresh.closed);
+ clearNativeConnection();
+ const cap={version:'dyad-native-pay-product-v1',release:'a'.repeat(64),mode:'active'};
+ await assert.rejects(()=>connect(cap,false),/invalid-receipt/);assert(popups.at(-1).closed);
+ ({p,api}=await connect(cap));assert.deepEqual(api.nativePayProduct,cap);
+ await assert.rejects(()=>api.signTx('00',true,{intentEnvelope:{kind:'pay-wallet-v3'}}),/receipt-only/);
+ await assert.rejects(()=>api.submitTx('00'),/receipt-only/);
+ assert.equal(requests(p).length,0);
+ const query={kind:'pay-wallet-v3',action:'close',txHash:'1'.repeat(64),expiresAtSlot:1000};
+ const read=api.payProductStatus(query);
+ finish(p,true,{kind:query.kind,action:query.action,txHash:query.txHash,status:'pending'});
+ assert.equal((await read).status,'pending');
+ const tampered=assert.rejects(()=>api.payProductStatus(query),/invalid-receipt/);
+ finish(p,true,{kind:query.kind,action:query.action,txHash:query.txHash,status:'pending',signed:'00'});
+ await tampered;assert(p.closed);clearNativeConnection();
+ ({p,api}=await connect(undefined,true));assert.equal(api.nativePayProduct,null);assert.equal(api.nativePayProductStatusEnabled,true);assert.equal(api.executePayProduct,undefined);
+ await assert.rejects(()=>api.signTx('00'),/receipt-only/);await assert.rejects(()=>api.submitTx('00'),/receipt-only/);
+ const none=api.payProductPending();finish(p,true,null);assert.equal(await none,null);
+ const projection={kind:'pay-wallet-v3',action:'close',txHash:'1'.repeat(64),walletId:'2'.repeat(64),expiresAtSlot:1000,phase:'submitted',nonce:'3'.repeat(64),policy:'4'.repeat(56),recoveryReceipt:null};
+ const pending=api.payProductPending();finish(p,true,projection);assert.deepEqual(await pending,projection);
+ const malformed=assert.rejects(()=>api.payProductPending(),/invalid-receipt/);finish(p,true,{...projection,signed:'00'});await malformed;assert(p.closed);
  clearNativeConnection();
  const timed=Promise.allSettled([getNativeWalletProvider().enable()]);advance(180000);assert((await timed)[0].status==='rejected');assert(popups.at(-1).closed);
  assert.equal(timers.size,0);assert.equal([...listeners.values()].reduce((a,b)=>a+b.size,0),0);

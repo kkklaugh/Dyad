@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {v3Terms,v3Status,bindPayWalletV3} from '../extras/v2.pay-wallet.mjs';
 import {V3_POLICY,V3_SCRIPT,V3_KEEPER,reviewedPayWalletPin,pinnedV3Terms} from '../extras/v2.pay-wallet-ledger.mjs';
+import {nativePayProductVersion,sameNativePayOwner} from '../extras/v2.pay-wallet-actions.mjs';
 import {WalletSession} from '../client/wallet.mjs';
 const stageOrigin='https://stake-to-perk-preprod-git-staging-pay-wallet-v3-uni-ser-vity.vercel.app';
 const publicOrigin='https://stake-to-perk-preprod.vercel.app';
@@ -28,3 +29,96 @@ const shared=new WalletSession();
 for(const provider of ['utxos-hosted','cip30']){const connected=await shared.connect(providers,provider);assert.equal(connected.state,'empty');assert.equal((await shared.snapshot({identityOnly:true})).changeAddress,address);const before=shared.current;await shared.snapshot({identityOnly:true});assert.equal(shared.current,before);assert.equal(signatures,0);}
 address='00'+'2'.repeat(112);await assert.rejects(shared.snapshot({identityOnly:true}),/account\/network changed/);assert.equal(shared.current,null);network=1;assert.equal((await shared.connect(providers,'utxos-hosted')).state,'wrong-network');assert.equal(signatures,0);
 console.log('Pay Smart Wallet V3: disabled defaults, strict scope, balance/nonce/paid tier checks, actual shared WalletSession fixture pass. No signature or transaction.');
+
+// Actual V2 subscription UI module. Offline DOM/transport, no wallet secrets.
+class ProductElement {
+ constructor(tag){this.tag=tag;this.children=[];this.open=false;this.hidden=false;}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(...nodes){this.children=nodes;}
+ addEventListener(){}
+ showModal(){this.open=true;}
+ close(){this.open=false;}
+}
+const nodes=element=>[element,...element.children.flatMap(nodes)];
+const container2=new ProductElement('section'),dialog2=new ProductElement('dialog');
+const oldDocument=globalThis.document,oldLocation=globalThis.location;
+globalThis.location={href:stageOrigin+'/v2'};
+globalThis.document={getElementById:id=>id==='pay-smart-wallet'?container2:dialog2,createElement:tag=>new ProductElement(tag)};
+try{
+ const lockedOwner='00'+'e'.repeat(112),readOnly={id:'dyad-native',address:lockedOwner,api:{nativeHandoffReadOnly:true}};
+ let productWallet=readOnly,planCalls=0,previewCalls=0,contextCalls=0,stageTerms=terms;
+ let stageStatus={...status,mandates:[firstMandate]};
+ let proposed=null;
+ const ui=bindPayWalletV3({
+  request:async path=>{
+   planCalls++;
+   return path.endsWith('/terms')?stageTerms:stageStatus;
+  },
+  context:()=>({active:productWallet,accessPass:'fixture-read-proof',snapshot:async()=>{
+   contextCalls++;return {networkId:0,changeAddress:productWallet.address};
+  }}),
+  actions:{enabled:()=>!productWallet.api.nativeHandoffReadOnly,pending:()=>null,busy:()=>false,clear(){},
+   quote:async()=>{previewCalls++;throw Error('unexpected quote');}},
+  handoff:draft=>{proposed=draft;},readAllowed:()=>true,refresh(){},connect(){},language:()=>1
+ });
+ await ui.readTerms();
+ await ui.read();
+ assert(!ui.canHandoff('mandate'));
+ assert(nodes(container2).some(n=>n.textContent?.startsWith('Renewal authorized. Access starts after')));
+ assert.equal(sameNativePayOwner(readOnly,lockedOwner),false);
+ stageTerms={...terms,writesEnabled:true,nativePayProductVersion,nativePayProductRelease:'2'.repeat(64),nativePayProductMode:'active',nativePayProductWritesEnabled:true,nativePayProductStatusEnabled:true};
+ await ui.readTerms();
+ assert(ui.canHandoff('mandate'));
+ assert(!ui.canHandoff('withdraw'));
+ const selection={shop:'b'.repeat(32),tier:'sPlus',lovelace:'2000000',recipientAddress:'00'+'0'.repeat(112),merchantName:'Test studio'};
+ assert(ui.choose(selection));
+ assert(nodes(dialog2).find(n=>n.textContent==='Continue with the same wallet'));
+ nodes(dialog2).find(n=>n.textContent==='Continue with the same wallet').onclick();
+ assert.deepEqual(proposed.selection,selection);
+ assert.equal(proposed.action,'mandate');
+ assert.equal(previewCalls,0);
+ const high={...selection,lovelace:'999999999'};
+ assert(ui.choose(high));
+ assert(!nodes(dialog2).some(n=>n.textContent==='Continue with the same wallet'));
+ assert(nodes(dialog2).some(n=>n.textContent?.startsWith('Insufficient available payment balance.')));
+ assert(!nodes(dialog2).some(n=>n.textContent==='Top up'));
+ assert.equal(previewCalls,0);
+ stageStatus={...status,state:'not-created',walletId:null,balanceLovelace:'0',minimumStateLovelace:'0',spendableLovelace:'0',mandates:[]};
+ await ui.read();
+ assert(ui.choose(selection));
+ assert(!nodes(dialog2).some(n=>n.textContent==='Continue with the same wallet'));
+ assert(nodes(dialog2).some(n=>n.textContent==='Create payment wallet'));
+ nodes(dialog2).find(n=>n.textContent==='Create payment wallet').onclick();
+ assert(nodes(dialog2).some(n=>n.textContent?.startsWith('Creating the payment wallet requires its own approval.')));
+ assert(nodes(dialog2).some(n=>n.textContent==='Continue with the same wallet'));
+ assert.equal(previewCalls,0);
+ stageStatus={...status,mandates:[firstMandate]};
+
+ productWallet={id:'dyad-native',address:'00'+'f'.repeat(112),api:{nativePayProductStatusEnabled:true,payProductPending:async()=>null,payProductStatus:async()=>null,nativePayProduct:{version:nativePayProductVersion,release:'2'.repeat(64),mode:'active'}}};
+ assert.equal(sameNativePayOwner(productWallet,lockedOwner),false);
+ productWallet={...productWallet,address:lockedOwner};
+ assert(sameNativePayOwner(productWallet,lockedOwner));
+ await ui.read();
+ assert(ui.resumeHandoff(proposed));
+ assert.equal(previewCalls,0);
+ assert(contextCalls>=2);
+ stageTerms={...stageTerms,writesEnabled:false,nativePayProductMode:'recovery',nativePayProductWritesEnabled:false};
+ await ui.readTerms();
+ assert(!ui.canHandoff('mandate'));
+ assert(!ui.canHandoff('cancel'));
+ assert(!ui.canHandoff('close'));
+ assert(ui.canHandoff('status'));
+ stageStatus={...status,mandates:[cancelled]};
+ await ui.read();
+ assert(nodes(container2).some(n=>n.textContent?.startsWith('Renewal stopped. Paid access continues')));
+ assert.equal(previewCalls,0);
+ productWallet=readOnly;await ui.read();
+ const statusButton=nodes(container2).find(n=>n.textContent==='Check previous payment status');
+ assert(statusButton);statusButton.onclick();assert.deepEqual(proposed,{action:'status'});
+ assert.equal(previewCalls,0);
+ assert(planCalls>=4);
+}finally{
+ if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+ if(oldLocation===undefined)delete globalThis.location;else globalThis.location=oldLocation;
+}
+console.log('V2 native handoff draft runs through the actual subscription component. Default-off, same-address, first charge, recovery-only and no auto-preview passed.');

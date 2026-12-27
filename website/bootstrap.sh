@@ -22,6 +22,8 @@ mkdir -p public/google server dist .work/off-chain/dist/client
 cp media/operation.mp4 media/preview.jpg public/
 cp -R client/. .work/off-chain/dist/client/
 cp core/scripts/* .work/off-chain/scripts/
+mkdir -p .work/extras
+cp extras/{v2.pay-receipt-wire,v2.pay-product-transport,v2.pay-product-release}.mjs .work/extras/
 cp checks/wallet-preparation.mjs .work/off-chain/wallet-preparation.mjs
 node --input-type=commonjs -e 'const {plan,planPolicyId}=require("../deployments/preprod-subscription.json"); console.log("export const plan="+JSON.stringify(plan)+",planPolicyId="+JSON.stringify(planPolicyId)+";")' > .work/off-chain/scripts/example.mjs
 (
