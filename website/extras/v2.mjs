@@ -372,7 +372,7 @@ const link = new URL(location.href);
 let shop = merchantId.test(link.searchParams.get('merchant')) ? link.searchParams.get('merchant') : null;
 let walletState='noWallet', memberState='noWallet', creatorState='noWallet', directoryState='checking';
 let listings=[],membershipGroups=[], observed, merchantChain, profile, quote, receipt, receiptState, busy=false, generation=0;
-let feedback='',receiptChecking=false,positionRequest=0,directoryRequest=false,creatorRequest=false,subscriptionReads=0;
+let feedback='',receiptChecking=false,positionRequest=0,directoryRequest=false,creatorRequest=false,subscriptionReads=0,positionReading=null,payPositionReading=null;
 let marketMode='stake',merchantMode='stake';
 let portfolioPass=null,portfolioExpiry=0,portfolioAuthorizing=false;
 let nativeProductDraft=null,typedFallback=null;
@@ -1429,7 +1429,7 @@ async function readDirectory(foreground=false,showWait=foreground) {
     if (!Array.isArray(result.listings)) throw Error();
     listings=result.listings;
     await Promise.all([readAutopayTerms().catch(()=>{}),v3Wallet.readTerms()]);
-    void v3Wallet.read();
+    if(view==='catalog'&&marketMode==='pay')void v3Wallet.read();
     payListings=listings.filter(x=>Array.isArray(x.payOffers)&&x.payOffers.length).map(x=>({...x,offers:x.payOffers}));
     listings=listings.filter(x=>Array.isArray(x.offers)&&x.offers.length);
     directoryState=payDirectoryState='ready';lastPayDirectoryCheck=lastDirectoryCheck;
@@ -1439,8 +1439,8 @@ async function readDirectory(foreground=false,showWait=foreground) {
 async function readPosition(foreground=false,showWait=foreground) {
   if(typedFallback)return;
   const active=session.current;
-  if(!active)return;
-  subscriptionReads++;
+  if(!active||positionReading===active)return;
+  positionReading=active;subscriptionReads++;
   const token=++positionRequest;
   lastPositionCheck=Date.now();
   const wait=showWait?startWait():null;
@@ -1459,7 +1459,7 @@ async function readPosition(foreground=false,showWait=foreground) {
     }
   }catch(e){
     if(session.current===active&&token===positionRequest){membershipGroups=[];observed=null;memberState='unknown';}
-  }finally{subscriptionReads--;if(wait)finishWait(wait);render();}
+  }finally{if(positionReading===active)positionReading=null;subscriptionReads--;if(wait)finishWait(wait);render();}
 }
 async function readAutopayTerms(){
  if(autopayTermsRequest)return autopayTermsRequest;
@@ -1503,8 +1503,9 @@ async function authorizePayPortfolio(){
 }
 async function readPayPositions(){
   if(typedFallback)return;
-  const active=session.current;if(!active)return;
+  const active=session.current;if(!active||payPositionReading===active)return;
   if(!validPortfolio()){payMemberState='auth';render();return;}
+  payPositionReading=active;
   const token=++payPositionRequest;lastPayPositionCheck=Date.now();
   subscriptionReads++;
   if(!payMemberships.length)payMemberState='checking';
@@ -1525,7 +1526,7 @@ async function readPayPositions(){
       }
     }
   }catch(error){if(token===payPositionRequest&&session.current===active){payMemberState='unknown';if(error?.code==='proof'||error?.code==='forbidden'){if(nativeIdentity()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;payMemberState='auth';}payMemberships=[];autopayPositions=[];}}
-  finally{subscriptionReads--;render();}
+  finally{if(payPositionReading===active)payPositionReading=null;subscriptionReads--;render();}
 }
 function choose(merchant,tier,mode='stake') {
   if(busy||receiptState==='awaiting')return;
@@ -1837,14 +1838,19 @@ function autoUpdate(){
   if(document.hidden||busy||quote||$('wallet-chooser').open||$('pay-authorize-dialog').open||$('pay-smart-wallet-dialog').open)return;
   const now=Date.now();
   if(receiptState==='awaiting'&&!receiptChecking&&now-lastReceiptCheck>=12000)void checkReceipt();
-  if(view==='catalog'&&marketMode==='stake'&&now-lastDirectoryCheck>=90000)void readDirectory();
-  if(view==='catalog'&&marketMode==='pay'&&now-lastDirectoryCheck>=90000)void readDirectory();
+  // Refresh only data the visible page actually presents. Explicit refresh,
+  // navigation, current quote and pending-receipt recovery are unchanged.
+  if(view==='catalog'&&now-lastDirectoryCheck>=300000)void readDirectory();
   if(!session.current||receiptState==='awaiting')return;
-  if(now-lastCreatorCheck>=90000)void readCreator();
-  if(now-lastPositionCheck>=45000)void readPosition();
-  if(validPortfolio()&&now-lastPayPositionCheck>=45000)void readPayPositions();
   if(portfolioPass&&!validPortfolio()){if(nativeIdentity()){clearWallet('nativeSameTabExpired');return;}portfolioPass=null;portfolioExpiry=0;render();}
-  if(merchantPage&&revenueTab&&now-lastRevenueCheck>=90000)void readRevenue();
+  if(view==='subscriptions'){
+   if(now-lastPositionCheck>=120000)void readPosition();
+   if(validPortfolio()&&now-lastPayPositionCheck>=120000)void readPayPositions();
+  }
+  if(view==='merchant'){
+   if(now-lastCreatorCheck>=180000)void readCreator();
+   if(revenueTab&&now-lastRevenueCheck>=180000)void readRevenue();
+  }
 }
 setInterval(autoUpdate,4000);
 setInterval(updateRewardCounters,1000);

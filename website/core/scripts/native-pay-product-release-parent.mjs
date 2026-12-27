@@ -1,4 +1,4 @@
-import {createStpReleaseReader,stpOperatorPin,validStpReleaseEnvelope,validStpReleaseFloor,stpReleaseFloor,nextStpReleaseFloor,stpReleaseReadVersion,stpReleaseReadBytes,stpReleaseReplyBytes,stpReleaseBytes,stpPair} from '../../extras/v2.stp-product-release.mjs';
+import {createStpReleaseReader,stpOperatorPin,validStpReleaseEnvelope,validStpReleaseFloor,stpReleaseFloor,nextStpReleaseFloor,stpReleaseReadVersion,stpReleaseReadBytes,stpReleaseReplyBytes,stpReleaseBytes,stpPair,stpAllows} from '../../extras/v2.stp-product-release.mjs';
 // Source-only release admission using existing private catalog CAS.
 // Only operator-signed publication may update these records.
 // All normal writers preserve unknown catalog fields. This detects
@@ -81,26 +81,56 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
    const state={...c.state,nativeStpProductReleaseFloor:b};if(c.version==null||Buffer.byteLength(JSON.stringify(state))>196608||await store.write(c.version,state)!==true)return false;
    const fresh=await store.read();return same(fresh.state.nativeStpProductReleaseFloor,b)&&same(fresh.state.nativeStpProductRelease,c.state.nativeStpProductRelease);
   }});
+ // One coherent, newly fetched catalog per authority check. Signature,
+ // manifest expiry and exact already-durable floors are verified from the
+ // same immutable snapshot. No cache across checks or HTTP requests.
+ // Older unpublished floors retain the existing fresh CAS admission path.
+ async function authoritySnapshot(withStake=false,allowAdmission=true){
+  const c=await store.read(),state=c.state,identityOnly=stpOnly();
+  if(!validProductReleaseCatalog(state,operatorPublicKey,stpPublicKey)||!validProductReleaseEnvelope(state.nativePayProductRelease))return null;
+  const pf=productReleaseFloor(state.nativePayProductRelease),old=state.nativePayProductReleaseFloor??null;
+  if(!identityOnly&&!same(old,pf)){
+   if(!allowAdmission||!nextProductReleaseFloor(old,pf)||!await reader.read())return null;
+   return authoritySnapshot(withStake,false);
+  }
+  const pr=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>state.nativePayProductRelease,
+   admitFloor:async next=>identityOnly||same(old,next)});
+  const pair=await pr?.read();if(!pair)return null;
+  if(!withStake)return {pair};
+  if(!stpReader||!validStpReleaseEnvelope(state.nativeStpProductRelease))return null;
+  const sf=stpReleaseFloor(state.nativeStpProductRelease),oldStake=state.nativeStpProductReleaseFloor??null;
+  if(!same(oldStake,sf)){
+   if(!allowAdmission||!nextStpReleaseFloor(oldStake,sf)||!await stpReader.read())return null;
+   return authoritySnapshot(true,false);
+  }
+  const sr=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:async()=>pair,
+   readEnvelope:async()=>state.nativeStpProductRelease,admitFloor:async next=>same(oldStake,next)});
+  const stake=await sr?.read();return stake&&stake.pairDigest===pair.digest?{pair,stake}:null;
+ }
+ function pairStatus(record,permission){
+  return record?.manifest.status===true&&(permission==='status'||permission==='writes'&&record.manifest.writes===true);
+ }
  async function stpResolve(){
    if(!stpReader||env.DYAD_NATIVE_STP_PRODUCT_STATUS_ENABLED!=='1')return null;
-   const pair=await identityReader.read();if(!pair||stpOnly()&&(!pair.manifest.status||pair.manifest.writes||pair.manifest.mode!=='off'))return null;
-   const r=await stpReader.read();if(!r||r.pairDigest!==pair.digest||!r.manifest.status)return null;
+   const a=await authoritySnapshot(true),pair=a?.pair,r=a?.stake;
+   if(!pair||!r?.manifest.status||stpOnly()&&(!pair.manifest.status||pair.manifest.writes||pair.manifest.mode!=='off'))return null;
    const p=productTransportConfig(env,'parent',pair.manifest);if(!p)return null;
    const writes=env.DYAD_NATIVE_STP_PRODUCT_ENABLED==='1'&&r.manifest.mode!=='off';
    return {...p,release:r.manifest.release,status:true,writes,mode:writes?r.manifest.mode:'off',recordDigest:r.digest,pairDigest:pair.digest,
-    check:permission=>stpReader.assert(r,permission)};
+    check:async permission=>{const again=await authoritySnapshot(true),s=again?.stake;return !!s&&again.pair.digest===pair.digest&&s.digest===r.digest&&s.manifest.status&&(permission==='status'||stpAllows(s.manifest,permission));}};
  }
  async function resolve(){
   if(stpOnly()){
-   const record=await identityReader.read(),s=await stpResolve();if(!record||!s||s.pairDigest!==record.digest||!record.manifest.status||record.manifest.writes||record.manifest.mode!=='off'||!await identityReader.assertRecord(record))return null;
+   const a=await authoritySnapshot(true),record=a?.pair,s=a?.stake;
+   if(!record||!s?.manifest.status||!record.manifest.status||record.manifest.writes||record.manifest.mode!=='off')return null;
    const p=productTransportConfig(env,'parent',record.manifest);if(!p)return null;
-   return {record,config:{...p,status:true,writes:false,mode:'off',release:record.manifest.release},payAccess:false,check:permission=>permission==='status'&&s.check('status')};
+   return {record,config:{...p,status:true,writes:false,mode:'off',release:record.manifest.release},payAccess:false,check:async permission=>{const a=await authoritySnapshot(true);return permission==='status'&&a?.pair.digest===record.digest&&a?.stake.digest===s.digest&&a.stake.manifest.status;}};
   }
   if(env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED!=='1')return null;
-  const record=await reader.read();if(!record)return null;
+  const record=(await authoritySnapshot())?.pair;if(!record)return null;
   const p=productMode(env,'parent',record.manifest);
-  if(!p||!await reader.assertActive(record,'status')||p.writes&&!record.manifest.writes||p.writes&&p.mode!==record.manifest.mode)return null;
-  return {record,config:p,payAccess:true,check:permission=>reader.assertActive(record,permission)};
+  if(!p||!pairStatus(record,'status')||p.writes&&!record.manifest.writes||p.writes&&p.mode!==record.manifest.mode)return null;
+  return {record,config:p,payAccess:true,check:async permission=>{const a=(await authoritySnapshot())?.pair;return !!a&&a.digest===record.digest&&pairStatus(a,permission);}};
  }
  async function publish(x){
   // The signed exact envelope is the authority; never accept arbitrary catalog fields.
@@ -159,16 +189,18 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
    const x=await productJson(req,16384);
    if(x?.version===productRebindVersion){need(!req.headers.has(productReleaseReadHeader));return await rebind(x);}
    if(x?.version===productReleasePublicationVersion){need(!req.headers.has(productReleaseReadHeader));return await publish(x);}
-   const identityOnly=stpOnly(),pairReader=identityOnly?identityReader:reader;
+   const identityOnly=stpOnly(),stp=x?.version===stpReleaseReadVersion;
    need(identityOnly||env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED==='1');
-   const record=await pairReader.read();need(record);
-   if(identityOnly)need(record.manifest.status&&!record.manifest.writes&&record.manifest.mode==='off'&&await stpResolve());
+   const admitted=await authoritySnapshot(stp||identityOnly),record=admitted?.pair;need(record);
+   if(identityOnly)need(record.manifest.status&&!record.manifest.writes&&record.manifest.mode==='off'&&admitted.stake?.manifest.status);
    const config=productTransportConfig(env,'parent',record.manifest);need(config);
    const verifyJwt=createManualSignerJwtVerifier({pin:{...config.pin,audience:productReleaseReadAudience},fetcher,now:clock,audience:productReleaseReadAudience});
    const still=await verifyJwt?.(req.headers.get(productReleaseReadHeader));need(typeof still==='function');
-   const stp=x?.version===stpReleaseReadVersion;need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=5000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
-   need(still()&&await pairReader.assertRecord(record)&&clock()-x.issuedAt<=5000);
-   const target=stp?await stpReader?.read():record;need(target&&(!stp||target.pairDigest===record.digest)&&still()&&clock()-x.issuedAt<=5000);
+   need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=5000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
+   need(still()&&clock()-x.issuedAt<=5000);
+   const latest=await authoritySnapshot(stp||identityOnly);
+   need(latest?.pair.digest===record.digest&&(!identityOnly||latest.stake?.manifest.status));
+   const target=stp?latest.stake:latest.pair;need(target&&(!stp||target.digest===admitted.stake?.digest&&target.pairDigest===record.digest)&&still()&&clock()-x.issuedAt<=5000);
    const reply={version:x.version,issuedAt:clock(),nonce:x.nonce,envelope:{manifest:target.manifest,signature:target.signature}};
    return Response.json({...reply,mac:getMac(config.key,(stp?stpReleaseReplyBytes:productReleaseReplyBytes)(reply))},{headers});
   }catch{return Response.json({code:'product-release-denied'},{status:403,headers});}

@@ -98,7 +98,13 @@ export async function evergreen(req) {
       validate:state=>requireMonthlyCatalog(checkEvergreenState(state),scope)}) : disabledStore;
     // All routes, including independent keeper and cancellation, use a validated
     // migrated catalog; no missing-file fallback or unvalidated first write.
-    if(scope.migrated)await store.read();
+    // These routes perform their own validated fresh read immediately;
+    // don't bill a second identical bootstrap GET. Other branches retain
+    // the old migration marker admission, including static terms/challenges.
+    const requestPath=new URL(req.url).pathname;
+    const readsOwnCatalog=requestPath===productPath||requestPath===productReleasePath||
+      requestPath===productTermsPath||req.method==='GET'&&requestPath==='/api/v2/evergreen';
+    if(scope.migrated&&!readsOwnCatalog)await store.read();
     const partnerConfig=partnerPath.test(new URL(req.url).pathname)?parsePartnerConfig(v3Preview?env.DYAD_PARTNER_PAY_WALLET_V3_PREVIEW_CONFIG:feePreview?env.DYAD_PARTNER_MEMBER_FEE_PREVIEW_CONFIG:normalPreview?env.DYAD_PARTNER_NORMAL_PREVIEW_CONFIG:preview?env.DYAD_PARTNER_PREVIEW_CONFIG:env.DYAD_PARTNER_CONFIG):[];
     const secret=Buffer.from(key,'hex');
     const chain=evergreenChain(fetch,Date.now,secret);
