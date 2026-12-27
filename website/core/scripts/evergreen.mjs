@@ -1,5 +1,6 @@
 import {createNativeManualOwnerApi} from './native-manual-owner.mjs';
-import {createNativeManualQuoteReads} from './native-manual-quote-reads.mjs';
+import {createNativeManualQuoteReads,probeNativeManualQuoteReadiness} from './native-manual-quote-reads.mjs';
+import {diagnoseNativeKoiosTransport} from './native-koios-transport-diagnostics.mjs';
 import {nativeManualEndpointMode} from './native-manual-owner-endpoint.mjs';
 import {manualDigest,manualOwner,manualHash,manualJournalDigest} from './native-manual-owner-wire.mjs';
 import {createNativeOwnerTerminal} from './native-owner-terminal.mjs';
@@ -30,6 +31,27 @@ const unavailable = () => Response.json({code:'directory-unavailable'},{status:5
 function unavailableStore(){throw Error('directory-store');}
 const keeperToken = /^[a-f0-9]{64}$/;
 const disabledStore = {read:unavailableStore,write:unavailableStore};
+
+let nativePreflightAfter=0;
+function nativeReadPreflight(env,mode) {
+ if(!mode||(env.DYAD_NATIVE_READ_PREFLIGHT_ENABLED!=='1'&&env.DYAD_NATIVE_READ_DIAGNOSTICS_ENABLED!=='1'))return undefined;
+ return async owner=>{
+  if(!manualOwner(owner)||manualDigest(owner)!==mode.pin.ownerDigest||Date.now()<nativePreflightAfter)return;
+  nativePreflightAfter=Date.now()+60000;
+  const region=/^[a-z]{3}[1-9]$/.test(env.VERCEL_REGION??'')?env.VERCEL_REGION:'unknown';
+  if(env.DYAD_NATIVE_READ_DIAGNOSTICS_ENABLED==='1'){
+   // One isolated diagnostic sample, in preference to adding concurrent
+   // requests on top of static warming. No monetary flags are changed.
+   const result=await diagnoseNativeKoiosTransport({budgetMs:8000});
+   console.info('native-koios-transport',JSON.stringify({region,...result}));
+  }else{
+   // Same global fetch object as the actual quote scope. Only successful,
+   // schema-checked genesis and epoch-specific protocol can survive this call.
+   const result=await probeNativeManualQuoteReadiness();
+   console.info('native-koios-static-warmup',JSON.stringify({region,...result}));
+  }
+ };
+}
 
 export async function evergreen(req) {
   const env=process.env;
@@ -158,15 +180,17 @@ export async function evergreen(req) {
     // is an application-level native signer credential.
     const nativeTermsAccess=nativeTermsStageAccess({env,origin,walletConfig,scope,knownTokens:[key,walletToken,token,healthToken]});
     const handoffIssuer=oidc&&nativeHandoffScope(env,origin,scope)?nativeHandoffParentIssuer(env):null;
-    const nativeHandoffConfig=handoffIssuer?{issuer:handoffIssuer,snapshot:createNativeHandoffSnapshot(fetch,Date.now)}:undefined;
     const manualMode=oidc&&walletConfig?.mode==='preview'?nativeManualEndpointMode(env,origin,scope):null;
+    const nativeHandoffConfig=handoffIssuer?{issuer:handoffIssuer,snapshot:createNativeHandoffSnapshot(fetch,Date.now),
+      preflight:nativeReadPreflight(env,manualMode)}:undefined;
     // The pinned signer deployment is the issuer of the freshly verified
     // Passkey/session and actual local journal statement; the parent also
     // independently verifies owner CIP8 for consent and chain/body evidence.
     // No browser bearer or read-only portfolio proof enables this path.
     const manualOwnerBound=p=>manualOwner(p.owner)&&manualDigest(p.owner)===manualMode?.pin.ownerDigest&&manualHash(p.sessionBinding);
     const nativeManualConfig=manualMode?{mode:manualMode,createOwnerApi:createNativeManualOwnerApi,snapshot:createNativeHandoffSnapshot(fetch,Date.now),proveTerminal:createNativeOwnerTerminal({fetcher:fetch,now:Date.now}),
-      quoteFactory:({mac,deadline,observe})=>{const scoped=createNativeManualQuoteReads({fetcher:fetch,now:Date.now,deadline,observe});const chain=evergreenChain(scoped.fetch,Date.now,secret);return {walletChain:createPayWalletChain({tip:chain.tip,mac,fetcher:scoped.fetch,keeperPayment:walletPin.keeperPayment,expectedPolicy:walletPin.policy,expectedAddress:walletPin.scriptAddress}),snapshot:createNativeHandoffSnapshot(scoped.fetch,Date.now,{parallel:true}),close:scoped.close};},
+      measureQuoteRead:env.DYAD_NATIVE_READ_DIAGNOSTICS_ENABLED==='1'?row=>console.info('native-koios-quote-read',JSON.stringify(row)):undefined,
+      quoteFactory:({mac,deadline,observe,measure})=>{const scoped=createNativeManualQuoteReads({fetcher:fetch,now:Date.now,deadline,observe,measure});const chain=evergreenChain(scoped.fetch,Date.now,secret);const snapshot=createNativeHandoffSnapshot(scoped.fetch,Date.now,{parallel:true,manualQuote:true});return {walletChain:createPayWalletChain({tip:chain.tip,mac,fetcher:scoped.fetch,nativeQuotePayerReads:snapshot.payerReads,keeperPayment:walletPin.keeperPayment,expectedPolicy:walletPin.policy,expectedAddress:walletPin.scriptAddress}),snapshot,close:scoped.close};},
       authorize:(phase,p)=>!!nativeManualEndpointMode(env,origin,scope)&&manualOwnerBound(p)&&(['status','pending-status','cancel-unreserved'].includes(phase)||env.DYAD_NATIVE_MANUAL_OWNER_ENABLED==='1'),
       currentSigner:(_phase,p)=>manualOwnerBound(p),
       verifyLocalJournalAttestation:p=>manualOwnerBound(p)&&p.journalDigest===manualJournalDigest(p)}:undefined;

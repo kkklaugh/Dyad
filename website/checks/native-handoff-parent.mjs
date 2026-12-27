@@ -18,10 +18,12 @@ assert(nativeHandoffScope(env,origin,scope));for(const bad of [{...env,VERCEL_EN
 try{
  copyFileSync(join(root,'gate/dyad-preprod-gate/api/wallet-proof.mjs'),join(dir,'wallet-proof.mjs'));symlinkSync(join(root,'google-src/node_modules'),join(dir,'node_modules'),'dir');const {verifyWalletProof}=await import(pathToFileURL(join(dir,'wallet-proof.mjs')).href);
  function wallet(){const {privateKey,publicKey}=generateKeyPairSync('ed25519'),pub=publicKey.export({format:'der',type:'spki'}).subarray(-32),address='00'+Buffer.from(blake2b(pub,{dkLen:28})).toString('hex')+randomBytes(28).toString('hex');return {address,proof(message){const header=cbor.encode(new Map([[1,-8],['address',Buffer.from(address,'hex')]]));return {signature:cbor.encode([header,new Map([['hashed',false]]),message,sign(null,cbor.encode(['Signature1',header,Buffer.alloc(0),message]),privateKey)]).toString('hex'),key:cbor.encode(new Map([[1,1],[3,-8],[-1,6],[-2,pub]])).toString('hex')};}};}
- const owner=wallet(),other=wallet();let state=emptyEvergreen(),revision=0,now=1_800_000_000_000,loss=false,down=false,snapshots=0;
+ const owner=wallet(),other=wallet();let state=emptyEvergreen(),revision=0,now=1_800_000_000_000,loss=false,down=false,snapshots=0,preflights=0;
  const store={async read(){return {state:structuredClone(state),version:revision};},async write(v,s){if(v!==revision)return false;state=checkEvergreenState(structuredClone(s));revision++;if(loss)throw Error('lost CAS response');return true;}};
  const core={store,secret:randomBytes(32),verifyProof:verifyWalletProof,chain:{observeMany:async()=>new Map()},clock:()=>now};
- const handle=createEvergreen({...core,nativeHandoffConfig:{issuer,snapshot:async address=>{snapshots++;if(down)throw Error('provider');return {network:'preprod',verifiedPreprod:true,address,balanceCbor:'00',utxos:[]};}}});
+ const handle=createEvergreen({...core,nativeHandoffConfig:{issuer,preflight:async address=>{
+  assert.equal(address,owner.address);preflights++;throw Error('synthetic preflight outage');
+ },snapshot:async address=>{snapshots++;if(down)throw Error('provider');return {network:'preprod',verifiedPreprod:true,address,balanceCbor:'00',utxos:[]};}}});
  async function call(path,body,opts={}){const r=await handle(new Request((opts.urlOrigin??origin)+'/api/v2/evergreen/'+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json',origin:opts.origin??origin,'sec-fetch-site':opts.site??'same-origin','sec-fetch-mode':'cors'}:{},...(body?{body:JSON.stringify(body)}:{})}));return {...await r.json(),http:r.status};}
  assert.equal((await call('native-handoff-terms')).http,200);
  const verifier=randomBytes(32).toString('hex'),challenge=h(verifier);
@@ -35,11 +37,11 @@ try{
  const race=await Promise.all([call('native-handoff-redeem',p),call('native-handoff-redeem',p)]);assert.deepEqual(race.map(r=>r.http).sort(),[200,409]);const pass=race.find(r=>r.http===200);assert(pass.readOnly);assert.equal(pass.address,owner.address);assert.equal(revision,1);assert.equal(state.nativeReadSessions.length,1);assert.equal((state.paySessions??[]).length,0);
  const [passBody,passMac]=pass.accessPass.split('.');const legacyMac=createHmac('sha256',core.secret).update('dyad-evergreen-v1:pay-portfolio:').update(passBody).digest('base64url');assert.notEqual(legacyMac,passMac);
  const legacyFactory=process.env.DYAD_LEGACY_EVERGREEN_MODULE?(await import(pathToFileURL(process.env.DYAD_LEGACY_EVERGREEN_MODULE).href)).createEvergreen:createEvergreen;const legacy=legacyFactory(core);const oldRead=await legacy(new Request(origin+'/api/v2/evergreen/pay-positions',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({wallet:{networkId:0,changeAddress:owner.address},accessPass:pass.accessPass})}));assert.equal(oldRead.status,403);
- const read={wallet:{networkId:0,changeAddress:owner.address},accessPass:pass.accessPass};assert.equal((await call('native-handoff-snapshot',read)).http,200);assert.equal(snapshots,1);assert.equal((await call('native-handoff-snapshot',{...read,wallet:{networkId:0,changeAddress:other.address}})).http,403);assert.equal(snapshots,1);
+ const read={wallet:{networkId:0,changeAddress:owner.address},accessPass:pass.accessPass};assert.equal((await call('native-handoff-snapshot',read)).http,200);assert.equal(snapshots,1);assert.equal((await call('native-handoff-snapshot',{...read,wallet:{networkId:0,changeAddress:other.address}})).http,403);assert.equal(snapshots,1);assert.equal(preflights,1);assert.equal(revision,1);
  assert.equal((await call('pay-positions',read)).http,200);assert.equal((await call('pay-quote',read)).code,'native-handoff-read-only');
  down=true;assert.equal((await call('native-handoff-snapshot',read)).http,503);down=false;
  const lost=packet(await start());loss=true;assert.equal((await call('native-handoff-redeem',lost)).http,503);loss=false;assert.equal((await call('native-handoff-redeem',lost)).http,409);
  const stale=packet(await start());now+=600001;assert.equal((await call('native-handoff-redeem',stale)).http,403);
- assert.equal((await call('pay-portfolio-revoke',read)).http,200);assert.equal((await call('native-handoff-snapshot',read)).http,403);
+ assert.equal((await call('pay-portfolio-revoke',read)).http,200);assert.equal((await call('native-handoff-snapshot',read)).http,403);assert.equal(preflights,2);
  console.log('PASS native same-tab parent real Ed25519 issuer keys + CIP8 proof, exact stage/owner/PKCE/code/session+credential/attestation/expiry binding, cross-origin and replay/CAS/lost-response denial, read-only portfolio/snapshot/revoke, no payment signing (synthetic catalog/provider).');
 }finally{rmSync(dir,{recursive:true,force:true});}

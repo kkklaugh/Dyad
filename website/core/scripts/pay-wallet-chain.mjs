@@ -52,7 +52,7 @@ const refId=i=>String(i.transactionId())+'#'+String(i.index());
 const exactRef=u=>u.input.txHash+'#'+u.input.outputIndex;
 function cleanBody(body){return !body.withdrawals()?.size&&!body.certs()?.size()&&!body.referenceInputs()?.size()&&!body.update()&&!body.votingProcedures()&&!body.proposalProcedures()?.size()&&!body.donation();}
 
-export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=createKoiosPreprodReads(fetcher),protocolSnapshot,recoveryOnly=false,keeperPayment,expectedPolicy,expectedAddress}){
+export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=createKoiosPreprodReads(fetcher),protocolSnapshot,nativeQuotePayerReads,recoveryOnly=false,keeperPayment,expectedPolicy,expectedAddress}){
   const derived=payWalletPolicyFor(keeperPayment),{code,policy,scriptAddress:address}=derived;
   if(policy!==expectedPolicy||address!==expectedAddress)throw Error('wallet-policy-pin');
   const script={code,version:'V3'},timing=new TxBuilder({network:'preprod',evaluator:null});
@@ -71,9 +71,10 @@ export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=c
   }
   async function clock(){const head=await tip(),time=timing.timeAt(head.slot);if(!index(head.slot)||!index(head.height)||!index(head.epoch)||time!==head.blockTime*1000)throw Error('wallet-tip');return {...head,now:time};}
   const wallSlot=()=>timing.slotAt(now());
-  async function payerInputs(wallet,onlyCollateral){
+  async function payerInputs(wallet,onlyCollateral,head,nativeManualOwner){
     const payer=await decodeWallet(wallet,true);
-    const items=(await verifiedJoinInputs(reads,payer,address)).filter(u=>cst.deserializeAddress(u.output.address).toBytes().slice(2,58)===payer.paymentHash);
+    const scopedReads=nativeManualOwner===true&&nativeQuotePayerReads?nativeQuotePayerReads(wallet,head):reads;
+     const items=(await verifiedJoinInputs(scopedReads,payer,address)).filter(u=>cst.deserializeAddress(u.output.address).toBytes().slice(2,58)===payer.paymentHash);
     items.sort((a,b)=>chainCoin(a)>chainCoin(b)?-1:chainCoin(a)<chainCoin(b)?1:0);
     const coin=items.findLast(x=>chainCoin(x)>=collateralFloor);
     if(!coin||(!onlyCollateral&&items.length<2))throw conflict('wallet-collateral');
@@ -179,7 +180,7 @@ export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=c
   async function quote(operation,{wallet,latest,head,amount,offer,shop,revision,nonce,nativeManualOwner=false}){
     const close=operation==='close',charge=operation==='charge',open=operation==='open';
     if(recoveryOnly&&!['close','withdraw','cancel','prune'].includes(operation))throw conflict('wallet-recovery-only');
-    const [{payer,coin,available},{params,costModels}]=await Promise.all([payerInputs(wallet,charge||close),protocol(head.epoch),open?null:verifyUnspent(latest)]);
+    const [{payer,coin,available},{params,costModels}]=await Promise.all([payerInputs(wallet,charge||close,head,nativeManualOwner),protocol(head.epoch),open?null:verifyUnspent(latest)]);
     const builder=new TxBuilder({network:'preprod',params,costModels});
     // Refresh after every remote read; short validity only after state and wallet checks.
     const fresh=await clock();if(fresh.epoch!==head.epoch||fresh.slot<head.slot)throw conflict('wallet-state-changed');

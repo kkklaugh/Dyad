@@ -23,18 +23,18 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   observe('quote-catalog');const c=await current(),rows=c.state.nativeManualIntents??[],member=walletIdentity(x.owner),key=accounting.ownerKey(member);
   need(!c.state.nativeManualNonceTombstones?.some(t=>t.nonce===x.nonce)&&member&&!preparationFence(c.state,member)&&!rows.some(r=>r.nonce===x.nonce||r.ownerKey===key&&pending.has(r.phase))&&rows.length<24&&(intent.action==='close'||rows.filter(r=>r.scope.action!=='close').length<16));
   observe('quote-head');const head=await walletChain.clock(),payRows=c.state.payWallets??[],related=accounting.related(c.state,member);
-  let latest=null,prior=null,source=null,state={state:'not-created'};
+  let latest=null,prior=null,source=null,s,state={state:'not-created'};
   if(intent.action==='open'){
-   const records=await Promise.all(related.map(r=>accounting.inspect(r,head)));need(!records.some(r=>r.blocking||r.pending)&&related.length<12&&payRows.length<120);if(records.some(r=>r.latest?.confirmed&&r.latest.closed))state={state:'closed'};
+   observe('quote-snapshot');const [records,snapshotResult]=await Promise.all([Promise.all(related.map(r=>accounting.inspect(r,head))),snapshot(x.owner)]);s=snapshotResult;need(!records.some(r=>r.blocking||r.pending)&&related.length<12&&payRows.length<120);if(records.some(r=>r.latest?.confirmed&&r.latest.closed))state={state:'closed'};
   }else{
    source=related.find(r=>r.walletId===intent.walletId&&r.key===key);need(source);
-   const observed=await accounting.inspect(source,head);latest=observed.latest;
+   observe('quote-snapshot');const [observed,snapshotResult]=await Promise.all([accounting.inspect(source,head),snapshot(x.owner)]);s=snapshotResult;latest=observed.latest;
    need(!observed.pending&&latest?.confirmed&&!latest.closed&&latest.utxo&&latest.state.owner===member.payment&&same(latest.state.refund,member)&&walletChain.authentic(latest.state)&&await walletChain.verifyUnspent(latest)===true);
    prior={confirmed:true,unspent:true,address:terms.scriptAddress,assetPolicy:terms.policy,assetName:source.walletId,txHash:latest.utxo.input.txHash,outputIndex:latest.utxo.input.outputIndex,datumCbor:latest.utxo.output.plutusData,lovelace:String(latest.coin)};
    state={state:'open',confirmed:true,pendingTxHash:null,walletId:source.walletId,txHash:latest.txHash,balanceLovelace:String(latest.coin)};
   }
-  observe('quote-snapshot');const s=await snapshot(x.owner);need(s?.network==='preprod'&&s.verifiedPreprod===true&&s.address===x.owner&&Array.isArray(s.utxos)&&s.utxos.length<=32&&s.utxos.every(u=>typeof u==='string'&&/^(?:[0-9a-f]{2})+$/.test(u)));
-  const wallet={networkId:0,changeAddress:x.owner,utxos:s.utxos};
+  need(s?.network==='preprod'&&s.verifiedPreprod===true&&s.address===x.owner&&Array.isArray(s.utxos)&&s.utxos.length<=32&&s.utxos.every(u=>typeof u==='string'&&/^(?:[0-9a-f]{2})+$/.test(u)));
+  const wallet=s.manualWallet??{networkId:0,changeAddress:x.owner,utxos:s.utxos};
   observe('quote-builder');await guard('quote',x);const built=await walletChain.quote(intent.action,{wallet,head,nativeManualOwner:true,...(latest?{latest}:{}),...(intent.lovelace?{amount:intent.lovelace}:{})}),summary=built.summary;
   need(BigInt(summary.collateralAtRiskLovelace)<=1500000n&&(intent.action==='close'||BigInt(summary.balanceAfterLovelace)<=50000000n));
   observe('quote-guard');need(assertNativeManualOwnerQuote({quote:summary,terms,intent,wallet,payerAddress:Cardano.Address.fromBytes(x.owner).toBech32(),priorLedger:prior},nativeManualParent)===true);

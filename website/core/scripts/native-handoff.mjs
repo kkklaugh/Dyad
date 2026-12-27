@@ -35,7 +35,7 @@ export function nativeHandoffMessage({state,challenge,address,expiresAt,sessionB
  if(!hash(state)||!hash(challenge)||!handoffAddress(address)||!hash(sessionBinding)||!hash(credentialBinding)||!int(expiresAt))throw Error('handoff-proof');
  return Buffer.from(JSON.stringify([handoffProtocol,nativeTermsStageOrigin,handoffSigner,state,challenge,address,expiresAt,sessionBinding,credentialBinding]),'utf8');
 }
-export function createNativeHandoff({clock=Date.now,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,issuer,reply,reject,enabled=false}={}){
+export function createNativeHandoff({clock=Date.now,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,preflight,issuer,reply,reject,enabled=false}={}){
  if(!enabled||![clock,seal,open,verifyProof,consume,issuePortfolio,readPortfolio,snapshot,issuer?.start,issuer?.verifyRedeem,reply,reject].every(f=>typeof f==='function'))return null;
  return async function handle(action,input,origin){
   if(origin!==nativeTermsStageOrigin)return reject('native-handoff-unavailable',503);
@@ -58,7 +58,14 @@ export function createNativeHandoff({clock=Date.now,seal,open,verifyProof,consum
   }
   if(action==='native-handoff-snapshot'){
    if(!exact(input,['wallet','accessPass'])||!exact(input.wallet,['networkId','changeAddress'])||input.wallet.networkId!==0||!handoffAddress(input.wallet.changeAddress)||!await readPortfolio(input,origin))return reject('native-handoff-proof',403);
-   try{const data=await snapshot(input.wallet.changeAddress);if(!await readPortfolio(input,origin))return reject('native-handoff-proof',403);return reply(data);}catch{return reject('native-handoff-chain',503);}
+   try{
+    const owner=input.wallet.changeAddress;
+    // Same read-only admission. Warming is optional and cannot approve a quote
+    // or replace the independently verified balance returned by snapshot().
+    const [data]=await Promise.all([snapshot(owner),Promise.resolve().then(()=>preflight?.(owner)).catch(()=>{})]);
+    if(!await readPortfolio(input,origin))return reject('native-handoff-proof',403);
+    return reply(data);
+   }catch{return reject('native-handoff-chain',503);}
   }
   return reject('native-handoff-unavailable',503);
  };

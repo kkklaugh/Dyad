@@ -219,7 +219,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   }
 
   const handoffReadOnly=(input,origin)=>!!readNativeSession(input,origin);
-  const nativeHandoff=nativeHandoffConfig&&createNativeHandoff({enabled:true,clock,seal,open,verifyProof,consume,reply,reject,snapshot:nativeHandoffConfig.snapshot,issuer:nativeHandoffConfig.issuer,
+  const nativeHandoff=nativeHandoffConfig&&createNativeHandoff({enabled:true,clock,seal,open,verifyProof,consume,reply,reject,snapshot:nativeHandoffConfig.snapshot,preflight:nativeHandoffConfig.preflight,issuer:nativeHandoffConfig.issuer,
     readPortfolio:async (input,origin)=>allowsNativeReadPortfolio(input,origin,(await read()).state),
     issuePortfolio:({claim,state,address,origin})=>{
       const now=clock(),active=(state.nativeReadSessions??[]).filter(row=>row.expires>now);
@@ -237,10 +237,10 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   const walletAccounting=createPayWalletAccounting({walletChain,mac,now:clock});
   const manualEndpoint=nativeManualConfig&&typeof nativeManualConfig.createOwnerApi==='function'&&walletChain&&createNativeManualEndpoint({
     mode:nativeManualConfig.mode,now:clock,authorize:nativeManualConfig.authorize,currentSigner:nativeManualConfig.currentSigner,
-    verifyLocalJournalAttestation:nativeManualConfig.verifyLocalJournalAttestation,
-    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation,observe,deadline})=>{
+    verifyLocalJournalAttestation:nativeManualConfig.verifyLocalJournalAttestation,measureQuoteRead:nativeManualConfig.measureQuoteRead,
+    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation,observe,measure,deadline})=>{
       const scoped=async (p,x)=>{if(p!==phase||x!==payload)return false;await guard();return true;};
-      const q=phase==='quote'&&typeof nativeManualConfig.quoteFactory==='function'?nativeManualConfig.quoteFactory({mac,deadline,observe}):null;
+      const q=phase==='quote'&&typeof nativeManualConfig.quoteFactory==='function'?nativeManualConfig.quoteFactory({mac,deadline,observe,measure}):null;
       const ownerChain=q?.walletChain??walletChain,accounting=q?createPayWalletAccounting({walletChain:ownerChain,mac,now:clock}):walletAccounting;
       const api=nativeManualConfig.createOwnerApi({walletChain:ownerChain,accounting,read,write,snapshot:q?.snapshot??nativeManualConfig.snapshot,seal,open,verifyProof,
         verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,observe,clock});

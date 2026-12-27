@@ -1,5 +1,5 @@
-// Scope: admitted manual owner unsigned quote only; never submit, never use
-// for terminal/attempt/confirm checks. Separate from normal public rails.
+// Scope: admitted manual owner unsigned quote and its read-only static warmup;
+// never submit or use for terminal/attempt/confirm checks.
 import {parseProtocol} from '../worker-beta/unsigned-preprod.ts';
 const BASE='https://preprod.koios.rest/api/v1/';
 const cacheByFetcher=new WeakMap();
@@ -35,7 +35,7 @@ function cacheable(route,rows){
  }catch{return 0;}
  return 0;
 }
-export function createNativeManualQuoteReads({fetcher=fetch,now=Date.now,deadline,observe=()=>{}}={}){
+export function createNativeManualQuoteReads({fetcher=fetch,now=Date.now,deadline,observe=()=>{},measure=()=>{}}={}){
  need(typeof fetcher==='function'&&Number.isSafeInteger(deadline)&&deadline>now()&&deadline-now()<=35000);
  let staticCache=cacheByFetcher.get(fetcher);if(!staticCache){staticCache=new Map();cacheByFetcher.set(fetcher,staticCache);}
  const inflight=new Map();let calls=0,closed=false;
@@ -44,18 +44,34 @@ export function createNativeManualQuoteReads({fetcher=fetch,now=Date.now,deadlin
   live();need(deadline-now()>downstreamReserveMs&&++calls<=80);const cacheKey=route.kind==='genesis'||route.kind==='protocol'?target:null;
   if(cacheKey){const found=staticCache.get(cacheKey);if(found?.until>now())return found.text;}
   for(let i=0;i<2;i++){
-   live();const remaining=deadline-now()-downstreamReserveMs;need(remaining>0);const duration=Math.min(remaining,i===0?6500:8000);need(duration>=100);
-   let response;
-   try{response=await fetcher(target,{method:route.method,cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(duration),headers:{accept:'application/json',...(body?{'content-type':'application/json'}:{})},...(body?{body}:{} )});}
+   live();const remaining=deadline-now()-downstreamReserveMs;need(remaining>0);const duration=Math.min(remaining,8000);need(duration>=100);
+   let response,headersMs=null;
+   const started=now();
+   const record=result=>{try{measure({kind:route.kind,attempt:i+1,result,headersMs,elapsedMs:Math.max(0,now()-started)});}catch{}};
+   try{response=await fetcher(target,{method:route.method,cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(duration),headers:{accept:'application/json',...(body?{'content-type':'application/json'}:{})},...(body?{body}:{} )});headersMs=Math.max(0,now()-started);}
    catch(e){
+    record(['TimeoutError','AbortError'].includes(e?.name)?'timeout-before-headers':'transport');
     if(i===0&&retryableTransport(e)&&deadline-now()>downstreamReserveMs+1500){observe('quote-provider-retry');continue;}throw Error('native-manual-quote-provider-unavailable');
    }
    if(!response.ok){
+    record(response.status===503?'provider-unavailable':'http');
     if(i===0&&retryableStatus(response.status)&&deadline-now()>downstreamReserveMs+1500){await response.body?.cancel().catch(()=>{});observe('quote-provider-retry');continue;}
     throw Error('native-manual-quote-provider-unavailable');
    }
    // Invalid/malformed provider responses are never retried or cached.
-   const result=await exactJson(response);live();need(deadline-now()>downstreamReserveMs);
+   let result;
+   try{result=await exactJson(response);}
+   catch(e){
+    // A response can stall after headers. Keep one retry for a body abort;
+    // malformed JSON, length, UTF-8 and response shape still fail closed.
+    const aborted=['TimeoutError','AbortError'].includes(e?.name);
+    record(aborted?'timeout-body':'invalid-body');
+    if(i===0&&aborted&&deadline-now()>downstreamReserveMs+1500){
+     observe('quote-provider-retry');continue;
+    }
+    throw e;
+   }
+   record('ok');live();need(deadline-now()>downstreamReserveMs);
    if(cacheKey){const ttl=cacheable(route,result.rows);if(ttl){if(staticCache.size>=3&&!staticCache.has(cacheKey))staticCache.delete(staticCache.keys().next().value);staticCache.set(cacheKey,{text:result.text,until:now()+ttl});}}
    return result.text;
   }
@@ -77,8 +93,10 @@ export function createNativeManualQuoteReads({fetcher=fetch,now=Date.now,deadlin
 }
 
 // Developer-only health probe, never creates quote/nonce/reservation or signs.
-export async function probeNativeManualQuoteReadiness({fetcher=fetch,now=Date.now}={}){
- const started=now(),scope=createNativeManualQuoteReads({fetcher,now,deadline:started+35000});
+export async function probeNativeManualQuoteReadiness({fetcher=fetch,now=Date.now,budgetMs=15000}={}){
+ const started=now();
+ need(Number.isSafeInteger(budgetMs)&&budgetMs>=6000&&budgetMs<=15000);
+ const scope=createNativeManualQuoteReads({fetcher,now,deadline:started+budgetMs});
  try{
   const [g,h]=await Promise.all([scope.fetch(BASE+'genesis').then(r=>r.json()),scope.fetch(BASE+'tip').then(r=>r.json())]);
   need(cacheable({kind:'genesis'},g)>0&&h.length===1);

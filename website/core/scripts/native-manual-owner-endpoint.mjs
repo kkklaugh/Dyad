@@ -50,7 +50,7 @@ export function nativeManualEndpointMode(env,origin,scope,pin=nativeManualOwnerP
  if(!resolved||pin.signerOrigin!==nativeManualSigner||pin.signerProjectId!==signerProjectId||!deployment(pin.signerDeploymentId)||!slug(pin.ownerSlug)||!slug(pin.signerProjectSlug)||!/^team_[A-Za-z0-9]{12,80}$/.test(pin.ownerId??'')||pin.audience!==nativeManualAudience||!manualHash(pin.signerAttemptPublicKey))return null;
  const key=env[nativeManualTransportSecretEnv];if(!manualHash(key)||Object.entries(env).some(([k,v])=>k!==nativeManualTransportSecretEnv&&/^(?:DYAD_|BLOB_)/.test(k)&&v===key))return null;return {pin:resolved,key};
 }
-export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSigner,verifyLocalJournalAttestation,fetcher=fetch,now=Date.now}={}){
+export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSigner,verifyLocalJournalAttestation,fetcher=fetch,now=Date.now,measureQuoteRead}={}){
  if(!mode||![serviceFor,authorize,currentSigner,verifyLocalJournalAttestation].every(x=>typeof x==='function'))return null;
  const jwt=createManualSignerJwtVerifier({pin:mode.pin,fetcher,now});if(!jwt)return null;
  const signerKey=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(mode.pin.signerAttemptPublicKey,'hex')]),format:'der',type:'spki'});
@@ -58,10 +58,15 @@ export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSig
   const u=new URL(req.url);if(u.origin!==nativeManualParent||u.pathname!==nativeManualPath||u.search||req.method!=='POST')return response({code:'native-manual-paused'},503);
   if(browser(req.headers)||req.headers.has('x-dyad-native-intent-oidc')||req.headers.has('x-dyad-bootstrap-probe-oidc')||req.headers.has('x-dyad-native-pay-transaction-oidc')||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get('content-type')??''))return response({code:'native-manual-denied'},403);
   const custom=req.headers.get(nativeManualHeader),trusted=req.headers.get('x-vercel-trusted-oidc-idp-token');
-  const started=now();let stage='jwt';
+  const started=now();let stage='jwt',quoteStage=null;
   // Private fixed failure stage only, never body, header, proof or wallet.
   const safeStages=new Set(['jwt','admission','scope','quote-proof','quote-catalog','quote-head','quote-snapshot','quote-builder','quote-guard','quote-refs','quote-reserve','quote-committed','quote-provider-retry','response']);
-  const observe=next=>{if(safeStages.has(next))stage=next;};
+  const observe=next=>{
+   if(safeStages.has(next)){
+    stage=next;
+    if(next.startsWith('quote-')&&next!=='quote-provider-retry')quoteStage=next;
+   }
+  };
   const denied=()=>{const elapsed=Math.max(0,now()-started);console.warn('native-manual-phase-denied',stage,elapsed<5000?'lt5s':elapsed<15000?'5to15s':elapsed<35000?'15to35s':'ge35s');return response({code:'native-manual-denied'},403);};
   if(!rawToken(custom)||trusted!==null&&!rawToken(trusted))return denied();
   const jwtStillValid=await jwt(custom);if(typeof jwtStillValid!=='function')return denied();stage='admission';
@@ -79,7 +84,11 @@ export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSig
    const verifyAttemptAttestation=async (a,bytes)=>{
     try{return x.phase==='attempt'&&a===p&&Buffer.from(bytes).equals(manualAttemptBytes(p))&&verifyRSA(null,bytes,signerKey,Buffer.from(p.attestation,'hex'))&&await verifyLocalJournalAttestation(p)===true;}catch{return false;}
    };
-   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation,observe,deadline:x.issuedAt+manualPhaseCompletionMs(x.phase)});need(svc&&typeof svc[x.phase]==='function');
+   let measurements=0;
+   const measure=entry=>{
+    if(x.phase==='quote'&&typeof measureQuoteRead==='function'&&measurements++<16)measureQuoteRead({...entry,stage:quoteStage??stage});
+   };
+   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation,observe,measure,deadline:x.issuedAt+manualPhaseCompletionMs(x.phase)});need(svc&&typeof svc[x.phase]==='function');
    const result=await svc[x.phase](p);await guard();
    stage='response';const out=makeNativeManualResponse(envelope,result,{key:mode.key,now});need(Buffer.byteLength(JSON.stringify(out))<=manualResponseCap);return response(out,200);
   }catch{return denied();}
