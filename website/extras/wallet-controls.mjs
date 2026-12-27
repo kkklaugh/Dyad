@@ -24,7 +24,8 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
   let language;
 
   function name(id) {
-    if(id===hosted?.id) return t(hosted.native?'nativeSameTabLabel':'googleName');
+    if(hosted?.native&&(id===hosted.id||id==='dyad-native')) return t('nativeSameTabLabel');
+    if(id===hosted?.id) return t('googleName');
     if(id===legacyHosted?.id)return t('nativeLegacyName');
     return discoverWallets(window.cardano).find(wallet=>wallet.id===id)?.name || id;
   }
@@ -262,8 +263,9 @@ export function walletControls({session,connect,disconnect,recheck,t,hosted,lega
         show(false);
       }
       const provider=current ? name(current.id) : '';
-      trigger.textContent=provider || t(walletState==='nativeSameTabReturning'?'nativeSameTabReturning':walletState==='changed'?'reconnect':'connect');
-      trigger.disabled=walletState==='nativeSameTabReturning';trigger.setAttribute('aria-busy',String(walletState==='nativeSameTabReturning'));
+      const preparing=walletState==='nativeTxConnecting';
+      trigger.textContent=provider || t(preparing?'nativeSameTabLabel':walletState==='nativeSameTabReturning'?'nativeSameTabReturning':walletState==='changed'?'reconnect':'connect');
+      trigger.disabled=preparing||walletState==='nativeSameTabReturning';trigger.setAttribute('aria-busy',String(preparing||walletState==='nativeSameTabReturning'));
       trigger.setAttribute('aria-haspopup',current?'false':'dialog');
       trigger.setAttribute('aria-controls',current?'wallet-popover':'wallet-chooser');
       get('wallet-provider-name').textContent=provider;

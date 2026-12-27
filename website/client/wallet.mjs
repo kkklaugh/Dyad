@@ -19,7 +19,7 @@ export class WalletSession {
 
   disconnect() { this.#version++; this.current = null; }
 
-  async connect(cardano, id) {
+  async connect(cardano, id, {identityOnly=false}={}) {
     this.disconnect();
     const version = this.#version;
     try {
@@ -30,15 +30,34 @@ export class WalletSession {
       if (networkId !== 0) return { state: "wrong-network" };
       const address = await api.getChangeAddress();
       if (!validateAddress(address)) return { state: "wrong-network" };
-      const utxos = (await api.getUtxos()) ?? [];
+      // A verified native read handoff has no signing capability; a typed
+      // receipt-only popup independently verifies current UTxOs at quote/review.
+      // Ordinary CIP-30 and legacy wallets retain the initial full check.
+      const deferred = identityOnly && (id === 'dyad-native-public-read' && api.nativeHandoffReadOnly === true ||
+        id === 'dyad-native' && (api.nativeStpProductStatusEnabled === true || api.nativePayProductStatusEnabled === true));
+      const utxos = deferred ? null : (await api.getUtxos()) ?? [];
       if (version !== this.#version) return { state: "cancelled" };
-      if (!Array.isArray(utxos)) throw new Error("Invalid wallet response.");
-      this.current = { api, id, address: address.toLowerCase(), networkId, empty: utxos.length === 0 };
-      return { state: utxos.length ? "connected" : "empty", address: this.current.address };
+      if (!deferred && !Array.isArray(utxos)) throw new Error("Invalid wallet response.");
+      this.current = { api, id, address: address.toLowerCase(), networkId, empty: deferred ? null : utxos.length === 0 };
+      return { state: deferred || utxos.length ? "connected" : "empty", address: this.current.address };
     } catch (error) {
       if (version !== this.#version) return { state: "cancelled" };
       return { state: id==='dyad-native'&&error?.message==='wallet-chain-unavailable' ? 'chain-unavailable' : refusal(error) ? "denied" : "error" };
     }
+  }
+
+  // Restore the original read-only provider, not any typed signing capability.
+  async restoreReadOnly(active) {
+    this.disconnect();
+    const version = this.#version;
+    if (active?.id !== "dyad-native-public-read" || active.api?.nativeHandoffReadOnly !== true) return false;
+    try {
+      const networkId = await active.api.getNetworkId();
+      const address = (await active.api.getChangeAddress()).toLowerCase();
+      if (version !== this.#version || networkId !== 0 || address !== active.address || !validateAddress(address)) return false;
+      this.current = active;
+      return true;
+    } catch { return false; }
   }
 
   async snapshot({allowEmpty = false, identityOnly = false} = {}) {

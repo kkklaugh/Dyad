@@ -24,13 +24,14 @@ function abortConnection(c,reason='wallet-disconnected'){
  for(const p of c.queue){clearTimeout(p.timeout);p.reject(error);}
  c.queue.length=0;
  try{if(!c.popup.closed)c.popup.close();}catch{}
+ if(typeof c.onDisconnect==='function')queueMicrotask(()=>c.onDisconnect(reason));
 }
 export function clearNativeConnection(){abortConnection(connection);}
 export function focusNativeConnection(){
  const c=connection;if(!c||!c.ready)return false;
  try{if(c.popup.closed)return false;c.popup.focus();return true;}catch{return false;}
 }
-export function getNativeWalletProvider(){
+export function getNativeWalletProvider({onDisconnect}={}){
  if(!nativeWalletAvailable())return null;
  return {name:'Dyad wallet',async enable(){
   clearNativeConnection();
@@ -39,7 +40,7 @@ export function getNativeWalletProvider(){
   const channel=id();
   let readyResolve,readyReject;
   const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
-  const c={popup,channel,queue:[],active:null,ready:false,readyReject};
+  const c={popup,channel,queue:[],active:null,ready:false,readyReject,onDisconnect};
   connection=c;
   function alive(){try{return !popup.closed;}catch{return false;}}
   function send(message){if(connection!==c||!alive())throw Error('wallet-disconnected');popup.postMessage({...message,channel},NATIVE_PIN.signer);}
