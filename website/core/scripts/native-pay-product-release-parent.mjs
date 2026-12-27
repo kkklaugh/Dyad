@@ -180,23 +180,30 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
   const sr=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:pr.read,readEnvelope:async()=>x.stp,admitFloor:async()=>true}),stake=await sr?.read();need(stake&&stake.pairDigest===pair.digest);
   const current=()=>m.issuedAt<=clock()&&m.expiresAt>clock()&&clock()>=Math.max(record.oldPair.manifest.expiresAt,record.oldStp.manifest.expiresAt);
   need(current());
-  // Prior release expired, new pair and both operator signatures verified.
-  // Reuse the ordinary status proof before retiring exactly one abandoned
-  // pre-witness STP quote; no owner proof, hash, scope, or record is removed.
+  // Prior release expired; both operator signatures and same owner scope
+  // are verified. Reconcile a known attempted STP only from confirmed chain
+  // proof, or an abandoned unsigned quote only from independent absence.
   const rows=s.nativeProductIntents??[];
-  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&r.release===record.oldStp.manifest.release&&['quoted','absent-never-reserved'].includes(r.phase))&&rows.filter(r=>r.phase==='quoted').length<=1);
-  const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=[];
+  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&r.release===record.oldStp.manifest.release&&['quoted','absent-never-reserved','attempted','confirmed'].includes(r.phase))&&rows.filter(r=>r.phase==='quoted').length<=1&&rows.filter(r=>r.phase==='attempted').length<=1);
+  const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=[],settledStp=[];
   for(const r of rows){
-   if(r.phase==='absent-never-reserved'){nextRows.push(r);continue;}
+   if(r.phase==='absent-never-reserved'||r.phase==='confirmed'){nextRows.push(r);continue;}
    const proof=await prove({...r.refs,txHash:r.txHash});
-   need(validTerminal(proof)&&proof.state==='expired-unconfirmed'&&proof.txHash===r.txHash&&proof.collateralSpent===false&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
-   const next={...r,phase:'absent-never-reserved',proof};need(validStpProductRow(next));nextRows.push(next);
+   need(validTerminal(proof)&&proof.txHash===r.txHash&&proof.collateralSpent===false);
+   if(r.phase==='attempted'){
+    need(proof.state==='confirmed'&&proof.confirmedDepth>=6);
+    const next={...r,phase:'confirmed',proof};need(validStpProductRow(next));nextRows.push(next);
+    settledStp.push({txHash:r.txHash,scopeDigest:r.scopeDigest,refs:r.refs,proof});
+   }else{
+    need(proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
+    const next={...r,phase:'absent-never-reserved',proof};need(validStpProductRow(next));nextRows.push(next);
+   }
   }
   const state={...s,...(s.nativeProductIntents===undefined?{}:{nativeProductIntents:nextRows}),nativePayProductRelease:x.pair,nativeStpProductRelease:x.stp,nativePayProductReleaseFloor:cf,nativeStpProductReleaseFloor:df,nativePreprodReleaseRebindHistory:[...history,record]};
   need(validProductReleaseCatalog(state,operatorPublicKey,stpPublicKey)&&Buffer.byteLength(JSON.stringify(state))<=196608&&await pr.assertRecord(pair)&&(await sr.read())?.digest===stake.digest&&current());
   need(await store.write(c.version,state)===true);
   const fresh=await store.read();need(same(fresh.state.nativePayProductReleaseFloor,cf)&&same(fresh.state.nativeStpProductReleaseFloor,df)&&same(fresh.state.nativePreprodReleaseRebindHistory,state.nativePreprodReleaseRebindHistory)&&same(fresh.state.nativeProductIntents??[],nextRows));
-  return Response.json({rebound:true,revision:cf.revision,stpRevision:df.revision},{headers});
+  return Response.json({rebound:true,revision:cf.revision,stpRevision:df.revision,...(settledStp.length?{settledStp}:{})},{headers});
  }
  async function release(req){
   try{

@@ -523,10 +523,13 @@ function knownLocalNativeStp(active,tx){
 async function readKnownNativeStpReceipt(active,tx){
  if(!knownLocalNativeStp(active,tx))return null;
  try{
-  const result=await request('/api/demo-receipt/'+tx.txHash);
-  // Backend verifies exact single Preprod tx hash, valid_contract and block.
-  // Empty, expired/no index, unavailable or malformed evidence remains awaiting.
-  if(result?.network==='preprod'&&result.txHash===tx.txHash&&result.status==='included'&&Number.isSafeInteger(result.block)&&result.block>0)return result;
+  const result=await request('/api/demo-receipt/'+tx.txHash+'?expires='+tx.expiresAtSlot);
+  // Exact indexed hash, or a fresh tip beyond expiry + grace with no index.
+  // UI receipt evidence only; never signer journal settlement or spend authority.
+  if(result?.network==='preprod'&&result.txHash===tx.txHash){
+   if(result.status==='included'&&Number.isSafeInteger(result.block)&&result.block>0)return result;
+   if(result.status==='expired'&&!Object.hasOwn(result,'block'))return result;
+  }
  }catch{}
  return null;
 }
@@ -540,6 +543,10 @@ let receiptArchive=[];
 function safeReceipt(tx){
   if(!hash32.test(tx?.txHash??'')||!['join','exit','stake','pay','autopay-open','autopay-cancel'].includes(tx.action))return null;
   const record={txHash:tx.txHash,action:tx.action};
+  if(tx.kind==='stake-to-perk'&&['join','exit'].includes(tx.action)){
+   record.kind=tx.kind;
+   if(/^00[a-f0-9]{112}$/.test(tx.owner??''))record.owner=tx.owner;
+  }
   if(isAutoAction(tx.action)&&hash32.test(tx.vaultId??''))record.vaultId=tx.vaultId;
   const recovery=validRecovery(tx.recoveryReceipt);if(recovery)record.recoveryReceipt=recovery;
   if(merchantId.test(tx.shop??''))record.shop=tx.shop;
@@ -549,7 +556,7 @@ function safeReceipt(tx){
   if(Number.isSafeInteger(tx.expiresAtSlot)&&tx.expiresAtSlot>=0)record.expiresAtSlot=tx.expiresAtSlot;
   if(Number.isSafeInteger(tx.recordedAt)&&tx.recordedAt>=0)record.recordedAt=tx.recordedAt;
   if(Number.isSafeInteger(tx.checkedAt)&&tx.checkedAt>=0)record.checkedAt=tx.checkedAt;
-  if(Number.isSafeInteger(tx.block)&&tx.block>=0)record.block=tx.block;
+  if(tx.status!=='expired'&&Number.isSafeInteger(tx.block)&&tx.block>0)record.block=tx.block;
   if(['included','expired','awaiting'].includes(tx.status))record.status=tx.status;
   return record;
 }
@@ -1360,8 +1367,8 @@ async function connect(providerId,options={}) {
   restorePromise=(async()=>{
    if(Date.now()+5000>=kept.accessPassExpiresAt||!await session.restoreReadOnly(kept.active)){
     const tx=receipt;
-    let confirmed=tx?.kind==='stake-to-perk'&&receiptState==='included';
-    if(!confirmed&&tx?.kind==='stake-to-perk'&&receiptState==='awaiting'&&restoredGeneration===generation){
+    let terminal=tx?.kind==='stake-to-perk'&&['included','expired'].includes(receiptState)?receiptState:null;
+    if(!terminal&&tx?.kind==='stake-to-perk'&&receiptState==='awaiting'&&restoredGeneration===generation){
      const evidence=await readKnownNativeStpReceipt(kept.active,tx);
      if(restoredGeneration!==generation||receipt!==tx)return;
      if(evidence&&knownLocalNativeStp(kept.active,tx)){
@@ -1370,21 +1377,27 @@ async function connect(providerId,options={}) {
       try{
        const key=receiptKeyFor(kept.address),archiveKey=receiptArchiveKeyFor(kept.address);
        const rows=JSON.parse(localStorage.getItem(archiveKey))??[],prior=Array.isArray(rows)?rows.find(r=>r.txHash===tx.txHash):null;
-       const record=safeReceipt({...prior,...tx,status:'included',checkedAt:Date.now(),block:evidence.block});
-       localStorage.setItem(key,JSON.stringify({...tx,status:'included',block:evidence.block}));
+       const stored={...tx,status:evidence.status};
+       if(evidence.status==='included')stored.block=evidence.block;else delete stored.block;
+       const record=safeReceipt({...prior,...stored,checkedAt:Date.now()});
+       localStorage.setItem(key,JSON.stringify(stored));
        if(record&&Array.isArray(rows))localStorage.setItem(archiveKey,JSON.stringify([...rows.filter(r=>r.txHash!==tx.txHash),record].slice(-1000)));
       }catch{}
-      confirmed=true;
-     }
+      terminal=evidence.status;
+      }
     }
-    if(restoredGeneration===generation){clearWallet('nativeSameTabExpired');if(confirmed){nativeReceiptDone(tx);render();}}
+    if(restoredGeneration===generation){
+     clearWallet('nativeSameTabExpired');
+     if(terminal==='included'){nativeReceiptDone(tx);render();}
+     else if(terminal==='expired'){feedback='receiptExpired';render();}
+    }
     return;
    }
    if(restoredGeneration!==generation)return;
    portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';
    const issues={'wallet-current-precheck':'nativeTxCurrentIdentity','wallet-current-postcheck':'nativeTxCurrentIdentity','wallet-current-session':'nativeTxCurrentIdentity','wallet-current-owner':'nativeTxCurrentIdentity','wallet-current-binding':'nativeTxCurrentBinding','wallet-current-capability':'nativeTxCurrentCapability','wallet-current-hidden':'nativeTxCurrentHidden','wallet-current-aborted':'nativeTxCurrentAborted','wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
    const deliberate=reason==='wallet-action-complete',declined=reason==='wallet-action-declined';
-   feedback=deliberate?'':declined?'sign-cancelled':issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
+   feedback=deliberate?'':declined?'sign-cancelled':reason==='wallet-action-pending'?'receiptWaiting':reason==='wallet-action-expired'?'receiptExpired':issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
    render();walletUi.connected();
    if(view==='wallet')void refreshWalletWorkspace(false);
    void readPayPositions();void readPosition();
@@ -1424,7 +1437,7 @@ async function connect(providerId,options={}) {
       receipt=previous;
       receiptState=['included','expired'].includes(previous.status)?previous.status:'awaiting';
       // Migrate the old single last receipt without fabricating the original date.
-      if(!receiptArchive.some(row=>row.txHash===previous.txHash)&&(previous.kind!=='stake-to-perk'||previous.owner===session.current.address))rememberReceipt(previous,'awaiting');
+      if(!receiptArchive.some(row=>row.txHash===previous.txHash)&&(previous.kind!=='stake-to-perk'||previous.owner===session.current.address))rememberReceipt(previous,receiptState,receiptState==='included'?previous.block:undefined);
       if (!shop && merchantId.test(previous.shop)) shop=previous.shop;
       if (previous.action==='join' && Number.isSafeInteger(previous.outputIndex))
         $('outpoint').value=previous.txHash+'#'+previous.outputIndex;
@@ -1496,6 +1509,18 @@ async function resumeNativePayHandoff(){
   const next=nativeProductDraft;
   if(!next||session.current!==next.active||!validPortfolio())return;
   nativeProductDraft=null;
+  // Reconcile an existing STP journal on this same unlocked owner before a
+  // Pay write. No new routes; status-only Pay recovery is independent.
+  if(next.draft.action!=='status'&&(stpJournalApi(next.active)||nativeHandoff.productReady('stake')||receipt?.kind==='stake-to-perk')){
+   let outcome={ready:false,unavailable:true};
+   await run(async wallet=>{outcome=await settleNativeStpJournal(wallet);},{initialFeedback:'nativeTxPreparing'});
+   if(session.current!==next.active||!validPortfolio())return;
+   if(!outcome.ready){
+    feedback=outcome.unavailable?'nativeTxService':'receiptWaiting';render();
+    if(typedFallback)await typedFallback(outcome.unavailable?'wallet-service-unavailable':'wallet-action-pending',{actionDispatched:!!outcome.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(outcome.pending.phase)});
+    return;
+   }
+  }
   if(next.draft.action==='mandate'){
     // A saved selection is a hint. Exact terms and receiver must still match
     // the current published offer before redisplaying the ordinary V2 draft.
@@ -1796,22 +1821,74 @@ function nativeStpSelection(input){
  const position=membershipGroups.flatMap(g=>g.positions).find(p=>p.txHash===input.txHash&&p.outputIndex===input.outputIndex);
  return {kind:'stake-to-perk',action:'exit',position:{txHash:input.txHash,outputIndex:input.outputIndex},principalLovelace:position?.lovelace??null};
 }
+function stpJournalApi(wallet){
+ return wallet?.id===nativeWalletId&&wallet.api.nativeStpProductStatusEnabled===true&&typeof wallet.api.stpProductPending==='function'&&typeof wallet.api.stpProductStatus==='function';
+}
+function installNativeStpJournalReceipt(wallet,p,status='awaiting'){
+ if(session.current!==wallet||!stpPending(p)||!p||!/^00[a-f0-9]{112}$/.test(wallet.address??''))return false;
+ const match=r=>r?.kind===p.kind&&r.action===p.action&&r.txHash===p.txHash&&r.expiresAtSlot===p.expiresAtSlot&&(r.owner==null||r.owner===wallet.address);
+ const prior=match(receipt)?receipt:receiptArchive.find(match);
+ const current={...prior,kind:p.kind,action:p.action,txHash:p.txHash,expiresAtSlot:p.expiresAtSlot,recordedAt:prior?.recordedAt>0&&Number.isSafeInteger(prior.recordedAt)?prior.recordedAt:Date.now(),owner:wallet.address,status};
+ if(status!=='included')delete current.block;
+ receipt=current;receiptState=status;
+ try{localStorage.setItem(receiptKey(),JSON.stringify(current));}catch{}
+ rememberReceipt(current,status,status==='included'?current.block:undefined);
+ return true;
+}
+// Only the verified unlocked signer can settle its existing journal. One
+// status query, then reread pending after a true terminal result; a public
+// receipt never unlocks a transaction rail.
+async function settleNativeStpJournal(wallet){
+ const token=generation,live=()=>generation===token&&session.current===wallet;
+ let previous=null,terminal=false;
+ if(!stpJournalApi(wallet)||!live())return {ready:false,unavailable:true};
+ try{
+  previous=await wallet.api.stpProductPending();
+  if(!live())return {ready:false};
+  if(!stpPending(previous))throw Error('wallet-request-denied');
+  if(previous===null)return {ready:true};
+  const query={kind:previous.kind,action:previous.action,txHash:previous.txHash,expiresAtSlot:previous.expiresAtSlot};
+  const proof=await wallet.api.stpProductStatus(query);
+  if(!live())return {ready:false};
+  if(!stpReceipt(proof)||proof.kind!==query.kind||proof.action!==query.action||proof.txHash!==query.txHash||['submitted','declined'].includes(proof.status))throw Error('wallet-request-denied');
+  terminal=['confirmed','expired-unconfirmed','absent-never-reserved'].includes(proof.status);
+  if(!terminal){installNativeStpJournalReceipt(wallet,previous);return {ready:false,pending:previous,unavailable:proof.status==='unknown'};}
+  if(!installNativeStpJournalReceipt(wallet,previous,proof.status==='confirmed'?'included':'expired'))return {ready:false,unavailable:true};
+  // Do not show the old receipt as completion of the newly requested action.
+  freshReceipt=null;freshJoin=null;successNotice=null;if(islandPhase)resetIsland();
+  const remaining=await wallet.api.stpProductPending();
+  if(!live())return {ready:false};
+  if(!stpPending(remaining))throw Error('wallet-request-denied');
+  if(remaining!==null){
+   if(remaining.txHash!==previous.txHash)installNativeStpJournalReceipt(wallet,remaining);
+   return {ready:false,pending:remaining,unavailable:true};
+  }
+  return {ready:true};
+ }catch{
+  if(live()&&!terminal&&stpPending(previous)&&previous)installNativeStpJournalReceipt(wallet,previous);
+  return {ready:false,pending:!terminal&&stpPending(previous)?previous:null,unavailable:true};
+ }
+}
 async function runNativeStp(selection){
  const active=session.current;if(!active||!nativeIdentity()||busy||!stpSelection(selection))return;
  if(active.api.nativeHandoffReadOnly){if(!nativeHandoff.productReady('stake')){feedback='nativeSameTabReadOnly';render();return;}void connect(nativeWalletId,{stake:{owner:active.address,selection}});return;}
  if(!stpCapability(active.api.nativeStpProduct)||!active.api.nativeStpProductStatusEnabled){feedback='nativeSameTabReadOnly';render();return;}
- let declined=false,installedAfterDispatch=false;
+ let declined=false,installedAfterDispatch=false,journalBlock=null;
  await run(async wallet=>{
-  const previous=await wallet.api.stpProductPending();
-  const install=p=>{if(!stpPending(p)||!p)return false;receipt={kind:p.kind,action:p.action,txHash:p.txHash,expiresAtSlot:p.expiresAtSlot,recordedAt:Date.now(),owner:wallet.address};receiptState='awaiting';try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{};rememberReceipt(receipt,'awaiting');return true;};
-  if(previous){installedAfterDispatch=install(previous)&&['attempt-requested','attempted','dispatch-started','submitted'].includes(previous.phase);render();return;}
+  const journal=await settleNativeStpJournal(wallet);
+  if(session.current!==wallet)return;
+  if(!journal.ready){
+   journalBlock=journal.unavailable?'wallet-service-unavailable':'wallet-action-pending';
+   installedAfterDispatch=!!journal.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(journal.pending.phase);
+   feedback=journal.unavailable?'nativeTxService':'receiptWaiting';render();return;
+  }
   if(!stpModeAllows(wallet.api.nativeStpProduct,selection.action)){feedback='nativeSameTabReadOnly';return;}
   const result=await wallet.api.executeStpProduct(selection,wallet.address);
   if(!await recheck(wallet)||!stpReceipt(result))return;
   if(result.status==='declined'){declined=true;feedback='sign-cancelled';return;}
   if(!['submitted','pending'].includes(result.status))throw Error('wallet-request-denied');
   const pending=await wallet.api.stpProductPending();
-  if(!pending||pending.txHash!==result.txHash||pending.action!==result.action||!install(pending))throw Error('wallet-request-denied');
+  if(!pending||pending.txHash!==result.txHash||pending.action!==result.action||!installNativeStpJournalReceipt(wallet,pending))throw Error('wallet-request-denied');
   installedAfterDispatch=true;
   receipt.shop=selection.shop;receipt.tier=selection.tier;freshReceipt=receipt.txHash;if(receipt.action==='join')freshJoin=receipt.txHash;
   try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{}
@@ -1820,6 +1897,7 @@ async function runNativeStp(selection){
  // Parent has finished the post-execute pending RPC and persisted its exact
  // receipt. Return to the previously verified read-only wallet only now.
  if(typedFallback&&session.current===active){
+  if(journalBlock){await typedFallback(journalBlock,{actionDispatched:installedAfterDispatch});return;}
   if(declined){await typedFallback('wallet-action-declined',{actionDispatched:false});return;}
   if(installedAfterDispatch&&receiptState==='awaiting'&&knownLocalNativeStp(active,receipt)){await typedFallback('wallet-action-complete',{actionDispatched:true});return;}
  }
@@ -1921,12 +1999,17 @@ async function checkReceipt({publicOnly=false}={}) {
     }else result=automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):await request('/api/demo-receipt/'+tx.txHash+query);
     if(publicEvidence){if(token!==generation||session.current!==active||receipt!==tx||active.address!==owner||!knownLocalNativeStp(active,tx))return;}
     else if(!await recheck(active,token)||receipt!==tx)return;
-    receiptState=typedStake?(publicEvidence||result.status==='confirmed'?'included':['expired-unconfirmed','absent-never-reserved'].includes(result.status)?'expired':'awaiting'):automatic?((result.confirmed===true&&(tx.action==='autopay-open'?result.openTxHash===tx.txHash:result.state==='cancelled'&&result.txHash===tx.txHash))?'included':tx.action==='autopay-open'&&result.state==='opening-expired'?'expired':'awaiting'):tx.action==='pay'&&result.status==='confirmed'?'included':['included','expired'].includes(result.status)?result.status:'awaiting';
+    receiptState=typedStake?(publicEvidence?result.status:result.status==='confirmed'?'included':['expired-unconfirmed','absent-never-reserved'].includes(result.status)?'expired':'awaiting'):automatic?((result.confirmed===true&&(tx.action==='autopay-open'?result.openTxHash===tx.txHash:result.state==='cancelled'&&result.txHash===tx.txHash))?'included':tx.action==='autopay-open'&&result.state==='opening-expired'?'expired':'awaiting'):tx.action==='pay'&&result.status==='confirmed'?'included':['included','expired'].includes(result.status)?result.status:'awaiting';
     if(automatic&&receiptState==='awaiting'&&tx.expiresAtSlot){
       try{const q=await request('/api/demo-receipt/'+tx.txHash+query);if(q.status==='expired'&&result.txHash!==tx.txHash&&(tx.action==='autopay-cancel'||result.state==='opening-expired'))receiptState='expired';}catch{}
     }
-    rememberReceipt(tx,receiptState,result.block);
-    if(receiptState!=='awaiting'){try{localStorage.setItem(receiptKey(),JSON.stringify({...tx,status:receiptState,...(publicEvidence?{block:result.block}:{})}));}catch{}}
+    rememberReceipt(tx,receiptState,receiptState==='included'?result.block:undefined);
+    if(receiptState!=='awaiting'){try{
+     const stored={...tx,status:receiptState};
+     if(receiptState==='included'&&publicEvidence)stored.block=result.block;
+     if(receiptState==='expired')delete stored.block;
+     localStorage.setItem(receiptKey(),JSON.stringify(stored));
+    }catch{}}
     if(receiptState==='included') {
       if(typedStake)nativeReceiptDone(tx);
       const freshTransaction=freshReceipt===tx.txHash;
@@ -1948,7 +2031,13 @@ async function checkReceipt({publicOnly=false}={}) {
        else void readPosition();
        if(freshCompleted&&view==='catalog')setView('subscriptions',{push:true});
       }
-    } else if(receiptState==='expired'){freshJoin=null;freshReceipt=null;}
+    } else if(receiptState==='expired'){
+     freshJoin=null;freshReceipt=null;
+     if(typedStake){
+      successNotice=null;feedback='receiptExpired';
+      if(typedFallback&&session.current===active)await typedFallback('wallet-action-expired',{actionDispatched:true});
+     }
+    }
   } catch {}
   finally {if(token===generation)receiptChecking=false;render();}
 }
