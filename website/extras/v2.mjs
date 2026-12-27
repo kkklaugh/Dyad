@@ -18,6 +18,12 @@ import {displayWalletAddress} from '/wallet-address.mjs';
 import {getTier,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
+  nativeTxDenied:['錢包服務未允許本次請求，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service denied this request. Sign-in retained; check subscription status before sending again.'],
+  nativeTxService:['錢包服務暫時無法使用，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service is unavailable. Sign-in retained; check subscription status before sending again.'],
+  nativeTxTimeout:['錢包服務處理逾時，原登入保留。結果未確認，請先查詢訂閱狀態。','Wallet service timed out. Sign-in retained; check subscription status.'],
+  nativeTxClock:['無法確認交易有效時間，原登入保留。請先查詢訂閱狀態，勿重送。','Could not verify transaction time. Sign-in retained; check subscription status before sending again.'],
+  nativeTxChain:['鏈上資料暫時無法確認，原登入保留。請先查詢訂閱狀態，勿重送。','Chain data unavailable. Sign-in retained; check subscription status before sending again.'],
+  nativeTxNotStarted:['尚未送出交易請求，原登入保留。','No transaction request was sent. Sign-in retained.'],
   nativeTxConnecting:['正在準備錢包確認…','Preparing wallet confirmation…'],
   nativeTxPreparing:['正在核對方案及鏈上資料，請保持錢包視窗開啟，等候交易確認。','Checking the plan and chain data. Keep the wallet window open for transaction review.'],nativeTxDisconnected:['交易視窗已中斷，原登入保留。交易結果未確認，請先查詢訂閱狀態，勿重送。','Transaction window disconnected. Your sign-in is retained. Outcome not confirmed; check subscription status before sending again.'],
   nativeSameTabReturning:['正在完成 Google 錢包登入…','Finishing Google wallet sign-in…'],nativeSameTabReturningCompact:['登入中…','Signing in…'],nativeSameTabFailed:['登入未完成，請使用原本的 Google 帳號及 Passkey 重試。','Sign-in did not finish. Retry with your original Google account and passkey.'],nativeSameTabExpired:['唯讀登入已到期，請重新登入。','Read-only session expired. Sign in again.'],nativeSameTabFailedTitle:['Google 登入尚未完成','Google sign-in incomplete'],nativeSameTabReadOnly:['此交易目前未開放。','This transaction is currently unavailable.'],nativeSameTabSwitch:['切換 Google 帳號','Switch Google account'],nativeSameTabLabel:['Dyad 錢包','Dyad Wallet'],nativeGoogleSignIn:['使用 Google 登入','Sign in with Google'],nativeGoogleComing:['正在確認 Google 登入服務…','Checking Google sign-in…'],nativeGoogleUnavailable:['Google 登入暫時無法使用。其他錢包不受影響。','Google sign-in is temporarily unavailable. Other wallets remain available.'],nativeReadBadge:['Google + Passkey','Google + Passkey'],nativeCip30Label:['CIP-30 錢包（支援交易）','CIP-30 wallets (transactions)'],nativeChooserNote:['使用 Google 與 Passkey 連接自己的 Dyad 錢包。僅限 Preprod。','Connect your own Dyad Wallet with Google and passkey. Preprod only.'],nativeTransactionNote:['交易可使用 CIP-30 或既有 UTXOS Google 錢包；不同地址為不同帳戶，資產不會自動移轉。','Use a CIP-30 wallet or your existing UTXOS Google wallet for transactions. Different addresses are separate accounts; assets are not moved.'],nativeReadTitle:['Dyad 錢包 · 已連線','Dyad Wallet · Connected'],nativeReadNote:['可查詢錢包與訂閱。交易依方案開放，須另行確認。','View your wallet and subscriptions. Available transactions require confirmation.'],nativeUseCip30:['連接交易錢包','Use transaction wallet'],nativeReconnect:['重新登入','Sign in again'],nativeLegacyChoice:['UTXOS Google 錢包','UTXOS Google wallet'],nativeLegacyName:['UTXOS · Google','UTXOS · Google'],nativeLegacyTx:['交易','Transactions'],nativeLegacyNote:['既有 UTXOS 帳戶；使用原本的登入流程，可能另開視窗。','Existing UTXOS account; the original sign-in flow may open a separate window.'],nativeLegacyLoading:['正在確認既有 UTXOS 錢包…','Checking existing UTXOS wallet…'],nativeLegacyUnavailable:['UTXOS 錢包目前無法使用，仍可連接 CIP-30 錢包。','UTXOS is currently unavailable. You can still use a CIP-30 wallet.'],
@@ -1276,7 +1282,7 @@ async function connect(providerId,options={}) {
  if(hosted&&publicPreprod&&options.legacyWallet!==true){clearWallet('googleFailed');return;}
  let providers;
  let restorePromise=null;
- const restore=()=>{
+ const restore=(reason,meta)=>{
   if(restorePromise)return restorePromise;
   if(!kept||token!==generation)return Promise.resolve();
   // Invalidate typed RPC continuations, never revoke the retained read-only pass.
@@ -1290,7 +1296,8 @@ async function connect(providerId,options={}) {
    }
    if(restoredGeneration!==generation)return;
    portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';
-   feedback='nativeTxDisconnected';render();walletUi.connected();void readPayPositions();void readPosition();
+   const issues={'wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
+   feedback=issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');render();walletUi.connected();void readPayPositions();void readPosition();
   })();
   return restorePromise;
  };

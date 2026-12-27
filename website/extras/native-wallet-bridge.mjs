@@ -24,7 +24,7 @@ function abortConnection(c,reason='wallet-disconnected'){
  for(const p of c.queue){clearTimeout(p.timeout);p.reject(error);}
  c.queue.length=0;
  try{if(!c.popup.closed)c.popup.close();}catch{}
- if(typeof c.onDisconnect==='function')queueMicrotask(()=>c.onDisconnect(reason));
+ if(typeof c.onDisconnect==='function')queueMicrotask(()=>c.onDisconnect(reason,{actionDispatched:c.actionDispatched===true}));
 }
 export function clearNativeConnection(){abortConnection(connection);}
 export function focusNativeConnection(){
@@ -52,6 +52,7 @@ export function getNativeWalletProvider({onDisconnect}={}){
    // request may still be executing, and never automatically retry.
    if(Date.now()>=p.deadline)return abortConnection(c,'wallet-request-timeout');
    try{
+    if(p.method==='executePayProduct'||p.method==='executeStpProduct')c.actionDispatched=true;
     send({type:'dyad-native-request',id:p.id,method:p.method,args:p.args});
     if(p.method==='executePayProduct'||p.method==='executeStpProduct')popup.focus();
    }catch{abortConnection(c,'wallet-disconnected');}
@@ -73,7 +74,11 @@ export function getNativeWalletProvider({onDisconnect}={}){
    }else if(e.data.type==='dyad-native-result'&&c.active?.id===e.data.id){
     const p=c.active;
     if(Date.now()>=p.deadline)return abortConnection(c,'wallet-request-timeout');
-    if(e.data.ok!==true)return abortConnection(c,e.data.code==='chain-read-unavailable'?'wallet-chain-unavailable':'wallet-request-denied');
+    if(e.data.ok!==true){
+     const code=e.data.code;
+     const reason=code==='chain-read-unavailable'?'wallet-chain-unavailable':['wallet-clock-unavailable','wallet-service-unavailable','wallet-service-denied','wallet-service-timeout'].includes(code)?code:'wallet-request-denied';
+     return abortConnection(c,reason);
+    }
     if(p.method==='executePayProduct'||p.method==='payProductStatus'){
      const status=p.method==='payProductStatus',x=p.args[0];
      const q=status?x:{kind:x.kind,txHash:x.quote.txHash,action:x.intent.action};
