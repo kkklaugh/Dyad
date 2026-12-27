@@ -96,7 +96,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   need(exact(x,['owner','sessionBinding','txHash'])&&hash(x.txHash));await guard('status',x);
   const c=await current(),r=c.state.nativeManualIntents?.find(y=>y.scope.hash===x.txHash&&y.addressDigest===digest(x.owner));
   need(r);if(terminal.has(r.phase))return {status:r.phase,txHash:x.txHash};
-  const proof=await proveTerminal({...r,txHash:r.scope.hash});if(!validTerminal(proof)||proof.txHash!==x.txHash||proof.state==='expired-unconfirmed'&&proof.observedAtSlot<=r.expiresAtSlot+120)return {status:'pending',txHash:x.txHash};
+  const proof=await proveTerminal({...r,txHash:r.scope.hash});if(!validTerminal(proof)||proof.txHash!==x.txHash||proof.state==='expired-unconfirmed'&&proof.observedAtSlot<=r.expiresAtSlot+120)return {status:'pending',txHash:x.txHash,phase:r.phase,expiresAtSlot:r.expiresAtSlot};
   await guard('status',x);need(matchPay(c.state,r));
   let payRows=c.state.payWallets??[];
   if(proof.state!=='confirmed'){

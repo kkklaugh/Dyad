@@ -12,7 +12,7 @@ function uint(value){
  if(n<=23n)return n.toString(16).padStart(2,'0');
  for(const [limit,tag,bytes] of [[255n,'18',2],[65535n,'19',4],[4294967295n,'1a',8],[18446744073709551615n,'1b',16]])if(n<=limit)return tag+n.toString(16).padStart(bytes,'0');
 }
-export function createNativeHandoffSnapshot(fetcher=fetch,now=Date.now){
+export function createNativeHandoffSnapshot(fetcher=fetch,now=Date.now,{parallel=false}={}){
  const ledger=createWalletPreparationLedger(fetcher,now);
  async function query(path,body){
   check(['genesis','address_info'].includes(path));
@@ -24,9 +24,10 @@ export function createNativeHandoffSnapshot(fetcher=fetch,now=Date.now){
   check(rows.length===1&&String(g.networkmagic)==='1'&&g.networkid==='Testnet'&&Number(g.systemstart)===1654041600);
  }
  async function snapshot(address){
-  check(addr.test(address));await genesis();
-  const owner=Cardano.Address.fromBytes(address).toBech32(),head=await ledger.tip();
-  const rows=await query('address_info',{_addresses:[owner]});
+  check(addr.test(address));const owner=Cardano.Address.fromBytes(address).toBech32();
+  let head,rows;
+  if(parallel){const [g,h,r]=await Promise.all([genesis(),ledger.tip(),query('address_info',{_addresses:[owner]})]);head=h;rows=r;}
+  else{await genesis();head=await ledger.tip();rows=await query('address_info',{_addresses:[owner]});}
   if(!rows.length)return {network:'preprod',verifiedPreprod:true,address,balanceCbor:'00',utxos:[]};
   check(rows.length===1);const x=rows[0];
   check(x.address===owner&&x.script_address===false&&amount.test(x.balance)&&Array.isArray(x.utxo_set)&&x.utxo_set.length<=64);

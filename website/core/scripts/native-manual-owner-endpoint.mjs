@@ -1,7 +1,7 @@
 // Detached source-only fixed S2S endpoint for personally authorized manual owner test.
 // No route mount, no private keys, no server transaction signature or submission.
 import {createPublicKey,verify as verifyRSA} from 'node:crypto';
-import {nativeManualParent,nativeManualSigner,nativeManualAudience,nativeManualPath,nativeManualHeader,nativeManualTransportSecretEnv,nativeManualOwnerPin,manualHash,manualRequestCap,manualResponseCap,verifyNativeManualRequest,verifyNativeManualCompletion,makeNativeManualResponse,manualAttemptBytes} from './native-manual-owner-wire.mjs';
+import {nativeManualParent,nativeManualSigner,nativeManualAudience,nativeManualPath,nativeManualHeader,nativeManualTransportSecretEnv,nativeManualOwnerPin,manualHash,manualRequestCap,manualResponseCap,verifyNativeManualRequest,verifyNativeManualCompletion,manualPhaseCompletionMs,makeNativeManualResponse,manualAttemptBytes} from './native-manual-owner-wire.mjs';
 import {nativeManualScope} from './native-manual-owner-scope.mjs';
 const signerProjectId='prj_hmy6aB9OSEPxGFx52cJes1zDKoQp',deployment=x=>typeof x==='string'&&/^dpl_[A-Za-z0-9]{12,80}$/.test(x),slug=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(x);
 const need=x=>{if(!x)throw Error('native-manual-denied');};
@@ -60,7 +60,7 @@ export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSig
   const custom=req.headers.get(nativeManualHeader),trusted=req.headers.get('x-vercel-trusted-oidc-idp-token');
   const started=now();let stage='jwt';
   // Private fixed failure stage only, never body, header, proof or wallet.
-  const safeStages=new Set(['jwt','admission','scope','quote-proof','quote-catalog','quote-head','quote-snapshot','quote-builder','quote-guard','quote-refs','quote-reserve','quote-committed','response']);
+  const safeStages=new Set(['jwt','admission','scope','quote-proof','quote-catalog','quote-head','quote-snapshot','quote-builder','quote-guard','quote-refs','quote-reserve','quote-committed','quote-provider-retry','response']);
   const observe=next=>{if(safeStages.has(next))stage=next;};
   const denied=()=>{const elapsed=Math.max(0,now()-started);console.warn('native-manual-phase-denied',stage,elapsed<5000?'lt5s':elapsed<15000?'5to15s':elapsed<35000?'15to35s':'ge35s');return response({code:'native-manual-denied'},403);};
   if(!rawToken(custom)||trusted!==null&&!rawToken(trusted))return denied();
@@ -79,7 +79,7 @@ export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSig
    const verifyAttemptAttestation=async (a,bytes)=>{
     try{return x.phase==='attempt'&&a===p&&Buffer.from(bytes).equals(manualAttemptBytes(p))&&verifyRSA(null,bytes,signerKey,Buffer.from(p.attestation,'hex'))&&await verifyLocalJournalAttestation(p)===true;}catch{return false;}
    };
-   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation,observe});need(svc&&typeof svc[x.phase]==='function');
+   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation,observe,deadline:x.issuedAt+manualPhaseCompletionMs(x.phase)});need(svc&&typeof svc[x.phase]==='function');
    const result=await svc[x.phase](p);await guard();
    stage='response';const out=makeNativeManualResponse(envelope,result,{key:mode.key,now});need(Buffer.byteLength(JSON.stringify(out))<=manualResponseCap);return response(out,200);
   }catch{return denied();}

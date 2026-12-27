@@ -238,10 +238,15 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   const manualEndpoint=nativeManualConfig&&typeof nativeManualConfig.createOwnerApi==='function'&&walletChain&&createNativeManualEndpoint({
     mode:nativeManualConfig.mode,now:clock,authorize:nativeManualConfig.authorize,currentSigner:nativeManualConfig.currentSigner,
     verifyLocalJournalAttestation:nativeManualConfig.verifyLocalJournalAttestation,
-    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation,observe})=>{
+    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation,observe,deadline})=>{
       const scoped=async (p,x)=>{if(p!==phase||x!==payload)return false;await guard();return true;};
-      return nativeManualConfig.createOwnerApi({walletChain,accounting:walletAccounting,read,write,snapshot:nativeManualConfig.snapshot,seal,open,verifyProof,
+      const q=phase==='quote'&&typeof nativeManualConfig.quoteFactory==='function'?nativeManualConfig.quoteFactory({mac,deadline,observe}):null;
+      const ownerChain=q?.walletChain??walletChain,accounting=q?createPayWalletAccounting({walletChain:ownerChain,mac,now:clock}):walletAccounting;
+      const api=nativeManualConfig.createOwnerApi({walletChain:ownerChain,accounting,read,write,snapshot:q?.snapshot??nativeManualConfig.snapshot,seal,open,verifyProof,
         verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,observe,clock});
+      // The scoped retrying read adapter exists only for quote; close on all
+      // outcomes (including uncertain CAS), never expose it to submit/status.
+      if(q&&!api){q.close();return null;}return q?{quote:async x=>{try{return await api.quote(x);}finally{q.close();}}}:api;
     }
   });
   const autopayAccounting={

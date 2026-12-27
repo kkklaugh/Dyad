@@ -6,7 +6,7 @@ export const nativeManualOwnerPin=Object.freeze({
  ownerScopeCommitment:'0a42b1b67ffa9c8b426d60f50f7b8f161ecc7486c63cf0a6e0e3ba6b04d82ca5',
  signerOrigin:'https://dyad-native-wallet-preprod.vercel.app',
  signerProjectId:'prj_hmy6aB9OSEPxGFx52cJes1zDKoQp',
- signerDeploymentId:'dpl_HReC4rSWfbDkYRCbE3kLAKa7JZN3',
+ signerDeploymentId:'dpl_7dfcNgMhXAkJCMxUEsPRaUD77aPo',
  ownerSlug:'uni-ser-vity',ownerId:'team_6rs1KeTK7oIfAiubUPSel9pp',signerProjectSlug:'dyad-native-wallet-preprod',
  audience:nativeManualParent+'/api/v2/evergreen/native-manual-owner-intent',
  signerAttemptPublicKey:'db42b59e4dbde00c7f8921eaac29c81ca92f4d5cc6a2e4c771eea6d47267383e'
@@ -86,7 +86,7 @@ function validateResult(x,r){
  }else if(x.phase==='confirm'||x.phase==='attempt'||x.phase==='attempt-check')need(manualExact(r,['status','txHash','reservationId'])&&r.status===(x.phase==='confirm'?'reserved':'attempted')&&r.txHash===p.scope.hash&&r.reservationId===p.ticketDigest);
  else if(x.phase==='pending-status')need(manualExact(r,['status','nonce','txHash','action','walletId','expiresAtSlot'])&&r.nonce===p.nonce&&(['unknown','cancelled-unreserved'].includes(r.status)?[r.txHash,r.action,r.walletId,r.expiresAtSlot].every(v=>v===null):['pending','confirmed','confirmed-invalid','expired-unconfirmed'].includes(r.status)&&manualHash(r.txHash)&&['open','topup','close'].includes(r.action)&&/^[0-9a-f]{64}$/.test(r.walletId)&&integer(r.expiresAtSlot)));
  else if(x.phase==='cancel-unreserved')need(manualExact(r,['status','nonce'])&&r.status==='cancelled-unreserved'&&r.nonce===p.nonce);
- else need(manualExact(r,['status','txHash'])&&['pending','confirmed','confirmed-invalid','expired-unconfirmed'].includes(r.status)&&r.txHash===p.txHash);
+ else need((manualExact(r,['status','txHash'])&&['pending','confirmed','confirmed-invalid','expired-unconfirmed'].includes(r.status)||manualExact(r,['status','txHash','phase','expiresAtSlot'])&&r.status==='pending'&&['reserved','consented','attempted'].includes(r.phase)&&integer(r.expiresAtSlot))&&r.txHash===p.txHash);
 }
 export function makeNativeManualResponse(request,result,{key,now=Date.now}={}){
  const x=verifyNativeManualCompletion(request,{key,now});validateResult(x,result);const body={version:nativeManualVersion,parent:nativeManualParent,signer:nativeManualSigner,phase:x.phase,challenge:x.challenge,requestDigest:manualDigest(reqCanon(x)),expiresAt:now()+5000,result};need(Buffer.byteLength(JSON.stringify(body))<=manualResponseCap);return {body,mac:mac(key,'response',manualCanonical(body))};
