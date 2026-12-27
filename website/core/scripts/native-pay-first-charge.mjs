@@ -6,7 +6,7 @@ import {createHash,createPublicKey,verify} from 'node:crypto';
 import {walletIdentity} from './evergreen-policy.mjs';
 const purpose='dyad-native-pay-first-charge-v1', network='preprod',scheme='dyad-pay-wallet-v3';
 const canonicalOrigin='https://stake-to-perk-preprod.vercel.app';
-export const firstChargeOperatorPin='f47a6f4e0bd64c7c31c18944763cbeadb3e489acd82bd05cc8d5d26d02702f2b'; // set only by separately reviewed source release; never env
+export const firstChargeOperatorPin='1b71fb24ec8d171a3403d0b839938681fe810995b94396d1d2a10ae0ac2b77f2'; // set only by separately reviewed source release; never env
 const hash=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x),hex=(n,x)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
 const int=x=>Number.isSafeInteger(x)&&x>=0,decimal=x=>typeof x==='string'&&/^(?:0|[1-9][0-9]{0,19})$/.test(x);
 const addr=x=>typeof x==='string'&&/^00[0-9a-f]{112}$/.test(x)&&!!walletIdentity(x);
