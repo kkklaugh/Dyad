@@ -1,7 +1,7 @@
 // Detached source-only fixed S2S endpoint for personally authorized manual owner test.
 // No route mount, no private keys, no server transaction signature or submission.
 import {createPublicKey,verify as verifyRSA} from 'node:crypto';
-import {nativeManualParent,nativeManualSigner,nativeManualAudience,nativeManualPath,nativeManualHeader,nativeManualTransportSecretEnv,nativeManualOwnerPin,manualHash,manualRequestCap,manualResponseCap,verifyNativeManualRequest,makeNativeManualResponse,manualAttemptBytes} from './native-manual-owner-wire.mjs';
+import {nativeManualParent,nativeManualSigner,nativeManualAudience,nativeManualPath,nativeManualHeader,nativeManualTransportSecretEnv,nativeManualOwnerPin,manualHash,manualRequestCap,manualResponseCap,verifyNativeManualRequest,verifyNativeManualCompletion,makeNativeManualResponse,manualAttemptBytes} from './native-manual-owner-wire.mjs';
 import {nativeManualScope} from './native-manual-owner-scope.mjs';
 const signerProjectId='prj_hmy6aB9OSEPxGFx52cJes1zDKoQp',deployment=x=>typeof x==='string'&&/^dpl_[A-Za-z0-9]{12,80}$/.test(x),slug=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(x);
 const need=x=>{if(!x)throw Error('native-manual-denied');};
@@ -40,7 +40,7 @@ function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now}){
    const matched=keys.keys.filter(k=>k?.kid===header.kid);need(matched.length===1);
    const jwk=matched[0];need(jwk.kty==='RSA'&&(jwk.use===undefined||jwk.use==='sig')&&(jwk.alg===undefined||jwk.alg==='RS256')&&typeof jwk.n==='string'&&typeof jwk.e==='string'&&!Object.hasOwn(jwk,'d'));
    const key=createPublicKey({key:jwk,format:'jwk'});need(key.asymmetricKeyType==='rsa'&&key.asymmetricKeyDetails.modulusLength>=2048&&key.asymmetricKeyDetails.modulusLength<=4096);
-   return validTime()&&verifyRSA('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,c);
+   return validTime()&&verifyRSA('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,c)?validTime:false;
   }catch{return false;}
  };
 }
@@ -57,20 +57,31 @@ export function createNativeManualEndpoint({mode,serviceFor,authorize,currentSig
  return async req=>{
   const u=new URL(req.url);if(u.origin!==nativeManualParent||u.pathname!==nativeManualPath||u.search||req.method!=='POST')return response({code:'native-manual-paused'},503);
   if(browser(req.headers)||req.headers.has('x-dyad-native-intent-oidc')||req.headers.has('x-dyad-bootstrap-probe-oidc')||req.headers.has('x-dyad-native-pay-transaction-oidc')||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get('content-type')??''))return response({code:'native-manual-denied'},403);
-  const custom=req.headers.get(nativeManualHeader),trusted=req.headers.get('x-vercel-trusted-oidc-idp-token');if(!rawToken(custom)||trusted!==null&&!rawToken(trusted)||!await jwt(custom))return response({code:'native-manual-denied'},403);
+  const custom=req.headers.get(nativeManualHeader),trusted=req.headers.get('x-vercel-trusted-oidc-idp-token');
+  const started=now();let stage='jwt';
+  // Private fixed failure stage only, never body, header, proof or wallet.
+  const safeStages=new Set(['jwt','admission','scope','quote-proof','quote-catalog','quote-head','quote-snapshot','quote-builder','quote-guard','quote-refs','quote-reserve','quote-committed','response']);
+  const observe=next=>{if(safeStages.has(next))stage=next;};
+  const denied=()=>{const elapsed=Math.max(0,now()-started);console.warn('native-manual-phase-denied',stage,elapsed<5000?'lt5s':elapsed<15000?'5to15s':elapsed<35000?'15to35s':'ge35s');return response({code:'native-manual-denied'},403);};
+  if(!rawToken(custom)||trusted!==null&&!rawToken(trusted))return denied();
+  const jwtStillValid=await jwt(custom);if(typeof jwtStillValid!=='function')return denied();stage='admission';
   try{
    const length=req.headers.get('content-length');need(length===null||/^\d+$/.test(length)&&Number(length)<=manualRequestCap);
    const envelope=await boundedJson(req.body,manualRequestCap),x=verifyNativeManualRequest(envelope,{key:mode.key,now}),p=x.payload;
-   const guard=async()=>{verifyNativeManualRequest(envelope,{key:mode.key,now});need(await jwt(custom)&&await authorize(x.phase,p)===true&&await currentSigner(x.phase,p)===true);};
-   await guard();
+   // Exactly one verified immutable JWT per request, not a cross-request cache.
+   // Each checkpoint rechecks its signed claims' time, original HMAC bytes,
+   // completion deadline, current signer and separately scoped owner flags.
+   const admittedMac=envelope.mac;const admittedRequest=JSON.stringify(envelope);
+   const guard=async()=>{need(envelope.mac===admittedMac&&JSON.stringify(envelope)===admittedRequest);verifyNativeManualCompletion(envelope,{key:mode.key,now});need(jwtStillValid()&&await authorize(x.phase,p)===true&&await currentSigner(x.phase,p)===true);verifyNativeManualCompletion(envelope,{key:mode.key,now});need(jwtStillValid());};
+   stage='scope';await guard();
    // Exact local signer-server journal attestation; never accept raw
    // witness, signed transaction or raw subject credential in parent.
    const verifyAttemptAttestation=async (a,bytes)=>{
     try{return x.phase==='attempt'&&a===p&&Buffer.from(bytes).equals(manualAttemptBytes(p))&&verifyRSA(null,bytes,signerKey,Buffer.from(p.attestation,'hex'))&&await verifyLocalJournalAttestation(p)===true;}catch{return false;}
    };
-   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation});need(svc&&typeof svc[x.phase]==='function');
+   const svc=await serviceFor({phase:x.phase,payload:p,guard,verifyAttemptAttestation,observe});need(svc&&typeof svc[x.phase]==='function');
    const result=await svc[x.phase](p);await guard();
-   const out=makeNativeManualResponse(envelope,result,{key:mode.key,now});need(Buffer.byteLength(JSON.stringify(out))<=manualResponseCap);return response(out,200);
-  }catch{return response({code:'native-manual-denied'},403);}
+   stage='response';const out=makeNativeManualResponse(envelope,result,{key:mode.key,now});need(Buffer.byteLength(JSON.stringify(out))<=manualResponseCap);return response(out,200);
+  }catch{return denied();}
  };
 }

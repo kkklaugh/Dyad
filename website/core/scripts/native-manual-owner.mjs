@@ -2,14 +2,14 @@
 // router or server-authorized spend. Existing catalog CAS, no SQL/new store.
 import {Cardano} from '@cardano-sdk/core';
 import {walletIdentity} from './evergreen-policy.mjs';
-import {assertPayWalletV3Quote,assertPinnedPayWalletV3Terms} from './pay-wallet-v3-guard.mjs';
+import {assertNativeManualOwnerQuote,assertPinnedPayWalletV3Terms} from './pay-wallet-v3-guard.mjs';
 import {validNativeInputScope} from './native-owner-terminal.mjs';
 import {nativeManualParent,nativeManualVersion,manualOwner,manualHash as hash,manualDigest as digest,manualExact as exact,manualIntent,manualCanonical,manualQuoteConsentBytes,manualScope,manualAttemptBytes,manualOwnerConsentBytes,manualJournalDigest,manualCancelUnreservedBytes} from './native-manual-owner-wire.mjs';
 import {validNativeManualRows,validNativeManualCatalog,manualPayLink as matchPay,pending,terminal,sameScope,validScope,validProof,validTerminal,manualTombstoneLimit} from './native-manual-owner-schema.mjs';
 const purpose='native-manual-owner-ticket-v1',int=x=>Number.isSafeInteger(x)&&x>=0,need=x=>{if(!x)throw Error('native-manual-owner-denied');};
 const same=(a,b)=>a&&b&&a.payment===b.payment&&a.stake===b.stake;
 export {nativeManualScope} from './native-manual-owner-scope.mjs';
-export function createNativeManualOwnerApi({walletChain,accounting,read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,allowedOwnerDigest,authorize,clock=Date.now}={}){
+export function createNativeManualOwnerApi({walletChain,accounting,read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,allowedOwnerDigest,authorize,observe=()=>{},clock=Date.now}={}){
  if(!walletChain||!accounting||!hash(allowedOwnerDigest)||![read,write,snapshot,seal,open,verifyProof,verifySigner,verifyAttemptAttestation,proveTerminal,preparationFence,authorize,clock,walletChain.clock,walletChain.quote,walletChain.verifyNativeOwnerPreview].every(x=>typeof x==='function'))return null;
  const terms=walletChain.terms;try{assertPinnedPayWalletV3Terms(terms,nativeManualParent);}catch{return null;}
  const allowed=owner=>manualOwner(owner)&&digest(owner)===allowedOwnerDigest;
@@ -17,11 +17,12 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
  const current=async()=>{const c=await read(true);need(c?.version!==undefined&&validNativeManualCatalog(c.state));return c;};
  const commit=async(c,state)=>{need(validNativeManualCatalog(state));try{need(await write(c.version,state)===true);}catch{throw Error('native-manual-reservation-unknown');}};
  async function quote(x){
+  observe('quote-proof');
   need(exact(x,['owner','sessionBinding','nonce','issuedAt','intent','proof'])&&hash(x.nonce)&&int(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=60000&&validProof(x.proof));const intent=manualIntent(x.intent);
   await guard('quote',x);need(await verifyProof(x.proof,x.owner,manualQuoteConsentBytes(x))===true);
-  const c=await current(),rows=c.state.nativeManualIntents??[],member=walletIdentity(x.owner),key=accounting.ownerKey(member);
+  observe('quote-catalog');const c=await current(),rows=c.state.nativeManualIntents??[],member=walletIdentity(x.owner),key=accounting.ownerKey(member);
   need(!c.state.nativeManualNonceTombstones?.some(t=>t.nonce===x.nonce)&&member&&!preparationFence(c.state,member)&&!rows.some(r=>r.nonce===x.nonce||r.ownerKey===key&&pending.has(r.phase))&&rows.length<24&&(intent.action==='close'||rows.filter(r=>r.scope.action!=='close').length<16));
-  const head=await walletChain.clock(),payRows=c.state.payWallets??[],related=accounting.related(c.state,member);
+  observe('quote-head');const head=await walletChain.clock(),payRows=c.state.payWallets??[],related=accounting.related(c.state,member);
   let latest=null,prior=null,source=null,state={state:'not-created'};
   if(intent.action==='open'){
    const records=await Promise.all(related.map(r=>accounting.inspect(r,head)));need(!records.some(r=>r.blocking||r.pending)&&related.length<12&&payRows.length<120);if(records.some(r=>r.latest?.confirmed&&r.latest.closed))state={state:'closed'};
@@ -32,26 +33,26 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
    prior={confirmed:true,unspent:true,address:terms.scriptAddress,assetPolicy:terms.policy,assetName:source.walletId,txHash:latest.utxo.input.txHash,outputIndex:latest.utxo.input.outputIndex,datumCbor:latest.utxo.output.plutusData,lovelace:String(latest.coin)};
    state={state:'open',confirmed:true,pendingTxHash:null,walletId:source.walletId,txHash:latest.txHash,balanceLovelace:String(latest.coin)};
   }
-  const s=await snapshot(x.owner);need(s?.network==='preprod'&&s.verifiedPreprod===true&&s.address===x.owner&&Array.isArray(s.utxos)&&s.utxos.length<=32&&s.utxos.every(u=>typeof u==='string'&&/^(?:[0-9a-f]{2})+$/.test(u)));
+  observe('quote-snapshot');const s=await snapshot(x.owner);need(s?.network==='preprod'&&s.verifiedPreprod===true&&s.address===x.owner&&Array.isArray(s.utxos)&&s.utxos.length<=32&&s.utxos.every(u=>typeof u==='string'&&/^(?:[0-9a-f]{2})+$/.test(u)));
   const wallet={networkId:0,changeAddress:x.owner,utxos:s.utxos};
-  await guard('quote',x);const built=await walletChain.quote(intent.action,{wallet,head,...(latest?{latest}:{}),...(intent.lovelace?{amount:intent.lovelace}:{})}),summary=built.summary;
+  observe('quote-builder');await guard('quote',x);const built=await walletChain.quote(intent.action,{wallet,head,nativeManualOwner:true,...(latest?{latest}:{}),...(intent.lovelace?{amount:intent.lovelace}:{})}),summary=built.summary;
   need(BigInt(summary.collateralAtRiskLovelace)<=1500000n&&(intent.action==='close'||BigInt(summary.balanceAfterLovelace)<=50000000n));
-  need(assertPayWalletV3Quote({quote:summary,terms,intent,wallet,payerAddress:Cardano.Address.fromBytes(x.owner).toBech32(),priorLedger:prior},nativeManualParent)===true);
+  observe('quote-guard');need(assertNativeManualOwnerQuote({quote:summary,terms,intent,wallet,payerAddress:Cardano.Address.fromBytes(x.owner).toBech32(),priorLedger:prior},nativeManualParent)===true);
   const packet={network:'preprod',parent:nativeManualParent,owner:x.owner,quote:summary,terms:{...terms},intent,state},scope=manualScope(packet);
-  const refs=await walletChain.verifyNativeOwnerPreview(built.preview,summary.unsignedCbor,x.owner);need(validNativeInputScope(refs)&&refs.collateralRefs.length===1&&refs.expiresAtSlot===scope.expiresAtSlot&&refs.validFromSlot===summary.validFromSlot);
+  observe('quote-refs');const refs=await walletChain.verifyNativeOwnerPreview(built.preview,summary.unsignedCbor,x.owner);need(validNativeInputScope(refs)&&refs.collateralRefs.length===1&&refs.expiresAtSlot===scope.expiresAtSlot&&refs.validFromSlot===summary.validFromSlot&&refs.expiresAtSlot-refs.validFromSlot===120);
   const fresh=await walletChain.clock();need(fresh.slot>=head.slot&&fresh.slot+50<scope.expiresAtSlot&&walletChain.wallSlot()+50<scope.expiresAtSlot);
-  const claim={version:nativeManualVersion,origin:nativeManualParent,owner:x.owner,sessionBinding:x.sessionBinding,nonce:x.nonce,scope,preview:built.preview,unsigned:summary.unsignedCbor,expires:clock()+120000};
+  const claim={version:nativeManualVersion,origin:nativeManualParent,owner:x.owner,sessionBinding:x.sessionBinding,nonce:x.nonce,scope,preview:built.preview,unsigned:summary.unsignedCbor,expires:clock()+Math.min(120000,(scope.expiresAtSlot-walletChain.wallSlot()-50)*1000)};
   const ticket=seal(purpose,claim);need(typeof ticket==='string'&&ticket.length<=206000);
   const row={addressDigest:digest(x.owner),ownerKey:key,sessionBinding:x.sessionBinding,nonce:x.nonce,proofDigest:digest(manualCanonical(x.proof)),scope,ticketDigest:digest(ticket),fromTx:latest?.txHash??null,fromIndex:latest?.utxo.input.outputIndex??null,...refs,phase:'reserved',consentDigest:null,signedDigest:null,witnessDigest:null,journalDigest:null,terminal:null};
   let updated;
   if(intent.action==='open'){need(!payRows.some(r=>r.walletId===scope.walletId));updated=[...payRows,{walletId:scope.walletId,key,openTxHash:scope.hash,until:scope.expiresAtSlot}];}
   else updated=payRows.map(r=>r===source?{...r,pending:{txHash:scope.hash,fromTx:row.fromTx,until:scope.expiresAtSlot,action:intent.action}}:r);
   need(validNativeManualRows([...rows,row])&&matchPay({...c.state,payWallets:updated},row));
-  await guard('quote',x);need((await current()).version===c.version&&walletChain.wallSlot()+50<scope.expiresAtSlot);
+  observe('quote-reserve');await guard('quote',x);need((await current()).version===c.version&&walletChain.wallSlot()+50<scope.expiresAtSlot);
   // Entire exact reservation + original normal/collateral refs same CAS,
   // no unsigned quote leaves server if CAS response unknown.
-  await commit(c,{...c.state,payWallets:updated,nativeManualIntents:[...rows,row]});
-  await guard('quote',x);need(walletChain.wallSlot()+50<scope.expiresAtSlot);
+  await guard('quote',x);need(walletChain.wallSlot()+50<scope.expiresAtSlot);await commit(c,{...c.state,payWallets:updated,nativeManualIntents:[...rows,row]});
+  observe('quote-committed');await guard('quote',x);need(walletChain.wallSlot()+50<scope.expiresAtSlot);
   return {...packet,ticket};
  }
  function ticketFor(x){
@@ -70,6 +71,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   need(await verifyProof(x.proof,x.owner,manualOwnerConsentBytes(x))===true);
   const consentDigest=digest(manualCanonical(x.proof));
   await guard('confirm',x);need((await current()).version===c.version&&walletChain.wallSlot()+50<r.expiresAtSlot);
+  await guard('confirm',x);need(walletChain.wallSlot()+50<r.expiresAtSlot);
   if(r.phase==='consented')need(r.consentDigest===consentDigest);
   else await commit(c,{...c.state,nativeManualIntents:c.state.nativeManualIntents.map(y=>y===r?{...r,phase:'consented',consentDigest}:y)});
   await guard('confirm',x);return {status:'reserved',txHash:x.scope.hash,reservationId:x.ticketDigest};
@@ -81,7 +83,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   // ONE authoritative CAS winner. Lost response remains unknown and never
   // grants permission on replay; signer relay must not submit if uncertain.
   const next={...r,phase:'attempted',signedDigest:x.signedDigest,witnessDigest:x.witnessDigest,journalDigest:x.journalDigest};
-  await commit(c,{...c.state,nativeManualIntents:c.state.nativeManualIntents.map(y=>y===r?next:y)});
+  await guard('attempt',x);need(walletChain.wallSlot()+50<r.expiresAtSlot);await commit(c,{...c.state,nativeManualIntents:c.state.nativeManualIntents.map(y=>y===r?next:y)});
   await guard('attempt',x);need(walletChain.wallSlot()+50<r.expiresAtSlot);
   return {status:'attempted',txHash:r.scope.hash,reservationId:x.ticketDigest};
  }
@@ -106,7 +108,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
    }
   }
   await guard('status',x);need((await current()).version===c.version);
-  await commit(c,{...c.state,payWallets:payRows,nativeManualIntents:c.state.nativeManualIntents.map(y=>y===r?{...r,phase:proof.state,terminal:proof}:y)});
+  await guard('status',x);await commit(c,{...c.state,payWallets:payRows,nativeManualIntents:c.state.nativeManualIntents.map(y=>y===r?{...r,phase:proof.state,terminal:proof}:y)});
   return {status:proof.state,txHash:x.txHash};
  }
  async function pendingStatus(x){
@@ -124,7 +126,7 @@ export function createNativeManualOwnerApi({walletChain,accounting,read,write,sn
   if(old){need(old.addressDigest===owner);await guard('cancel-unreserved',x);return {status:'cancelled-unreserved',nonce:x.nonce};}
   need(tombs.length<manualTombstoneLimit);
   await guard('cancel-unreserved',x);need((await current()).version===c.version);
-  await commit(c,{...c.state,nativeManualNonceTombstones:[...tombs,{nonce:x.nonce,addressDigest:owner,cancelledAt:clock(),proofDigest:digest(manualCanonical(x.proof))}]});
+  await guard('cancel-unreserved',x);await commit(c,{...c.state,nativeManualNonceTombstones:[...tombs,{nonce:x.nonce,addressDigest:owner,cancelledAt:clock(),proofDigest:digest(manualCanonical(x.proof))}]});
   await guard('cancel-unreserved',x);return {status:'cancelled-unreserved',nonce:x.nonce};
  }
  return Object.freeze({quote,confirm,attempt,'attempt-check':attemptCheck,status,'pending-status':pendingStatus,'cancel-unreserved':cancelUnreserved});

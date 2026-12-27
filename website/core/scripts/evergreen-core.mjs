@@ -238,10 +238,10 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   const manualEndpoint=nativeManualConfig&&typeof nativeManualConfig.createOwnerApi==='function'&&walletChain&&createNativeManualEndpoint({
     mode:nativeManualConfig.mode,now:clock,authorize:nativeManualConfig.authorize,currentSigner:nativeManualConfig.currentSigner,
     verifyLocalJournalAttestation:nativeManualConfig.verifyLocalJournalAttestation,
-    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation})=>{
+    serviceFor:async ({phase,payload,guard,verifyAttemptAttestation,observe})=>{
       const scoped=async (p,x)=>{if(p!==phase||x!==payload)return false;await guard();return true;};
       return nativeManualConfig.createOwnerApi({walletChain,accounting:walletAccounting,read,write,snapshot:nativeManualConfig.snapshot,seal,open,verifyProof,
-        verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,clock});
+        verifySigner:scoped,authorize:scoped,verifyAttemptAttestation,proveTerminal:nativeManualConfig.proveTerminal,preparationFence:(state,owner)=>preparationBlocks(state,mac,owner),allowedOwnerDigest:nativeManualConfig.mode.pin.ownerDigest,observe,clock});
     }
   });
   const autopayAccounting={

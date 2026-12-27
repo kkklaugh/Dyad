@@ -176,14 +176,15 @@ export function createPayWalletChain({tip,mac,now=Date.now,fetcher=fetch,reads=c
     return {walletId:id,confirmed:!!stable&&!pending,state:pending?'pending-confirmation':closed?'closed':'open',
       txHash:latest.txHash,balanceLovelace:String(coin),minimumStateLovelace:String(minimumCoin),spendableLovelace:String(max(0n,coin-minimumCoin)),mandates};
   }
-  async function quote(operation,{wallet,latest,head,amount,offer,shop,revision,nonce}){
+  async function quote(operation,{wallet,latest,head,amount,offer,shop,revision,nonce,nativeManualOwner=false}){
     const close=operation==='close',charge=operation==='charge',open=operation==='open';
     if(recoveryOnly&&!['close','withdraw','cancel','prune'].includes(operation))throw conflict('wallet-recovery-only');
     const [{payer,coin,available},{params,costModels}]=await Promise.all([payerInputs(wallet,charge||close),protocol(head.epoch),open?null:verifyUnspent(latest)]);
     const builder=new TxBuilder({network:'preprod',params,costModels});
     // Refresh after every remote read; short validity only after state and wallet checks.
     const fresh=await clock();if(fresh.epoch!==head.epoch||fresh.slot<head.slot)throw conflict('wallet-state-changed');
-    const lower=fresh.slot,upper=lower+(charge?120:90),upperTime=timing.timeAt(upper);
+    if(nativeManualOwner===true&&(!['open','topup','close'].includes(operation)||wallSlot()<fresh.slot||wallSlot()-fresh.slot>30))throw conflict('wallet-quote-stale');
+    const lower=fresh.slot,upper=lower+(charge||nativeManualOwner===true?120:90),upperTime=timing.timeAt(upper);
     if(upper<=wallSlot()+50)throw conflict('wallet-quote-stale');
     let state,after,balanceBefore=0n,balanceAfter,parts,feeParts=null,selectedMandate=null;
     if(open){

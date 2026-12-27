@@ -23,11 +23,16 @@ const plain=o=>!o.amount().multiasset()?.size&&!o.datum()&&!o.scriptRef();
 export function assertPinnedPayWalletV3Terms(terms,origin){const pin=pinForActualOrigin(origin);for(const [k,v] of Object.entries(pin))require(terms?.[k]===v);return true;}
 // priorLedger must come from independent current Preprod index proof, not quote.
 // datumCbor is exact inline datum bytes from ledger; refuse unknown/missing proof.
-export function assertPayWalletV3Quote({quote,terms,intent,wallet,payerAddress,priorLedger},origin){
+export function assertPayWalletV3Quote(input,origin){return assertQuote(input,origin,90);}
+export function assertNativeManualOwnerQuote(input,origin){
+ require(origin===payWalletPreviewOrigin&&['open','topup','close'].includes(input?.intent?.action));
+ return assertQuote(input,origin,120);
+}
+function assertQuote({quote,terms,intent,wallet,payerAddress,priorLedger},origin,span){
  const pin=pinForActualOrigin(origin);assertPinnedPayWalletV3Terms(terms,origin);assertAutopayQuoteRisk(quote,payerAddress,wallet.utxos);
  require(quote.scheme===pin.scheme&&quote.policy===pin.policy&&quote.network==='preprod'&&quote.action===intent.action&&hex(quote.walletId,64)&&/^00[0-9a-f]{112}$/.test(wallet.changeAddress)&&wallet.networkId===0);
  const tx=Serialization.Transaction.fromCbor(quote.unsignedCbor),body=tx.body(),unit=pin.policy+quote.walletId,action=intent.action,opening=action==='open',closing=action==='close',fee=body.fee();
- require(tx.isValid()&&!tx.auxiliaryData()&&!body.auxiliaryDataHash()&&tx.getId()===quote.txHash&&body.ttl()===quote.expiresAtSlot&&body.validityStartInterval()===quote.validFromSlot&&body.ttl()-body.validityStartInterval()===90&&
+ require(tx.isValid()&&!tx.auxiliaryData()&&!body.auxiliaryDataHash()&&tx.getId()===quote.txHash&&body.ttl()===quote.expiresAtSlot&&body.validityStartInterval()===quote.validFromSlot&&body.ttl()-body.validityStartInterval()===span&&
    !body.withdrawals()?.size&&!body.certs()?.size()&&!body.referenceInputs()?.size()&&!body.update()&&!body.votingProcedures()&&!body.proposalProcedures()?.size()&&!body.donation());
  require(body.requiredSigners()?.values().length===1&&body.requiredSigners().values()[0].toCore()===wallet.changeAddress.slice(2,58));
  const witnesses=tx.witnessSet(),scripts=witnesses.plutusV3Scripts()?.values(),redeemers=witnesses.redeemers()?.values();

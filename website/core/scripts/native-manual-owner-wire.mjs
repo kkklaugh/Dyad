@@ -6,7 +6,7 @@ export const nativeManualOwnerPin=Object.freeze({
  ownerScopeCommitment:'0a42b1b67ffa9c8b426d60f50f7b8f161ecc7486c63cf0a6e0e3ba6b04d82ca5',
  signerOrigin:'https://dyad-native-wallet-preprod.vercel.app',
  signerProjectId:'prj_hmy6aB9OSEPxGFx52cJes1zDKoQp',
- signerDeploymentId:'dpl_E4QaiYftpZCeUb8PMT2UViXxDjbm',
+ signerDeploymentId:'dpl_HReC4rSWfbDkYRCbE3kLAKa7JZN3',
  ownerSlug:'uni-ser-vity',ownerId:'team_6rs1KeTK7oIfAiubUPSel9pp',signerProjectSlug:'dyad-native-wallet-preprod',
  audience:nativeManualParent+'/api/v2/evergreen/native-manual-owner-intent',
  signerAttemptPublicKey:'db42b59e4dbde00c7f8921eaac29c81ca92f4d5cc6a2e4c771eea6d47267383e'
@@ -47,8 +47,9 @@ const ticket=x=>typeof x==='string'&&x.length<=206000&&/^[A-Za-z0-9_-]+\.[A-Za-z
 const common=['ticket','owner','sessionBinding','scope','ticketDigest','reservationId'];
 const fields={quote:['owner','sessionBinding','nonce','issuedAt','intent','proof'],confirm:[...common,'proof'],attempt:[...common,'consentDigest','signedDigest','witnessDigest','journalDigest','attestedAt','attestation'],'attempt-check':[...common,'consentDigest','signedDigest','witnessDigest','journalDigest'],status:['owner','sessionBinding','txHash'],'pending-status':['owner','sessionBinding','nonce'],'cancel-unreserved':['owner','sessionBinding','nonce','issuedAt','proof']};
 const bodyFields=['version','parent','signer','phase','challenge','issuedAt','payload'],rFields=['version','parent','signer','phase','challenge','requestDigest','expiresAt','result'];
-function validateRequest(x,now){
- need(manualExact(x,bodyFields)&&x.version===nativeManualVersion&&x.parent===nativeManualParent&&x.signer===nativeManualSigner&&manualHash(x.challenge)&&integer(x.issuedAt)&&x.issuedAt<=now+1000&&now-x.issuedAt<=15000&&Object.hasOwn(fields,x.phase)&&manualExact(x.payload,fields[x.phase]));
+export const manualPhaseCompletionMs=phase=>phase==='quote'?35000:15000;
+function validateRequest(x,now,maxAge=15000){
+ need(manualExact(x,bodyFields)&&x.version===nativeManualVersion&&x.parent===nativeManualParent&&x.signer===nativeManualSigner&&manualHash(x.challenge)&&integer(x.issuedAt)&&x.issuedAt<=now+1000&&now-x.issuedAt<=maxAge&&Object.hasOwn(fields,x.phase)&&manualExact(x.payload,fields[x.phase]));
  const p=x.payload;need(manualOwner(p.owner)&&manualHash(p.sessionBinding));
  if(x.phase==='quote'){need(manualHash(p.nonce)&&integer(p.issuedAt)&&proof(p.proof));manualIntent(p.intent);}
  if(['confirm','attempt','attempt-check'].includes(x.phase))need(ticket(p.ticket)&&manualHash(p.ticketDigest)&&p.reservationId===p.ticketDigest&&manualDigest(p.ticket)===p.ticketDigest&&validScope(p.scope));
@@ -68,12 +69,17 @@ export function makeNativeManualRequest(phase,payload,{key,now=Date.now}={}){
 export function verifyNativeManualRequest(envelope,{key,now=Date.now}={}){
  need(manualHash(key)&&manualExact(envelope,['body','mac']));const x=envelope.body;validateRequest(x,now());need(eq(envelope.mac,mac(key,'request',reqCanon(x))));return x;
 }
+// Completion verification is only for an already admitted request or the
+// original locally generated request. Admission above is always 15 seconds.
+export function verifyNativeManualCompletion(envelope,{key,now=Date.now}={}){
+ need(manualHash(key)&&manualExact(envelope,['body','mac']));const x=envelope.body;validateRequest(x,now(),manualPhaseCompletionMs(x?.phase));need(eq(envelope.mac,mac(key,'request',reqCanon(x))));return x;
+}
 function validateResult(x,r){
  const p=x.payload;
  if(x.phase==='quote'){
   need(manualExact(r,['network','parent','owner','quote','terms','intent','state','ticket'])&&r.network==='preprod'&&r.parent===nativeManualParent&&r.owner===p.owner&&manualCanonical(manualIntent(r.intent))===manualCanonical(p.intent)&&ticket(r.ticket)&&validScope(manualScope(r)));
   const q=r.quote,qs=['action','network','scheme','policy','walletId','txHash','unsignedCbor','expiresAtSlot','validFromSlot','feeLovelace','collateralAtRiskLovelace','collateralReturnLovelace','collateralReturnAddress','collateralInputLovelace','sourceVaultRef','priorDatumCbor','balanceBeforeLovelace','balanceAfterLovelace','minimumStateLovelace','spendableLovelace'];
-  need(manualExact(q,p.intent.action==='close'?[...qs,'refundLovelace']:qs)&&q.action===p.intent.action&&q.network==='preprod'&&q.scheme==='dyad-pay-wallet-v3'&&(!p.intent.walletId||p.intent.walletId===q.walletId)&&integer(q.validFromSlot)&&q.expiresAtSlot-q.validFromSlot===90&&typeof q.unsignedCbor==='string'&&q.unsignedCbor.length<=90000&&/^(?:[0-9a-f]{2})+$/.test(q.unsignedCbor));
+  need(manualExact(q,p.intent.action==='close'?[...qs,'refundLovelace']:qs)&&q.action===p.intent.action&&q.network==='preprod'&&q.scheme==='dyad-pay-wallet-v3'&&(!p.intent.walletId||p.intent.walletId===q.walletId)&&integer(q.validFromSlot)&&q.expiresAtSlot-q.validFromSlot===120&&typeof q.unsignedCbor==='string'&&q.unsignedCbor.length<=90000&&/^(?:[0-9a-f]{2})+$/.test(q.unsignedCbor));
   need(manualExact(r.terms,['scheme','network','policy','scriptAddress','keeperPayment','periodMs','maxMandates','maxNetworkFeeLovelace','sharedFloorLovelace','confirmationBlocks'])&&r.terms.policy===q.policy);
   if(p.intent.action==='open')need(manualExact(r.state,['state'])&&['not-created','closed'].includes(r.state.state)&&q.sourceVaultRef===null&&q.priorDatumCbor===null);
   else need(manualExact(r.state,['state','confirmed','pendingTxHash','walletId','txHash','balanceLovelace'])&&r.state.state==='open'&&r.state.confirmed===true&&r.state.pendingTxHash===null&&r.state.walletId===q.walletId&&manualHash(r.state.txHash)&&manualExact(q.sourceVaultRef,['txHash','outputIndex'])&&q.sourceVaultRef.txHash===r.state.txHash&&integer(q.sourceVaultRef.outputIndex)&&typeof q.priorDatumCbor==='string'&&/^(?:[0-9a-f]{2})+$/.test(q.priorDatumCbor));
@@ -83,8 +89,8 @@ function validateResult(x,r){
  else need(manualExact(r,['status','txHash'])&&['pending','confirmed','confirmed-invalid','expired-unconfirmed'].includes(r.status)&&r.txHash===p.txHash);
 }
 export function makeNativeManualResponse(request,result,{key,now=Date.now}={}){
- const x=verifyNativeManualRequest(request,{key,now});validateResult(x,result);const body={version:nativeManualVersion,parent:nativeManualParent,signer:nativeManualSigner,phase:x.phase,challenge:x.challenge,requestDigest:manualDigest(reqCanon(x)),expiresAt:now()+5000,result};need(Buffer.byteLength(JSON.stringify(body))<=manualResponseCap);return {body,mac:mac(key,'response',manualCanonical(body))};
+ const x=verifyNativeManualCompletion(request,{key,now});validateResult(x,result);const body={version:nativeManualVersion,parent:nativeManualParent,signer:nativeManualSigner,phase:x.phase,challenge:x.challenge,requestDigest:manualDigest(reqCanon(x)),expiresAt:now()+5000,result};need(Buffer.byteLength(JSON.stringify(body))<=manualResponseCap);return {body,mac:mac(key,'response',manualCanonical(body))};
 }
 export function verifyNativeManualResponse(envelope,request,{key,now=Date.now}={}){
- const x=verifyNativeManualRequest(request,{key,now});need(manualExact(envelope,['body','mac']));const b=envelope.body;need(manualExact(b,rFields)&&b.version===nativeManualVersion&&b.parent===nativeManualParent&&b.signer===nativeManualSigner&&b.phase===x.phase&&b.challenge===x.challenge&&b.requestDigest===manualDigest(reqCanon(x))&&integer(b.expiresAt)&&b.expiresAt>now()&&b.expiresAt<=now()+5000&&eq(envelope.mac,mac(key,'response',manualCanonical(b))));validateResult(x,b.result);return b.result;
+ const x=verifyNativeManualCompletion(request,{key,now});need(manualExact(envelope,['body','mac']));const b=envelope.body;need(manualExact(b,rFields)&&b.version===nativeManualVersion&&b.parent===nativeManualParent&&b.signer===nativeManualSigner&&b.phase===x.phase&&b.challenge===x.challenge&&b.requestDigest===manualDigest(reqCanon(x))&&integer(b.expiresAt)&&b.expiresAt>now()&&b.expiresAt<=now()+5000&&eq(envelope.mac,mac(key,'response',manualCanonical(b))));validateResult(x,b.result);return b.result;
 }
