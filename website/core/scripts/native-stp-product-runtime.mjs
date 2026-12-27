@@ -1,0 +1,51 @@
+// Parent runtime uses the actual evergreen Mesh join/exit builder and
+// independent Koios proof. No server witness/submit capability.
+import {createNativeStpReads} from '../../google-src/src/native/stp-reads.mjs';
+import {createStpProductVerifier,stpQuoteFromBuilder} from '../../google-src/src/native/stp-product-policy.mjs';
+import {createWalletPreparationLedger} from './wallet-preparation-ledger.mjs';
+import {createNativeHandoffSnapshot} from './native-handoff-snapshot.mjs';
+import {stpMarkerVerifier,stpParentTerms} from './native-stp-product-proof.mjs';
+import {getTier,walletIdentity,stakeLovelace} from './evergreen-policy.mjs';
+const need=x=>{if(!x)throw Error('native-stp-product-parent-runtime-denied');};
+const base='https://preprod.koios.rest/api/v1/';
+export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=Date.now}={}){
+ if(!chain||![chain.join,chain.exit,chain.registered,chain.hasPosition].every(f=>typeof f==='function'))return null;
+ const ledger=createWalletPreparationLedger(fetcher,clock),snapshot=createNativeHandoffSnapshot(fetcher,clock,{parallel:true}),verifyMarker=stpMarkerVerifier(secret);
+ const verifiedHead=async()=>{
+  const [r,h]=await Promise.all([fetcher(base+'genesis',{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)}),ledger.tip()]);
+  need(r.ok);const g=await r.json();need(g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+  return {...h,network:'preprod'};
+ };
+ const joinAvailable=async(i,owner)=>{
+  const o=walletIdentity(i.merchantAddress),m=walletIdentity(owner);
+  need(o&&m&&await chain.registered(o.stake)&&!await chain.hasPosition(o,m));
+ };
+ async function buildQuote({state,identity,intent:i}){
+  const live=await snapshot(identity.owner),wallet={networkId:0,changeAddress:identity.owner,utxos:live.utxos};
+  let built,t;
+  if(i.action==='join'){
+   stpParentTerms({state,intent:i,owner:identity.owner,activationMode:i.activationFee?'waived':'disabled',activationLovelace:'0'});
+   await joinAvailable(i,identity.owner);built=await chain.join(wallet,walletIdentity(i.merchantAddress),{...getTier(i.tier),lovelace:i.principalLovelace},i.activationFee);
+   t=stpParentTerms({state,intent:i,owner:identity.owner,activationMode:built.activationMode,activationLovelace:built.activationLovelace});
+  }else{
+   built=await chain.exit(wallet,i.position.txHash,i.position.outputIndex);
+   t=stpParentTerms({state,intent:i,owner:identity.owner,activationMode:'none',activationLovelace:'0'});
+  }
+  return stpQuoteFromBuilder({built,intent:i,terms:t,owner:identity.owner});
+ }
+ async function verifyFresh({state,identity,scope,scopeDigest,quote,ticket}){
+  const i=quote.intent;
+  const reads=createNativeStpReads({clock,fetcher:async(url,opt)=>{
+   if(url==='/api/native-wallet/stp-terms')return Response.json({listings:state.shops.filter(s=>s.public===true).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:s.offers.filter(x=>x.enabled!==false).map(x=>({id:x.id,perks:x.perks,enabled:true,lovelace:stakeLovelace(x)}))}))});
+   const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));return fetcher(url,opt);
+  }});
+  const verify=createStpProductVerifier({ledger,verifiedHead,clock,verifyMarker,merchantLookup:reads.merchantLookup,positionLookup:reads.positionLookup,
+   termsLookup:async(j,mark)=>{
+    if(j.action==='exit')return stpParentTerms({state,intent:j,owner:identity.owner,activationMode:'none',activationLovelace:'0'});
+    need(Array.isArray(mark)&&await verifyMarker(mark,identity.owner));await joinAvailable(j,identity.owner);
+    return stpParentTerms({state,intent:j,owner:identity.owner,activationLovelace:mark[8],activationMode:j.activationFee?(mark[8]==='0'?'waived':'charged'):'disabled'});
+   }});
+  return verify.verify({identity,scope,scopeDigest,quote,ticket,snapshot:await snapshot(identity.owner)});
+ }
+ return Object.freeze({buildQuote,verifyFresh});
+}
