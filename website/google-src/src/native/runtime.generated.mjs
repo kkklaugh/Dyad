@@ -906,6 +906,7 @@ function nativePasskeyManagementStore(pool3) {
 
 // ../extras/v2.stp-product-wire.mjs
 var stpVersion = "dyad-native-stp-product-v1";
+var stpProductValiditySlots = 240;
 var stpKind = "stake-to-perk";
 var stpActions = Object.freeze(["join", "exit"]);
 var stpHash = (x) => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
@@ -939,7 +940,7 @@ function stpScope(x) {
   return stpExact(x, stpScopeKeys) && stpId(x) && x.version === stpVersion && x.network === "preprod" && x.kind === stpKind && stpActions.includes(x.action) && ["nonce", "intentDigest", "termsDigest", "quoteDigest", "txHash", "ticketDigest"].every((k) => stpHash(x[k])) && Number.isSafeInteger(x.expiresAtSlot) && x.expiresAtSlot > 0;
 }
 function stpQuote(q, i) {
-  return stpExact(q, ["version", "network", "kind", "action", "owner", "intent", "terms", "unsignedCbor", "txHash", "refs", "feeLovelace", "hybridAddress", "outputIndex", "issuedAtSlot"]) && q.version === stpVersion && q.network === "preprod" && q.kind === stpKind && q.action === i?.action && stpAddress(q.owner) && stpIntent(q.intent) && stpIntent(i) && stpCanonical(q.intent) === stpCanonical(i) && !stpSameRole(q.owner, i.merchantAddress) && stpTerms(q.terms, i) && hex3(q.unsignedCbor) && stpHash(q.txHash) && stpRefs(q.refs) && Number.isSafeInteger(q.issuedAtSlot) && q.issuedAtSlot >= 0 && q.refs.expiresAtSlot - q.issuedAtSlot === 120 && (q.refs.validFromSlot === null || q.refs.validFromSlot <= q.issuedAtSlot) && amount(q.feeLovelace) && BigInt(q.feeLovelace) > 0n && BigInt(q.feeLovelace) <= 1000000n && q.hybridAddress === "00" + q.owner.slice(2, 58) + i.merchantAddress.slice(58) && (q.action === "join" ? stpIndex(q.outputIndex) : q.outputIndex === null && q.refs.normalRefs.length === 1 && q.refs.normalRefs[0] === i.position.txHash + "#" + i.position.outputIndex);
+  return stpExact(q, ["version", "network", "kind", "action", "owner", "intent", "terms", "unsignedCbor", "txHash", "refs", "feeLovelace", "hybridAddress", "outputIndex", "issuedAtSlot"]) && q.version === stpVersion && q.network === "preprod" && q.kind === stpKind && q.action === i?.action && stpAddress(q.owner) && stpIntent(q.intent) && stpIntent(i) && stpCanonical(q.intent) === stpCanonical(i) && !stpSameRole(q.owner, i.merchantAddress) && stpTerms(q.terms, i) && hex3(q.unsignedCbor) && stpHash(q.txHash) && stpRefs(q.refs) && Number.isSafeInteger(q.issuedAtSlot) && q.issuedAtSlot >= 0 && [120, stpProductValiditySlots].includes(q.refs.expiresAtSlot - q.issuedAtSlot) && (q.refs.validFromSlot === null || q.refs.validFromSlot <= q.issuedAtSlot) && amount(q.feeLovelace) && BigInt(q.feeLovelace) > 0n && BigInt(q.feeLovelace) <= 1000000n && q.hybridAddress === "00" + q.owner.slice(2, 58) + i.merchantAddress.slice(58) && (q.action === "join" ? stpIndex(q.outputIndex) : q.outputIndex === null && q.refs.normalRefs.length === 1 && q.refs.normalRefs[0] === i.position.txHash + "#" + i.position.outputIndex);
 }
 function stpCanonical(x, depth = 0) {
   if (depth >= 24) throw Error("stp-product-wire-denied");
@@ -1994,16 +1995,14 @@ function createStpReleaseReader({ role, env, origin: origin2, readVerifiedPair, 
   let observed = null;
   async function read() {
     try {
-      const pair = await readVerifiedPair(), e = await readEnvelope(), m = e?.manifest;
+      const [pair, e] = await Promise.all([readVerifiedPair(), readEnvelope()]), m = e?.manifest;
       need8(pair?.manifest && stpHash(pair.digest) && productReleaseSelf(pair.manifest, role, env, origin2) && validStpReleaseEnvelope(e) && m.pair === stpPair(pair.manifest) && verify4(null, stpReleaseBytes(m), key, Buffer.from(e.signature, "hex")));
       const fresh = () => m.issuedAt <= clock() + 1e3 && m.expiresAt > clock() && pair.manifest.issuedAt <= clock() + 1e3 && pair.manifest.expiresAt > clock();
       need8(fresh());
       const floor = stpReleaseFloor(e);
       need8(nextStpReleaseFloor(observed, floor) && await admitFloor(floor) === true && fresh() && nextStpReleaseFloor(observed, floor));
-      const again = await readVerifiedPair();
-      need8(again?.digest === pair.digest && fresh());
       observed = floor;
-      return Object.freeze({ manifest: Object.freeze({ ...m, actions: Object.freeze([...m.actions]) }), signature: e.signature, digest: floor.digest, pairDigest: pair.digest });
+      return Object.freeze({ manifest: Object.freeze({ ...m, actions: Object.freeze([...m.actions]) }), signature: e.signature, digest: floor.digest, pairDigest: pair.digest, pair });
     } catch {
       return null;
     }
@@ -2087,8 +2086,8 @@ function createProductReleaseRead({ key, termsSecret, clock = Date.now, token: t
     async readEnvelope(stp = false) {
       const h = await headers3(productReleaseReadAudience, productReleaseReadHeader), issuedAt = clock(), nonce = randomBytes2(32).toString("hex");
       const input = { version: stp ? stpReleaseReadVersion : productReleaseReadVersion, issuedAt, nonce }, body3 = Buffer.from(JSON.stringify({ ...input, mac: mac2((stp ? stpReleaseReadBytes : productReleaseReadBytes)(input)) }));
-      const x = await strictRead({ request, target: productReleaseReadAudience, method: "POST", headers: { ...h, "content-type": "application/json", "content-length": String(body3.length) }, body: body3, max: 8e3 });
-      need9(productExact(x, ["version", "issuedAt", "nonce", "envelope", "mac"]) && x.version === input.version && x.nonce === nonce && Number.isSafeInteger(x.issuedAt) && x.issuedAt >= issuedAt - 1e3 && x.issuedAt <= clock() + 1e3 && clock() - issuedAt <= 5e3 && equal2(x.mac, mac2((stp ? stpReleaseReplyBytes : productReleaseReplyBytes)(x))));
+      const x = await strictRead({ request, target: productReleaseReadAudience, method: "POST", headers: { ...h, "content-type": "application/json", "content-length": String(body3.length) }, body: body3, max: 8e3, timeout: 15e3 });
+      need9(productExact(x, ["version", "issuedAt", "nonce", "envelope", "mac"]) && x.version === input.version && x.nonce === nonce && Number.isSafeInteger(x.issuedAt) && x.issuedAt >= issuedAt - 1e3 && x.issuedAt <= clock() + 1e3 && clock() - issuedAt <= 15e3 && equal2(x.mac, mac2((stp ? stpReleaseReplyBytes : productReleaseReplyBytes)(x))));
       return x.envelope;
     },
     async terms() {
@@ -2554,15 +2553,20 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
       const s = await current(fields5(x, ids), opt);
       need11(s.sessionBinding === x.sessionBinding && stpModeAllows(s.capability, x.intent.action));
       const p = await parent.quote({ intent: x.intent }, opt);
-      need11(stpExact(p, ["quote", "scope", "scopeDigest", "ticket"]) && stpQuote(p.quote, x.intent));
-      const envelope = { kind: "stake-to-perk", quote: p.quote, ticket: p.ticket };
-      const verified = await fresh(p, { envelope }, opt);
-      return { ...p, display: verified.display };
+      need11(stpExact(p, ["quote", "scope", "scopeDigest", "ticket", "display"]) && stpQuote(p.quote, x.intent));
+      const after = await auth(p, opt);
+      need11(after.sessionBinding === s.sessionBinding);
+      checkStpBinding({ identity: { ...fields5(after, ids), sessionBinding: after.sessionBinding, release: after.capability.release }, scope: p.scope, scopeDigest: p.scopeDigest, quote: p.quote, ticket: p.ticket });
+      const d = p.display;
+      need11(stpExact(d, ["kind", "action", "network", "owner", "merchant", "merchantName", "hybrid", "shop", "tier", "principalLovelace", "activationMode", "activationLovelace", "feeLovelace", "refundLovelace", "expiresAtSlot", "access"]) && d.kind === "stake-to-perk" && d.action === p.quote.action && d.network === "preprod" && d.principalLovelace === p.quote.intent.principalLovelace && d.activationLovelace === p.quote.terms.activationLovelace && d.feeLovelace === p.quote.feeLovelace && d.expiresAtSlot === p.quote.refs.expiresAtSlot);
+      return p;
     },
     async challenge(x, opt) {
       need11(stpExact(x, ["scope", "scopeDigest", "displayDigest", "envelope"]) && stpHash(x.displayDigest));
-      await fresh(x, x, opt);
-      return parent.challenge({ scope: x.scope, scopeDigest: x.scopeDigest, displayDigest: x.displayDigest, ticket: x.envelope.ticket }, opt);
+      const s = await auth(x, opt), e = x.envelope;
+      need11(stpExact(e, ["kind", "quote", "ticket"]) && e.kind === "stake-to-perk" && stpQuote(e.quote, e.quote.intent));
+      checkStpBinding({ identity: { ...fields5(s, ids), sessionBinding: s.sessionBinding, release: s.capability.release }, scope: x.scope, scopeDigest: x.scopeDigest, quote: e.quote, ticket: e.ticket });
+      return parent.challenge({ scope: x.scope, scopeDigest: x.scopeDigest, displayDigest: x.displayDigest, ticket: e.ticket }, opt);
     },
     async reserve(x, opt) {
       need11(stpExact(x, ["scope", "scopeDigest", "consentDigest", "displayDigest", "challenge", "consentProof", "envelope"]) && stpHash(x.consentDigest) && stpHash(x.displayDigest) && typeof x.challenge === "string" && x.challenge.length <= 4096);
@@ -2579,7 +2583,6 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
     async prepare(x, opt) {
       need11(stpExact(x, ["scope", "scopeDigest", ...proofs, "signed", "witness"]));
       const r = await read(x, "pre-witness", opt);
-      await fresh(x, r, opt);
       await signed(x, r, opt);
       const d = fields5(x, proofs), journalDigest = D({ scopeDigest: x.scopeDigest, ...d });
       need11(await journal.transition(x.scopeDigest, "pre-witness", { phase: "prepared", ...d, journalDigest }));
@@ -2588,7 +2591,6 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
     async attempt(x, opt) {
       need11(stpExact(x, ["scope", "scopeDigest", ...proofs, "journalDigest"]));
       const r = await read(x, "prepared", opt);
-      await fresh(x, r, opt);
       need11(await journal.transition(x.scopeDigest, "prepared", { phase: "attempt-requested" }));
       const a = await parent.attempt({ ...x, ticket: r.envelope.ticket }, opt), d = fields5(x, [...proofs, "journalDigest"]);
       need11(same3(a, phase2(x, "attempted", d)));
@@ -2599,7 +2601,6 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
     async dispatch(x, opt = {}) {
       need11(stpExact(x, ["scope", "scopeDigest", ...proofs, "journalDigest", "signed", "witness"]));
       const r = await read(x, "attempted", opt);
-      await fresh(x, r, opt);
       await signed(x, r, opt);
       const { signed: bytes7, witness, ...args } = x, expected2 = phase2(x, "attempted", fields5(x, [...proofs, "journalDigest"])), check9 = { ...args, ticket: r.envelope.ticket };
       const guard = async () => {
@@ -2607,12 +2608,6 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
         need11(same3(await parent.attemptCheck(check9, opt), expected2));
         await auth(x, opt);
         need11(await journal.transition(x.scopeDigest, "attempted", { phase: "dispatch-started" }));
-        await auth(x, opt);
-        need11(same3(await parent.attemptCheck(check9, opt), expected2));
-        await fresh(x, r, opt);
-        await signed(x, r, opt);
-        await read(x, "dispatch-started", opt);
-        await auth(x, opt);
         opt.signal?.throwIfAborted();
       };
       const hash16 = await provider.submitExact({ signed: bytes7, hash: x.scope.txHash, expiresAtSlot: x.scope.expiresAtSlot, guard, signal: opt.signal });
@@ -2629,7 +2624,7 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
         const proof2 = await ledger.terminal({ owner: x.owner, query: x.query, receipt: r, proof: o.proof }, opt);
         need11(proof2?.owner === x.owner && proof2.txHash === r.txHash && proof2.status === r.status && stpHash(proof2.digest) && same3(await current(fields5(x, ids), opt, true), s) && await journal.settle({ owner: x.owner, query: x.query, proof: proof2 }));
       }
-      need11(same3(await current(fields5(x, ids), opt, true), s));
+      opt?.signal?.throwIfAborted();
       return r;
     }
   });
@@ -2647,7 +2642,8 @@ var check6 = (x) => {
 var bech3 = (x) => Cardano5.Address.fromBytes(x).toBech32();
 var integer4 = (x) => Number.isSafeInteger(x) && x >= 0;
 var reward = (x) => bech3("e0" + x);
-function createNativeStpReads({ fetcher = fetch, clock = Date.now } = {}) {
+function createNativeStpReads({ fetcher = fetch, clock = Date.now, productValiditySlots = 120 } = {}) {
+  check6(productValiditySlots === 120 || productValiditySlots === 240);
   async function koios(path, body3) {
     const r = await fetcher(base4 + path, { method: body3 ? "POST" : "GET", cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(1e4), ...body3 ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body3) } : {} });
     check6(r.ok);
@@ -2683,7 +2679,7 @@ function createNativeStpReads({ fetcher = fetch, clock = Date.now } = {}) {
       const [prior, ...rest] = await koios("epoch_info?_epoch_no=" + (head.epoch - 1));
       check6(!rest.length && prior?.epoch_no === head.epoch - 1 && integer4(prior.start_time) && integer4(prior.end_time) && prior.end_time - prior.start_time === 432e3);
       const start = prior.end_time, end = start + 432e3, quotedAt = Number(mark[7]) - 300, now = Math.floor(clock() / 1e3);
-      check6(integer4(quotedAt) && quotedAt <= now + 10 && now - quotedAt <= 120 && end - now >= 130);
+      check6(integer4(quotedAt) && quotedAt <= now + 10 && now - quotedAt <= productValiditySlots && now <= Number(mark[7]) && end - now >= 130);
       const q = new URLSearchParams({ _pool_bech32: a.delegated_pool, epoch_no: "lte." + (head.epoch - 2), order: "epoch_no.desc", limit: "6" }), rate = historicalPoolRate(await koios("pool_history?" + q), head.epoch);
       check6(rate);
       const fee = activationQuote({ lovelace: principalLovelace, annualRate: rate.annualRate, nowSeconds: quotedAt, epochStart: start, epochEnd: end, coinsPerUtxoSize: protocol.coinsPerUtxoSize });
@@ -2903,9 +2899,8 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
   if (!releases) return null;
   const current = async () => {
     if (env.DYAD_NATIVE_STP_PRODUCT_STATUS_ENABLED !== "1") return null;
-    const p = await pairs.read(), b = config(env, p, clock, true);
+    const r = await releases.read(), p = r?.pair, b = config(env, p, clock, true);
     if (!b || env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED !== "1" && (env.DYAD_NATIVE_PAY_PRODUCT_ENABLED !== "0" || p.manifest.writes || p.manifest.mode !== "off")) return null;
-    const r = await releases.read();
     if (!r || r.pairDigest !== p.digest || !r.manifest.status) return null;
     const on = env.DYAD_NATIVE_STP_PRODUCT_ENABLED === "1" && r.manifest.mode !== "off", mode = on ? r.manifest.mode : "off";
     return { ...b, pair: p, stpEntry: r, release: r.manifest.release, mode, capability: { version: stpVersion, release: r.manifest.release, mode } };
@@ -2920,8 +2915,16 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
     async merchantTerms(address, state2) {
       const c = await current();
       need13(c && c.mode !== "off" && stpAddress(address) && sha2(address) === c.ownerDigest && state2?.recoveryReady && state2?.passkeySessionVerified);
-      const t = await transport.terms(), fresh = await current();
-      need13(fresh && fresh.stpEntry.digest === c.stpEntry.digest && fresh.pair.digest === c.pair.digest);
+      const t = await transport.terms();
+      need13(!!config(env, c.pair, clock, true) && c.stpEntry.manifest.expiresAt > clock());
+      return t;
+    },
+    async tryMerchantTerms(address, state2) {
+      if (!state2?.recoveryReady || !state2?.passkeySessionVerified || !stpAddress(address) || sha2(address) !== env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST) return null;
+      const c = await current();
+      if (!c || c.mode === "off" || sha2(address) !== c.ownerDigest) return null;
+      const t = await transport.terms();
+      need13(!!config(env, c.pair, clock, true) && c.stpEntry.manifest.expiresAt > clock());
       return t;
     },
     async request(action, x, { session, address, signal }) {
@@ -2938,9 +2941,8 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
       const auth = async (a, read = reading) => {
         need13(a.owner === address && a.credentialId === id4.credentialId && a.verificationVersion === id4.verificationVersion && await (read ? readCurrent : writeCurrent)(session, actor));
         signal?.throwIfAborted();
-        const state2 = await current();
-        need13(state2 && state2.key === c.key && state2.release === c.release && state2.stpEntry.digest === c.stpEntry.digest && state2.pair.digest === c.pair.digest && (read || state2.mode === c.mode && state2.mode !== "off"));
-        return { ...actor, sessionId: session.sessionId, network: "preprod", sessionBinding: bind(state2), stageProductOnly: true, passkeyVerified: true, recoveryReady: !read, capability: state2.capability };
+        need13(!!config(env, c.pair, clock, true) && c.stpEntry.manifest.expiresAt > clock() && (read || c.mode !== "off"));
+        return { ...actor, sessionId: session.sessionId, network: "preprod", sessionBinding: bind(c), stageProductOnly: true, passkeyVerified: true, recoveryReady: !read, capability: c.capability };
       };
       if (action === "pending") {
         need13(stpExact(x, ["owner", "credentialId", "verificationVersion"]));
@@ -2959,11 +2961,15 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
         return productIdentityKeys.every((k) => identity(s)[k] === p[k]);
       } }, { clock });
       const sendPrivate = (phase3, p, opt) => send("stp-" + phase3, { ...p, ...requestIdentity }, opt);
-      const readTerms = async () => {
-        const before = await auth(actor, false), t = await transport.terms();
-        const after = await auth(actor, false);
-        need13(sameCapability(before, after));
-        return t;
+      let termsMemo = null;
+      const readTerms = () => {
+        if (!termsMemo) termsMemo = (async () => {
+          const before = await auth(actor, false), t = await transport.terms();
+          const after = await auth(actor, false);
+          need13(sameCapability(before, after));
+          return t;
+        })();
+        return termsMemo;
       };
       const sameCapability = (a, b) => productCanonical2(a.capability) === productCanonical2(b.capability) && a.sessionBinding === b.sessionBinding;
       if (action === "resolve") {
@@ -2980,7 +2986,7 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
           need13(r.ok);
           const rows = await r.json(), mark = rows[0]?.metadata?.["674"]?.msg, principal2 = stakeMarkerAmount(mark);
           need13(rows.length === 1 && principal2 && (i.principalLovelace === null || i.principalLovelace === principal2));
-          const reads = createNativeStpReads({ clock, fetcher }), v = await reads.positionLookup({ ...i.position, principalLovelace: principal2 }, address, await ledger.tip());
+          const reads = createNativeStpReads({ clock, fetcher, productValiditySlots: stpProductValiditySlots }), v = await reads.positionLookup({ ...i.position, principalLovelace: principal2 }, address, await ledger.tip());
           resolved = { ...i, principalLovelace: principal2, merchantAddress: v.merchantAddress };
         }
         need13(stpIntent(resolved) && sameCapability(s, await auth(actor, false)));
@@ -2996,10 +3002,16 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
         status: (p, o) => sendPrivate("status", p, o)
       }, ledger: {
         async verify({ scope, scopeDigest, envelope, markerAttested }, opt) {
-          const q = envelope.quote, reads = createNativeStpReads({ clock, fetcher: async (url, opts) => {
-            if (url === "/api/native-wallet/stp-terms") return Response.json(await readTerms());
+          const proofTerms = () => readTerms();
+          let genesisMemo = null;
+          const q = envelope.quote, reads = createNativeStpReads({ clock, productValiditySlots: stpProductValiditySlots, fetcher: async (url, opts) => {
+            if (url === "/api/native-wallet/stp-terms") return Response.json(await proofTerms());
             const u = new URL(url);
             need13(u.origin === "https://preprod.koios.rest" && u.pathname.startsWith("/api/v1/"));
+            if (url === "https://preprod.koios.rest/api/v1/genesis") {
+              if (!genesisMemo) genesisMemo = fetcher(url, opts);
+              return (await genesisMemo).clone();
+            }
             return fetcher(url, opts);
           } });
           const verifier = createStpProductVerifier({
@@ -3010,7 +3022,7 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
             positionLookup: reads.positionLookup,
             verifyMarker: async (_mark, owner4) => markerAttested === true && owner4 === address,
             termsLookup: async (i, mark) => {
-              const state2 = i.action === "exit" ? { shops: [] } : { shops: (await readTerms()).listings.map((s) => ({ id: s.id, name: s.name, address: s.stakeRecipientAddress, public: true, activationFee: s.activationFee, offers: s.offers })) };
+              const state2 = i.action === "exit" ? { shops: [] } : { shops: (await proofTerms()).listings.map((s) => ({ id: s.id, name: s.name, address: s.stakeRecipientAddress, public: true, activationFee: s.activationFee, offers: s.offers })) };
               return stpParentTerms({ state: state2, intent: i, owner: address, activationMode: i.action === "exit" ? "none" : i.activationFee ? mark[8] === "0" ? "waived" : "charged" : "disabled", activationLovelace: i.action === "exit" ? "0" : mark[8] });
             }
           });
@@ -4316,7 +4328,19 @@ function nativeHttp({ origin: origin2, clientId, clientSecret, store, oauthClien
         only(input, ["path", "body", "address", "credentialId", "verificationVersion"]);
         assertTicket(input);
         if (input.address !== address) throw Error("wrong-wallet");
-        const rows = await chainRead({ path: input.path, body: input.body, address, ...stpProduct && (await stpProduct.capability(address, recovery2)).nativeStpProductWriteEnabled === true ? { merchantTermsOverride: () => stpProduct.merchantTerms(address, recovery2) } : {} });
+        const rows = await chainRead({
+          path: input.path,
+          body: input.body,
+          address,
+          ...stpProduct ? {
+            merchantTermsOverride: async () => {
+              const stpTerms = typeof stpProduct.tryMerchantTerms === "function" ? await stpProduct.tryMerchantTerms(address, recovery2) : (await stpProduct.capability(address, recovery2)).nativeStpProductWriteEnabled === true ? await stpProduct.merchantTerms(address, recovery2) : null;
+              if (stpTerms) return stpTerms;
+              if (typeof merchantTerms !== "function") throw Error("native-chain-read-denied");
+              return merchantTerms();
+            }
+          } : {}
+        });
         const fresh = await store.getSession(bearer, origin2, now());
         assertSession(fresh, origin2, now());
         if (fresh.subject !== session.subject || fresh.sessionId !== session.sessionId || await store.getBinding(fresh.subject) !== address) throw Error("stale-chain-read");
