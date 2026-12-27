@@ -84,7 +84,8 @@ export function nativeRpc({getApi,lock,onPhase=()=>{},payProduct=()=>null,stpPro
    // expose arbitrary exception text, wallet identity, or provider payloads.
    const messages=[e?.message,e?.cause?.message],names=[e?.name,e?.cause?.name];
    const has=xs=>messages.some(m=>xs.includes(m));
-   const code=has(['native-chain-read-unavailable','unverified-preprod','wallet-preparation-ledger','koios-unavailable','koios-response','koios-tip'])?'chain-read-unavailable':
+   const currentIssue=messages.find(m=>["native-stp-current-precheck","native-stp-current-postcheck","native-stp-current-hidden","native-stp-current-aborted","native-stp-current-session","native-stp-current-binding","native-stp-current-owner","native-stp-current-capability"].includes(m));
+   const code=currentIssue?currentIssue.replace('native-stp-current-','wallet-current-'):has(['native-chain-read-unavailable','unverified-preprod','wallet-preparation-ledger','koios-unavailable','koios-response','koios-tip'])?'chain-read-unavailable':
     has(['native-stp-server-time-unavailable','native-stp-server-time-rollback'])?'wallet-clock-unavailable':
     has(['native-wallet-service-unavailable','native-stp-product-unavailable','native-pay-product-unavailable'])?'wallet-service-unavailable':
     names.some(n=>n==='TimeoutError')?'wallet-service-timeout':

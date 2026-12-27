@@ -77,7 +77,7 @@ export function getNativeWalletProvider({onDisconnect,rail}={}){
     if(Date.now()>=p.deadline)return abortConnection(c,'wallet-request-timeout');
     if(e.data.ok!==true){
      const code=e.data.code;
-     const reason=code==='chain-read-unavailable'?'wallet-chain-unavailable':['wallet-clock-unavailable','wallet-service-unavailable','wallet-service-denied','wallet-service-timeout'].includes(code)?code:'wallet-request-denied';
+     const reason=code==='chain-read-unavailable'?'wallet-chain-unavailable':['wallet-clock-unavailable','wallet-service-unavailable','wallet-service-denied','wallet-service-timeout','wallet-current-precheck','wallet-current-postcheck','wallet-current-hidden','wallet-current-aborted','wallet-current-session','wallet-current-binding','wallet-current-owner','wallet-current-capability'].includes(code)?code:'wallet-request-denied';
      return abortConnection(c,reason);
     }
     if(p.method==='executePayProduct'||p.method==='payProductStatus'){

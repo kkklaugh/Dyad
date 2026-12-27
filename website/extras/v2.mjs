@@ -18,6 +18,11 @@ import {displayWalletAddress} from '/wallet-address.mjs';
 import {getTier,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
+  nativeTxCurrentIdentity:['錢包身分資料核對未完成，原登入保留。請先確認訂閱狀態。','Wallet identity verification did not complete. Sign-in retained; check subscription status.'],
+  nativeTxCurrentCapability:['錢包交易權限核對未完成，原登入保留。請先確認訂閱狀態。','Wallet transaction capability verification did not complete. Sign-in retained; check subscription status.'],
+  nativeTxCurrentHidden:['錢包視窗未保持前景，原登入保留。請先確認訂閱狀態。','Wallet window was not in the foreground. Sign-in retained; check subscription status.'],
+  nativeTxCurrentAborted:['錢包確認已中斷，原登入保留。請先確認訂閱狀態。','Wallet verification was interrupted. Sign-in retained; check subscription status.'],
+  nativeTxCurrentBinding:['錢包連線資料核對失敗，原登入保留。請先確認訂閱狀態。','Wallet connection verification failed. Sign-in retained; check subscription status.'],
   nativeTxDenied:['錢包服務未允許本次請求，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service denied this request. Sign-in retained; check subscription status before sending again.'],
   nativeTxService:['錢包服務暫時無法使用，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service is unavailable. Sign-in retained; check subscription status before sending again.'],
   nativeTxTimeout:['錢包服務處理逾時，原登入保留。結果未確認，請先查詢訂閱狀態。','Wallet service timed out. Sign-in retained; check subscription status.'],
@@ -1296,7 +1301,7 @@ async function connect(providerId,options={}) {
    }
    if(restoredGeneration!==generation)return;
    portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';
-   const issues={'wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
+   const issues={'wallet-current-precheck':'nativeTxCurrentIdentity','wallet-current-postcheck':'nativeTxCurrentIdentity','wallet-current-session':'nativeTxCurrentIdentity','wallet-current-owner':'nativeTxCurrentIdentity','wallet-current-binding':'nativeTxCurrentBinding','wallet-current-capability':'nativeTxCurrentCapability','wallet-current-hidden':'nativeTxCurrentHidden','wallet-current-aborted':'nativeTxCurrentAborted','wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
    feedback=issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');render();walletUi.connected();void readPayPositions();void readPosition();
   })();
   return restorePromise;
