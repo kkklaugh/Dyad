@@ -1,8 +1,9 @@
 import {createStpReleaseReader,stpOperatorPin,validStpReleaseEnvelope,validStpReleaseFloor,stpReleaseFloor,nextStpReleaseFloor,stpReleaseReadVersion,stpReleaseReadBytes,stpReleaseReplyBytes} from '../../extras/v2.stp-product-release.mjs';
 // Source-only release admission using existing private catalog CAS.
-// Trust boundary: an authorized operator updates the signed envelope, never
-// this API. All normal writers preserve unknown catalog fields. This detects
+// Only operator-signed publication may update these records.
+// All normal writers preserve unknown catalog fields. This detects
 // races/replay, not a privileged wholesale rollback of BOTH catalog and floor.
+import {firstChargeOperatorPin,verifyFirstChargePermit,validFirstChargeState} from './native-pay-first-charge.mjs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {productParent,productPath,productMode,productTransportConfig,hash,exact,need,same,productJson} from './native-pay-product-rail.mjs';
 import {createManualSignerJwtVerifier} from './native-manual-owner-endpoint.mjs';
@@ -19,7 +20,8 @@ export function productReleaseRoute(url,method,env,pin=productReleaseOperatorPin
 const noBrowser=req=>![...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'));
 const headers={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const getMac=(key,bytes)=>createHmac('sha256',Buffer.from(key,'hex')).update(bytes).digest('hex');
-export function createProductReleaseParent({env,origin,store,operatorPublicKey=productReleaseOperatorPin,stpPublicKey=stpOperatorPin,clock=Date.now,fetcher=fetch}){
+export const productReleasePublicationVersion='dyad-native-pay-product-release-publish-v1';
+export function createProductReleaseParent({env,origin,store,operatorPublicKey=productReleaseOperatorPin,stpPublicKey=stpOperatorPin,firstChargePublicKey=firstChargeOperatorPin,clock=Date.now,fetcher=fetch}){
  if(!productReleaseStage(env,operatorPublicKey)||origin!==productParent||!store)return null;
  const reader=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,
   readEnvelope:async()=>{const c=await store.read();return c.state.nativePayProductRelease;},
@@ -69,9 +71,44 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
   if(!p||!await reader.assertActive(record,'status')||p.writes&&!record.manifest.writes||p.writes&&p.mode!==record.manifest.mode)return null;
   return {record,config:p,payAccess:true,check:permission=>reader.assertActive(record,permission)};
  }
+ async function publish(x){
+  // The signed exact envelope is the authority; never accept arbitrary catalog fields.
+  need(exact(x,['version','pair','stp','firstCharge'])&&x.version===productReleasePublicationVersion);
+  const c=await store.read({forWrite:true});need(c.version!=null&&validProductReleaseCatalog(c.state)&&validFirstChargeState(c.state));
+  const pairReader=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>x.pair,admitFloor:async()=>true});
+  const pair=await pairReader?.read();need(pair);
+  const config=productTransportConfig(env,'parent',pair.manifest);need(config);
+  const prior=c.state.nativePayProductRelease, oldFloor=c.state.nativePayProductReleaseFloor??null, next=productReleaseFloor(x.pair);
+  // An already published but unread revision cannot be displaced by a replay.
+  need(!prior||nextProductReleaseFloor(productReleaseFloor(prior),next));
+  const floor=nextProductReleaseFloor(oldFloor,next);need(floor);
+  const state={...c.state,nativePayProductRelease:x.pair,nativePayProductReleaseFloor:floor};
+  let adjunctReader,adjunct;
+  if(x.stp!==null){
+   adjunctReader=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:pairReader.read,readEnvelope:async()=>x.stp,admitFloor:async()=>true});
+   adjunct=await adjunctReader?.read();need(adjunct&&adjunct.pairDigest===pair.digest);
+   const priorStp=c.state.nativeStpProductRelease, nextStp=stpReleaseFloor(x.stp);
+   need(!priorStp||nextStpReleaseFloor(stpReleaseFloor(priorStp),nextStp));
+   const f=nextStpReleaseFloor(c.state.nativeStpProductReleaseFloor??null,nextStp);need(f);
+   state.nativeStpProductRelease=x.stp;state.nativeStpProductReleaseFloor=f;
+  }
+  const permitContext={release:pair.manifest.release,ownerDigest:config.ownerDigest,namespace:config.namespace,parentDeploymentId:pair.manifest.parentDeploymentId,parentCommitSha:pair.manifest.parentCommitSha,mode:pair.manifest.mode,status:pair.manifest.status,writes:pair.manifest.writes};
+  if(x.firstCharge!==null){
+   need(verifyFirstChargePermit(x.firstCharge,permitContext,firstChargePublicKey,clock()));
+   need(!c.state.nativePayFirstChargePermit||same(c.state.nativePayFirstChargePermit,x.firstCharge));
+   state.nativePayFirstChargePermit=x.firstCharge;
+  }
+  need(validProductReleaseCatalog(state)&&validFirstChargeState(state)&&Buffer.byteLength(JSON.stringify(state))<=196608);
+  need(await pairReader.assertRecord(pair)&&(!adjunct||(await adjunctReader.read())?.digest===adjunct.digest)&&(!x.firstCharge||verifyFirstChargePermit(x.firstCharge,permitContext,firstChargePublicKey,clock())));
+  if(!same(state,c.state))need(await store.write(c.version,state)===true);
+  const fresh=await store.read();need(same(fresh.state.nativePayProductRelease,x.pair)&&same(fresh.state.nativePayProductReleaseFloor,floor)&&(!x.stp||same(fresh.state.nativeStpProductRelease,x.stp)&&same(fresh.state.nativeStpProductReleaseFloor,state.nativeStpProductReleaseFloor))&&(!x.firstCharge||same(fresh.state.nativePayFirstChargePermit,x.firstCharge)));
+  return Response.json({published:true,revision:floor.revision},{headers});
+ }
  async function release(req){
   try{
    const u=new URL(req.url);need(u.origin===productParent&&u.pathname===productReleasePath&&!u.search&&req.method==='POST'&&noBrowser(req));
+   const x=await productJson(req,16384);
+   if(x?.version===productReleasePublicationVersion){need(!req.headers.has(productReleaseReadHeader));return await publish(x);}
    const identityOnly=stpOnly(),pairReader=identityOnly?identityReader:reader;
    need(identityOnly||env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED==='1');
    const record=await pairReader.read();need(record);
@@ -79,7 +116,7 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
    const config=productTransportConfig(env,'parent',record.manifest);need(config);
    const verifyJwt=createManualSignerJwtVerifier({pin:{...config.pin,audience:productReleaseReadAudience},fetcher,now:clock,audience:productReleaseReadAudience});
    const still=await verifyJwt?.(req.headers.get(productReleaseReadHeader));need(typeof still==='function');
-   const x=await productJson(req,1024);const stp=x?.version===stpReleaseReadVersion;need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=5000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
+   const stp=x?.version===stpReleaseReadVersion;need(exact(x,['version','issuedAt','nonce','mac'])&&(stp||x.version===productReleaseReadVersion)&&Number.isSafeInteger(x.issuedAt)&&x.issuedAt<=clock()+1000&&clock()-x.issuedAt<=5000&&hash(x.nonce)&&hash(x.mac)&&timingSafeEqual(Buffer.from(x.mac,'hex'),Buffer.from(getMac(config.key,(stp?stpReleaseReadBytes:productReleaseReadBytes)(x)),'hex')));
    need(still()&&await pairReader.assertRecord(record)&&clock()-x.issuedAt<=5000);
    const target=stp?await stpReader?.read():record;need(target&&(!stp||target.pairDigest===record.digest)&&still()&&clock()-x.issuedAt<=5000);
    const reply={version:x.version,issuedAt:clock(),nonce:x.nonce,envelope:{manifest:target.manifest,signature:target.signature}};

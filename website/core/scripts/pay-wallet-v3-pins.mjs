@@ -26,7 +26,11 @@ export function requirePreviewRowPolicy(row,terms,active=reviewedPreviewPayWalle
  if(row?.policy!==undefined&&row.policy!==terms?.policy)throw Error('wallet-history-policy');
 }
 export const reviewedPublicPayWalletPin=null;
-export const reviewedPublicFinitePayWalletPin=null; // reviewed fresh public keeper triplet only; no env-only enable
+export const reviewedPublicFinitePayWalletPin=Object.freeze({
+ keeperPayment:'b2ceca8d6f5ca7557339a3ba8fba7a9bee46256d248858440b4f34ef',
+ policy:'28cf130a0fb4039d13f3de7cfbea9831cf2647e49fb90d11f9007a8b',
+ scriptAddress:'addr_test1wq5v7yc2p76q88gn7008e7l2nqcu7fj8uj0mjrg3lyq84zc69qmq0'
+}); // reviewed fresh public keeper triplet only; no env-only enable
 export function validReviewedPublicFinitePayWalletPin(pin){
  return !!pin&&hex56(pin.keeperPayment)&&hex56(pin.policy)&&/^addr_test1w[02-9ac-hj-np-z]{52}$/.test(pin.scriptAddress??'')&&
  ![originalPreviewPayWalletPin.keeperPayment,reviewedPreviewPayWalletPin.keeperPayment,existingPublicV2KeeperPayment].includes(pin.keeperPayment)&&

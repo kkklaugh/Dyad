@@ -4,7 +4,7 @@ import {createHash,createPublicKey,verify} from 'node:crypto';
 import {shapeProductRelease,productReleaseSelf,productReleasePath,productReleaseReadAudience,productReleaseReadHeader} from './v2.pay-product-release.mjs';
 import {stpCanonical,stpHash,stpExact,stpActions} from './v2.stp-product-wire.mjs';
 export const stpReleaseProtocol='dyad-native-stp-product-release-v1';
-export const stpOperatorPin=null;
+export const stpOperatorPin='b927832f52889dd48025db5bbe03016ef4064da8712cacea09a6464c4c0be2bf';
 const fields=['protocol','release','pair','revision','issuedAt','expiresAt','network','kind','actions','status','mode'];
 const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
 const digest=x=>createHash('sha256').update(stpCanonical(x)).digest('hex');

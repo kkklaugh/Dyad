@@ -983,11 +983,19 @@ body.v2-shell .autopay-actions button{font-size:.74rem;white-space:normal;text-a
 /* Mobile-only compact chrome. Keep desktop wrapper layout transparent. */
 .merchant-tab-toolbar{display:contents}
 @media(max-width:760px){
+  /* The iOS-style floating rail is 56px tall above the device's bottom
+     safe area. Share its actual clearance between content and scroll focus. */
+  html:has(body.v2-shell){
+    --v2-tab-rail-height:56px;
+    --v2-tab-rail-bottom:max(4px,env(safe-area-inset-bottom,0px));
+    --v2-tab-rail-clearance:calc(var(--v2-tab-rail-bottom) + var(--v2-tab-rail-height) + 12px);
+    scroll-padding-bottom:var(--v2-tab-rail-clearance)
+  }
   body.v2-shell{
-    --mobile-nav-height:58px;
+    --mobile-nav-height:var(--v2-tab-rail-height);
     --mobile-nav-gap:8px;
-    --mobile-nav-bottom:max(4px,var(--mobile-safe-bottom));
-    --mobile-chrome-clearance:calc(var(--mobile-nav-bottom) + var(--mobile-nav-height) + 12px);
+    --mobile-nav-bottom:var(--v2-tab-rail-bottom);
+    --mobile-chrome-clearance:var(--v2-tab-rail-clearance);
   }
   body.v2-shell .intro .v2-title-row{gap:10px}
   body.v2-shell .intro .v2-title-row h1{min-width:0;font-size:clamp(1.52rem,6vw,1.85rem)}
@@ -997,27 +1005,31 @@ body.v2-shell .autopay-actions button{font-size:.74rem;white-space:normal;text-a
   body.v2-shell #merchant-workspace .merchant-tab-toolbar .merchant-tabs{margin:0;min-width:0;flex-shrink:1}
   body.v2-shell #merchant-workspace .merchant-tabs button{padding-inline:10px;min-height:38px;font-size:clamp(.75rem,3.3vw,.9rem)}
   body.v2-shell .shell-nav,body.v2-shell .shell-nav.is-open{
-    inset:auto 12px var(--mobile-nav-bottom);padding:4px;border-radius:999px;min-height:var(--mobile-nav-height);
+    inset:auto max(18px,env(safe-area-inset-right,0px)) var(--mobile-nav-bottom) max(18px,env(safe-area-inset-left,0px));
+    padding:4px;border-radius:999px;min-height:var(--mobile-nav-height);
     background:#fdfefb;box-shadow:0 4px 20px #153d2f20
   }
   body.v2-shell .shell-nav .shell-links{gap:2px;align-items:center}
   body.v2-shell .shell-nav .shell-links a{
-    min-width:44px;min-height:48px;border-radius:999px;padding:4px 2px;gap:2px;font-size:10px
+    min-width:44px;min-height:48px;border-radius:999px;padding:3px 1px;gap:3px;font-size:10.5px;line-height:1.15
   }
-  body.v2-shell .shell-nav .shell-links a svg{width:21px;height:21px}
+  body.v2-shell .shell-nav .shell-links a svg{width:24px;height:24px;flex:0 0 24px}
   body.v2-shell>main.shell-main{padding-bottom:var(--mobile-chrome-clearance)}
   body.v2-shell:has(.v2-status-island:not([hidden]))>main.shell-main{padding-bottom:calc(var(--mobile-chrome-clearance) + 115px)}
-  html:has(body.v2-shell){scroll-padding-bottom:calc(max(4px,env(safe-area-inset-bottom,0px)) + 70px)}
-  html:has(body.v2-shell .v2-status-island:not([hidden])){scroll-padding-bottom:calc(max(4px,env(safe-area-inset-bottom,0px)) + 185px)}
+  html:has(body.v2-shell .v2-status-island:not([hidden])){scroll-padding-bottom:calc(var(--v2-tab-rail-clearance) + 115px)}
   body.v2-shell .v2-status-island{bottom:calc(var(--mobile-nav-bottom) + var(--mobile-nav-height) + 16px)}
   body.v2-shell.mobile-keyboard-open .shell-nav{display:none!important}
   body.v2-shell.mobile-keyboard-open>main.shell-main{padding-bottom:12px}
   body.v2-shell.mobile-keyboard-open .v2-status-island{bottom:calc(var(--mobile-keyboard-offset,0px) + 16px)}
   body.v2-shell.mobile-keyboard-open:has(.v2-status-island:not([hidden]))>main.shell-main{padding-bottom:115px}
+  html:has(body.v2-shell.mobile-keyboard-open){scroll-padding-bottom:12px}
+  html:has(body.v2-shell.mobile-keyboard-open .v2-status-island:not([hidden])){scroll-padding-bottom:115px}
 }
 @media(max-width:360px){
-  body.v2-shell .shell-nav,body.v2-shell .shell-nav.is-open{inset-inline:8px}
-  body.v2-shell .shell-nav .shell-links a{font-size:9px}
+  body.v2-shell .shell-nav,body.v2-shell .shell-nav.is-open{
+    inset-inline:max(10px,env(safe-area-inset-left,0px)) max(10px,env(safe-area-inset-right,0px))
+  }
+  body.v2-shell .shell-nav .shell-links a{font-size:10px}
 }
 
 /* Contextual mobile header and a single, explicit Settings return to landing. */
@@ -1065,8 +1077,8 @@ body.v2-shell .autopay-actions button{font-size:.74rem;white-space:normal;text-a
   body.v2-shell .mobile-home-return>span{font-size:1.5rem;line-height:1}
   body.v2-shell .shell-nav .shell-links a[data-view=technology]>svg{display:none}
   body.v2-shell .shell-nav .shell-links a>span.mobile-dyad-logo{
-    display:inline-flex;position:relative;width:22px;height:22px;overflow:visible;clip-path:none;
-    flex:0 0 22px;margin:0;gap:0;pointer-events:none
+    display:inline-flex;position:relative;width:24px;height:24px;overflow:visible;clip-path:none;
+    flex:0 0 24px;margin:0;gap:0;pointer-events:none
   }
   body.v2-shell .mobile-dyad-logo>i{width:50%;height:100%;display:block;transform-origin:center}
   body.v2-shell .mobile-dyad-logo>i:first-child{border-radius:100% 0 0 100%/50% 0 0 50%;background:#d4edb7}
@@ -1190,6 +1202,99 @@ body.v2-shell[data-v2-input=pointer] :is(button,a[href],summary,[role=tab],#wall
 .v2-shell .legacy-google-wallet{margin-top:10px;background:#e9eeea;color:#38574a}
 .v2-shell .legacy-google-wallet .wallet-choice-meta{white-space:normal;text-align:right}
 .v2-shell #wallet-utxos-note{margin:6px 0 4px}
+
+/* Match the native wallet's platform typography without loading a web font.
+   Keep all V2 font sizes, spacing, data typography and component layouts. */
+body.v2-shell{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif
+}
+html:lang(zh) body.v2-shell{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Microsoft JhengHei","Noto Sans CJK TC",system-ui,sans-serif
+}
+html:lang(en) body.v2-shell{-webkit-font-smoothing:antialiased}
+body.v2-shell :is(button,input,textarea,select){font-family:inherit}
+
+/* The signer pairs its system font with compact, confident English headings.
+   Adapt its optical tracking to V2's smaller navigation/title sizes only;
+   don't track Chinese characters, merchant names, form values or addresses. */
+html:lang(en) body.v2-shell #shell-title{font-weight:760;letter-spacing:-.055em}
+html:lang(en) body.v2-shell :is(.directory-heading h2,.portal-panel h2,.wallet-dialog-heading h2,.pay-authorize-dialog h2,.v2-status-dialog h2,#review-heading,#settings-view h2){font-weight:740;letter-spacing:-.038em}
+html:lang(en) body.v2-shell :is(.mode-intro h3,.shell-setting h3,.events-head h3){font-weight:740;letter-spacing:-.025em}
+@media(max-width:760px){
+  html:lang(en) body.v2-shell #shell-title{letter-spacing:-.038em}
+}
+
+/* Dyad editorial brand showcase, scoped only to the existing Technology view. */
+body.v2-shell #technology-view.dyad-brand-view{display:grid;grid-template-rows:auto auto auto auto;align-content:start;gap:14px;overflow:auto;min-width:0;padding-bottom:12px;scrollbar-width:thin}
+body.v2-shell #technology-view.dyad-brand-view[hidden]{display:none!important}
+.dyad-brand-view .dyad-brand-hero{background:#153d2f;color:#f4f8f0;border-radius:28px;min-width:0;display:grid;grid-template-columns:minmax(0,1.03fr) minmax(0,1fr);overflow:hidden;min-height:246px}
+.dyad-brand-intro{padding:clamp(22px,3.8vw,47px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;min-width:0}
+.dyad-brand-kicker{font-size:.72rem;font-weight:700;letter-spacing:.08em;margin:0 0 11px;color:#83bba4}
+.dyad-brand-intro h2{font-size:clamp(2.2rem,4vw,4.1rem);font-weight:730;letter-spacing:-.068em;line-height:1.08;color:#f4f8f0;margin:0 0 16px}
+:lang(zh) .dyad-brand-intro h2{letter-spacing:-.045em;font-size:clamp(1.9rem,3.4vw,3.35rem)}
+.dyad-brand-intro p:not(.dyad-brand-kicker){font-size:clamp(.9rem,1.25vw,1.06rem);line-height:1.55;color:#dce9d6;margin:0;max-width:34ch}
+.dyad-brand-pill{display:flex;align-items:center;gap:8px;margin-top:20px;border-radius:999px;padding:8px 11px;background:#255342;color:#d4edb7;font-size:.72rem;font-weight:650;line-height:1.35}
+.dyad-brand-pill>span:first-child{width:6px;height:6px;border-radius:50%;background:#83bba4;flex:none}
+.dyad-brand-scene{--brand-left:#d4edb7;--brand-right:#83bba4;--brand-scene-bg:#1b4939;position:relative;min-width:0;min-height:246px;background:var(--brand-scene-bg);margin:8px;border-radius:22px;display:grid;place-items:center;isolation:isolate;overflow:hidden;transition:background .35s}
+.dyad-brand-scene[data-brand-palette=wallet]{--brand-left:#a6cc87;--brand-right:#69a891;--brand-scene-bg:#173f31}
+.dyad-brand-scene[data-brand-palette=inverse]{--brand-left:#153d2f;--brand-right:#69a891;--brand-scene-bg:#dce9d6;color:#153d2f}
+.dyad-brand-grid{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:.18;color:#83bba4}
+.dyad-brand-grid::before,.dyad-brand-grid::after{content:"";position:absolute;background:currentColor}
+.dyad-brand-grid::before{height:1px;width:100%}.dyad-brand-grid::after{width:1px;height:100%}
+.dyad-brand-grid>span{grid-area:1/1;border:1px solid currentColor;border-radius:50%;width:min(74%,240px);aspect-ratio:1}
+.dyad-brand-grid>span:nth-child(2){width:min(90%,295px);opacity:.55}.dyad-brand-grid>span:nth-child(3){border-style:dashed;width:min(47%,150px)}
+.dyad-brand-orbit{width:clamp(114px,15vw,177px);aspect-ratio:1;display:grid;place-items:center;position:relative}
+.dyad-brand-symbol{display:grid;grid-template-columns:repeat(2,1fr);width:100%;height:100%;transform-origin:center}
+.dyad-brand-symbol i{display:block;width:100%;height:100%;transition:background .35s;transform-origin:center}
+.dyad-brand-symbol i:first-child{background:var(--brand-left);border-radius:100% 0 0 100%/50% 0 0 50%}
+.dyad-brand-symbol i:last-child{background:var(--brand-right);border-radius:0 100% 100% 0/0 50% 50% 0}
+.dyad-brand-scene-meta{position:absolute;inset:auto 16px 13px;display:flex;justify-content:space-between;align-items:center;font-size:.7rem;font-weight:650;letter-spacing:.06em;opacity:.82}
+.dyad-brand-scene[data-brand-motion=split] .dyad-brand-symbol i:first-child{animation:brand-split-left .65s cubic-bezier(.2,.72,.24,1) both}
+.dyad-brand-scene[data-brand-motion=split] .dyad-brand-symbol i:last-child{animation:brand-split-right .65s cubic-bezier(.2,.72,.24,1) both}
+.dyad-brand-scene[data-brand-motion=rejoin] .dyad-brand-symbol i:first-child{animation:brand-split-left .65s cubic-bezier(.2,.72,.24,1) reverse both}
+.dyad-brand-scene[data-brand-motion=rejoin] .dyad-brand-symbol i:last-child{animation:brand-split-right .65s cubic-bezier(.2,.72,.24,1) reverse both}
+.dyad-brand-scene[data-brand-motion=spin] .dyad-brand-symbol{animation:brand-spin 1.35s cubic-bezier(.42,0,.58,1) 2}
+@keyframes brand-split-left{to{transform:translateX(-21%)}}
+@keyframes brand-split-right{to{transform:translateX(21%)}}
+@keyframes brand-spin{to{transform:rotate(360deg)}}
+.dyad-brand-view .dyad-brand-lab{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1fr);align-items:center;gap:20px;background:#f3f7ec;padding:20px 24px;border-radius:24px}
+.dyad-brand-lab .dyad-brand-kicker{color:#55765e;display:block;margin:0 0 5px}
+.dyad-brand-lab-heading h3,.dyad-brand-story h3{margin:0 0 5px;font-size:1.12rem;line-height:1.3;color:#153d2f}
+.dyad-brand-lab-heading p,.dyad-brand-story p{font-size:.81rem;line-height:1.5;color:#587065;margin:0}
+.dyad-brand-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:16px}
+.dyad-brand-control-group{min-width:0;display:grid;gap:7px;align-content:start}
+.dyad-brand-control-group>strong{font-size:.73rem;color:#587065}
+.dyad-brand-swatches,.dyad-brand-motion{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.dyad-brand-motion{grid-template-columns:repeat(4,minmax(0,1fr));background:#e0e9db;border-radius:16px;padding:3px}
+body.v2-shell #technology-view .dyad-brand-controls button{min-width:0;min-height:44px;padding:6px 4px;border:0;border-radius:13px;font-size:.7rem;color:#315b47;background:transparent;box-shadow:none;white-space:normal;line-height:1.2;transition:background .25s,color .25s,transform .2s;text-align:center}
+body.v2-shell .dyad-brand-view .dyad-brand-controls button:active{transform:scale(.97)}
+body.v2-shell .dyad-brand-view .dyad-brand-controls button[aria-pressed=true]{background:#153d2f;color:#f4f8f0}
+body.v2-shell .dyad-brand-view .dyad-brand-controls button:focus-visible{outline:2px solid #4d9675;outline-offset:2px}
+.dyad-brand-swatches button{display:grid;justify-items:center;align-content:center;gap:4px}
+.dyad-brand-swatch{display:flex;width:23px;height:23px;flex:none;--brand-left:#d4edb7;--brand-right:#83bba4}
+.dyad-brand-swatch i{width:50%;height:100%}.dyad-brand-swatch i:first-child{background:var(--brand-left);border-radius:100% 0 0 100%/50% 0 0 50%}.dyad-brand-swatch i:last-child{background:var(--brand-right);border-radius:0 100% 100% 0/0 50% 50% 0}
+.dyad-brand-swatch-wallet{--brand-left:#a6cc87;--brand-right:#69a891}.dyad-brand-swatch-inverse{--brand-left:#153d2f;--brand-right:#69a891}
+.dyad-brand-story{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.dyad-brand-story article{background:#f3f7ec;border-radius:21px;padding:18px 20px;min-width:0}
+.dyad-brand-story-no{display:block;font-size:.7rem;letter-spacing:.12em;color:#527563;font-weight:700;margin-bottom:8px}
+.dyad-brand-technical{padding:12px 18px;background:#e0e9db;border-radius:19px;color:#153d2f;margin:0}
+.dyad-brand-technical summary{font-weight:650;font-size:.86rem;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px}
+.dyad-brand-technical summary::before{content:"+";font-size:1.2rem}.dyad-brand-technical[open] summary::before{content:"−"}
+.dyad-brand-technical .tech-cards{padding:10px 0}.dyad-brand-technical article h3{font-size:.92rem;margin:0 0 4px}.dyad-brand-technical article p{font-size:.8rem;line-height:1.5;margin:0}
+@media(max-width:850px){.dyad-brand-view .dyad-brand-lab{grid-template-columns:1fr;gap:12px;padding:17px}.dyad-brand-controls{gap:10px}}
+@media(max-width:680px){.dyad-brand-view .dyad-brand-hero{grid-template-columns:1fr;min-height:0;border-radius:22px}.dyad-brand-intro{padding:23px 20px 14px}.dyad-brand-intro h2{font-size:2.2rem;line-height:1.09;margin-bottom:9px}.dyad-brand-pill{margin-top:12px}.dyad-brand-scene{min-height:183px;margin:6px;border-radius:17px}.dyad-brand-orbit{width:115px}.dyad-brand-story{grid-template-columns:1fr;gap:8px}.dyad-brand-story article{padding:15px 17px}.dyad-brand-story-no{margin-bottom:4px}}
+@media(max-width:360px){.dyad-brand-controls{grid-template-columns:1fr}.dyad-brand-scene{min-height:165px}.dyad-brand-intro h2{font-size:1.9rem}body.v2-shell #technology-view .dyad-brand-swatches button{min-height:46px}}
+@media(prefers-reduced-motion:reduce){.dyad-brand-scene,.dyad-brand-symbol,.dyad-brand-symbol i,.dyad-brand-view .dyad-brand-controls button{animation:none!important;transition:none!important}.dyad-brand-scene[data-brand-motion=split] .dyad-brand-symbol i:first-child{transform:translateX(-21%)}.dyad-brand-scene[data-brand-motion=split] .dyad-brand-symbol i:last-child{transform:translateX(21%)}}
+@media(max-width:480px){.dyad-brand-controls{grid-template-columns:1fr}body.v2-shell #technology-view .dyad-brand-swatches button{min-height:46px}}
+body.v2-shell #technology-view.dyad-brand-view{grid-template-rows:min-content min-content min-content min-content}
+.dyad-brand-view .dyad-brand-hero{min-height:320px}
+.dyad-brand-scene{min-height:260px}
+body.v2-shell #technology-view .dyad-brand-control-group>strong{background:none;box-shadow:none;padding:0;border-radius:0;color:#587065}
+body.v2-shell #technology-view .dyad-brand-controls button:not([aria-pressed=true]){background:transparent;color:#315b47}
+body.v2-shell #technology-view .dyad-brand-controls button[aria-pressed=true]{background:#153d2f;color:#f4f8f0}
+.dyad-brand-technical:not([open])>:not(summary){display:none!important}
+@media(max-width:680px){.dyad-brand-view .dyad-brand-hero{min-height:0}.dyad-brand-scene{min-height:183px}}
+@media(max-width:350px){.dyad-brand-scene{min-height:165px}}
 /* Pay Smart Wallet feature-gated UI; no changes to legacy V2 cards. */
 .v3-wallet-card{background:#d4e8d2;color:#173e30;padding:18px;border-radius:24px;margin-bottom:12px;min-width:0}
 .v3-wallet-heading,.v3-wallet-mandate-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.v3-wallet-heading h4,.v3-wallet-heading h2,.v3-wallet-mandate-head h5{margin:0;font-weight:700;font-size:1rem}.v3-wallet-heading h2{font-size:1.2rem}

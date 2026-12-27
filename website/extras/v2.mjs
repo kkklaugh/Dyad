@@ -105,7 +105,25 @@ const copy = {
   eventVerified:['已核對會員資格','Membership verified'],eventWaiting:['等待快照／鏈上核對','Awaiting snapshot / verification'],eventUnconfirmed:['交易待確認','Awaiting confirmation'],eventInactive:['目前未符合資格','Currently ineligible'],eventWindow:['預估本期收益計算截止','Estimated end of reward window'],eventEstimate:['預估','Estimate'],
 
   navCatalog:['商家總覽','Marketplace'],
-  navTechnology:['技術介紹','Technology'],
+  navTechnology:['Dyad','Dyad'],
+  brandUniverse:['品牌設計','Brand design'],
+  brandLogoAlt:['Dyad 雙半圓標誌','Dyad two-half logo'],
+  brandTitleOne:['兩個半圓。','Two halves.'],
+  brandTitleTwo:['一個完整的 Dyad。','One Dyad.'],
+  brandIntro:['在獨立與連結之間，找出新的訂閱方式。','A new way to subscribe, built on independence and connection.'],
+  brandSignature:['雙憑證 · 一個連結','Two credentials · One connection'],
+  brandLab:['設計實驗室','Identity lab'],
+  brandIdentity:['讓識別動起來','Identity in motion'],
+  brandLabNote:['切換品牌配色，體驗兩半分離、重合與旋轉。','Explore our palette and bring the two halves into motion.'],
+  brandPalette:['色彩','Palette'],brandPalettePrimary:['經典','Signature'],brandPaletteWallet:['錢包','Wallet'],brandPaletteInverse:['深綠','Forest'],
+  brandMotion:['動態','Motion'],brandStill:['靜止','Still'],brandSplit:['拆分','Split'],brandRejoin:['重合','Rejoin'],brandSpin:['旋轉','Spin'],
+  brandGeometry:['幾何的平衡','Geometry in balance'],
+  brandGeometryBody:['相同的半圓比例，以中心為軸，形成一個完整圖形。','Two equal semicircles share a central axis, forming one complete mark.'],
+  brandSeparation:['獨立，也能連結','Independent, yet connected'],
+  brandRhythm:['有意義的動態','Motion with purpose'],
+  brandRhythmBody:['拆分象徵權利可以分離；重合象徵彼此連結。旋轉則延續 Dyad 處理中的等待動畫。','Separation expresses distinct rights. Reunion expresses connection. Rotation continues Dyad’s waiting animation.'],
+  brandTechnology:['探索 Dyad 的技術原理','Explore the technology behind Dyad'],
+
   navSettings:['設定','Settings'],
   menu:['選單','Menu'],
   settingLanguage:['顯示語言','Display language'],
@@ -635,6 +653,7 @@ function render() {
   document.documentElement.lang = language ? 'en' : 'zh-Hant';
   document.title='Dyad';
   document.querySelectorAll('[data-text]').forEach(el=>{el.textContent=t(el.dataset.text);});
+  document.querySelector('.dyad-brand-scene')?.setAttribute('aria-label',t('brandLogoAlt'));
   document.querySelectorAll('[data-back]').forEach(el=>{el.setAttribute('aria-label',t(el.dataset.back));el.title=t(el.dataset.back);});
   $('language').textContent=language?'中文':'EN';
   $('language').setAttribute('aria-label',language?'繁體中文':'English');
@@ -1900,6 +1919,22 @@ function pullAction(){
   return {key:`${view}:${id}:${detail}:${generation}`,
     canRun:!reading&&!control.disabled&&!busy&&(view==='settings'||receiptState!=='awaiting')&&!quote&&!portfolioAuthorizing&&foregroundJobs.size===0,
     run};
+}
+// Brand showcase state: presentation only. No wallet, API or navigation actions.
+const brandScene=document.querySelector('.dyad-brand-scene');
+if(brandScene){
+ for(const button of document.querySelectorAll('[data-brand-colour]'))button.addEventListener('click',()=>{
+  const palette=button.dataset.brandColour;
+  if(!['signature','wallet','inverse'].includes(palette))return;
+  brandScene.dataset.brandPalette=palette;
+  for(const other of document.querySelectorAll('[data-brand-colour]'))other.setAttribute('aria-pressed',String(other===button));
+ });
+ for(const button of document.querySelectorAll('[data-brand-mode]'))button.addEventListener('click',()=>{
+  const mode=button.dataset.brandMode;
+  if(!['still','split','rejoin','spin'].includes(mode))return;
+  brandScene.dataset.brandMotion='still';void brandScene.offsetWidth;brandScene.dataset.brandMotion=mode;
+  for(const other of document.querySelectorAll('[data-brand-mode]'))other.setAttribute('aria-pressed',String(other===button));
+ });
 }
 for(const a of document.querySelectorAll('[data-view]'))a.addEventListener('click',event=>{
   if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;

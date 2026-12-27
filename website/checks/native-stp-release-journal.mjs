@@ -11,7 +11,7 @@ const base={protocol:stpReleaseProtocol,release:h('f'),pair:stpPair(pair),revisi
 const signed=manifest=>({manifest,signature:sign(null,stpReleaseBytes(manifest),kp.privateKey).toString('hex')});
 let floor=null,e=signed(base),p={manifest:pair,digest:h('1')};
 const opts={role:'parent',env,origin:productParent,readVerifiedPair:async()=>p,readEnvelope:async()=>e,admitFloor:async n=>{const b=nextStpReleaseFloor(floor,n);if(!b)return false;floor=b;return true;},clock:()=>now};
-assert.equal(createStpReleaseReader(opts),null);
+const untrusted=createStpReleaseReader(opts);assert(!untrusted||await untrusted.read()===null); // actual operator pin denies this synthetic signature
 const reader=createStpReleaseReader({...opts,operatorPublicKey:pub});
 let r=await reader.read();assert(r);assert(await reader.assert(r,'join'));assert(await reader.assert(r,'exit'));assert.equal(await reader.assert(r,'open'),false);
 e={manifest:{...base,mode:'recovery'},signature:e.signature};assert.equal(await reader.read(),null);

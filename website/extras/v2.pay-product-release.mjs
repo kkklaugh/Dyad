@@ -2,7 +2,7 @@
 // The default null pin forbids activation independently of all environment flags.
 import {createHash,createPublicKey,verify} from 'node:crypto';
 import {productCanonical,productParent,productSigner,productAudience} from './v2.pay-product-transport.mjs';
-export const productReleaseOperatorPin=null;
+export const productReleaseOperatorPin='86cc354aae96defd781f6821a1110ddc005d0022af559e538b57e0b451335afa';
 export const productReleaseProtocol='dyad-native-pay-product-release-v1';
 export const productReleasePath='/api/v2/evergreen/native-pay-product-release';
 const fields=['protocol','revision','issuedAt','expiresAt','release','network','ownerId','ownerSlug','parentProjectId','parentDeploymentId','parentCommitSha','parentOrigin','parentRef','parentEnvironment','signerProjectId','signerProjectSlug','signerDeploymentId','signerSourceSha256','signerOrigin','signerEnvironment','audience','ownerScopeCommitment','signerOwnerScopeCommitment','signerPublicKey','mode','status','writes'];
