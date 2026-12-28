@@ -111,10 +111,21 @@ async function boundedRows(res, max) {
   }
 }
 function createNativeOwnerTerminal({ fetcher = fetch, now = Date.now } = {}) {
+  let genesisPromise = null;
   async function query(path, body3, max) {
     need(["genesis", "tip", "tx_info", "utxo_info"].includes(path));
     const res = await fetcher(base + path, { method: body3 ? "POST" : "GET", cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8e3), headers: { accept: "application/json", ...body3 ? { "content-type": "application/json" } : {} }, ...body3 ? { body: JSON.stringify(body3) } : {} });
     return boundedRows(res, max);
+  }
+  async function readGenesis() {
+    if (!genesisPromise) genesisPromise = query("genesis", null, 1).then((g) => {
+      need(g.length === 1 && String(g[0].networkmagic) === "1" && g[0].networkid === "Testnet" && Number(g[0].systemstart) === 1654041600);
+      return g;
+    }).catch((e) => {
+      genesisPromise = null;
+      throw e;
+    });
+    return genesisPromise;
   }
   async function tip() {
     const rows = await query("tip", null, 1), x = rows[0];
@@ -156,20 +167,20 @@ function createNativeOwnerTerminal({ fetcher = fetch, now = Date.now } = {}) {
   return async (row) => {
     try {
       need(hash(row?.txHash) && validNativeInputScope(row));
-      const g = await query("genesis", null, 1);
-      need(g.length === 1 && String(g[0].networkmagic) === "1" && g[0].networkid === "Testnet" && Number(g[0].systemstart) === 1654041600);
+      await readGenesis();
       const head = await tip(), first5 = await txInfo([row.txHash]);
       need(first5.length <= 1);
       if (first5.length) {
         const state2 = inclusion(first5[0], head, row);
         if (!state2) return null;
-        if (state2 === "confirmed-invalid") need(await unspent(row.collateralRefs, true));
+        if (state2 === "confirmed") return { state: state2, txHash: row.txHash, verified: true, observedAtSlot: head.slot, block: first5[0].block_height, confirmedDepth: head.height - first5[0].block_height, collateralSpent: false };
+        need(await unspent(row.collateralRefs, true));
         const fresh2 = await tip();
         need(fresh2.height >= head.height && fresh2.slot >= head.slot);
         const second = await txInfo([row.txHash]);
         need(second.length === 1 && inclusion(second[0], fresh2, row) === state2 && second[0].block_height === first5[0].block_height && second[0].absolute_slot === first5[0].absolute_slot);
-        if (state2 === "confirmed-invalid") need(await unspent(row.collateralRefs, true));
-        return { state: state2, txHash: row.txHash, verified: true, observedAtSlot: fresh2.slot, block: second[0].block_height, confirmedDepth: fresh2.height - second[0].block_height, collateralSpent: state2 === "confirmed-invalid" };
+        need(await unspent(row.collateralRefs, true));
+        return { state: state2, txHash: row.txHash, verified: true, observedAtSlot: fresh2.slot, block: second[0].block_height, confirmedDepth: fresh2.height - second[0].block_height, collateralSpent: true };
       }
       if (head.slot <= row.expiresAtSlot + 120) return null;
       const refs = [...row.normalRefs, ...row.collateralRefs];
@@ -627,10 +638,17 @@ async function bounded(r, limit) {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts3)));
 }
 function nativeReceiptPreprodProvider({ fetcher = fetch, now = Date.now } = {}) {
+  let genesisPromise = null;
   async function verifiedHead({ signal } = {}) {
     const get = async (path) => bounded(await fetcher(BASE + path, { method: "GET", cache: "no-store", redirect: "error", credentials: "omit", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1e4)]) : AbortSignal.timeout(1e4) }), 16e3);
-    const g = await get("genesis");
-    need5(Array.isArray(g) && g.length === 1 && String(g[0].networkmagic) === "1" && g[0].networkid === "Testnet" && Number(g[0].systemstart) === 1654041600);
+    if (!genesisPromise) genesisPromise = get("genesis").then((g) => {
+      need5(Array.isArray(g) && g.length === 1 && String(g[0].networkmagic) === "1" && g[0].networkid === "Testnet" && Number(g[0].systemstart) === 1654041600);
+      return g;
+    }).catch((e) => {
+      genesisPromise = null;
+      throw e;
+    });
+    await genesisPromise;
     const tips = await get("tip"), h = tips[0];
     need5(Array.isArray(tips) && tips.length === 1 && Number.isSafeInteger(h.abs_slot) && h.abs_slot >= 0 && Number.isSafeInteger(h.block_no) && h.block_no >= 0 && Number.isSafeInteger(h.block_time) && PREPROD_SLOT_EPOCH_MS + h.abs_slot * 1e3 === h.block_time * 1e3 && now() / 1e3 - h.block_time >= -10 && now() / 1e3 - h.block_time <= 120);
     return { network: "preprod", slot: h.abs_slot, height: h.block_no };
@@ -756,14 +774,13 @@ function productTransport(config2, { fetcher = createStrictProductHttps(), token
     signal?.throwIfAborted();
     const issuedAt = clock(), signedPayload = { ...payload, signerSignature: sign(null, productSignerSignatureBytes(phase3, issuedAt, payload), config2.issuerPrivateKey).toString("hex") };
     const body3 = { version: productTransportVersion, phase: phase3, issuedAt, payload: signedPayload }, request = { ...body3, mac: mac2(productRequestMacBytes(body3)) };
-    const timeoutMs = phase3.endsWith("quote") ? 35e3 : 15e3;
+    const timeoutMs = phase3.endsWith("quote") ? 35e3 : phase3.endsWith("status") ? 30e3 : 15e3;
     const r = await fetcher(productAudience, { method: "POST", headers: { "content-type": "application/json", [productHeader]: custom, "x-vercel-trusted-oidc-idp-token": trusted }, cache: "no-store", credentials: "omit", redirect: "error", body: JSON.stringify(request), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), timeoutMs });
     need6(r.ok && r.headers.get("content-type")?.toLowerCase().startsWith("application/json"));
     const bytes7 = new Uint8Array(await r.arrayBuffer());
     need6(bytes7.length <= 35e4);
     const reply = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes7));
     need6(productExact(reply, ["version", "phase", "issuedAt", "requestMac", "result", "mac"]) && reply.version === productTransportVersion && reply.phase === phase3 && reply.requestMac === request.mac && Number.isSafeInteger(reply.issuedAt) && reply.issuedAt >= issuedAt - 1e3 && reply.issuedAt <= clock() + 1e3 && clock() - issuedAt <= timeoutMs && equals(reply.mac, mac2(productResponseMacBytes(reply))));
-    need6(await config2.assertCurrent(phase3, payload) === true);
     signal?.throwIfAborted();
     return reply.result;
   };
@@ -2794,7 +2811,7 @@ function nativePayProductRuntime({ env = process.env, operatorPublicKey = produc
       const c = await current();
       need13(c && c.mode !== "off" && productOwner(address) && sha2(address) === c.ownerDigest && state2?.recoveryReady && state2?.passkeySessionVerified);
       const result = await reads.terms();
-      need13(await releases.assertActive(c.entry, "writes"));
+      need13(!!config(env, c.entry, clock));
       return result;
     },
     async request(action, x, { session, address, signal }) {
@@ -2811,16 +2828,12 @@ function nativePayProductRuntime({ env = process.env, operatorPublicKey = produc
       };
       const readCurrent = createManualOwnerCurrent({ pool: pool3, gate, statusOnly: true, clock }), writeCurrent = createManualOwnerCurrent({ pool: pool3, gate, clock });
       const auth = async (a, read = reading) => {
-        const live2 = async () => {
-          const cfg2 = await current();
-          need13(cfg2 && cfg2.key === c.key && cfg2.release === c.release && cfg2.entry.digest === c.entry.digest && (read || cfg2.mode === c.mode && cfg2.mode !== "off"));
-          return cfg2;
-        };
         need13(config(env, c.entry, clock));
         need13(a.owner === address && a.credentialId === id4.credentialId && a.verificationVersion === id4.verificationVersion);
         need13(!!await (read ? readCurrent : writeCurrent)(session, actor));
         signal?.throwIfAborted();
-        const cfg = await live2();
+        const cfg = config(env, c.entry, clock);
+        need13(cfg && (read || cfg.mode === c.mode && cfg.mode !== "off"));
         const sessionBinding = createHmac4("sha256", Buffer.from(cfg.key, "hex")).update(productCanonical2([nativePayProductVersion, session.sessionId, address, id4.credentialId, id4.verificationVersion, cfg.release])).digest("hex");
         return { ...actor, sessionId: session.sessionId, network: "preprod", sessionBinding, stageProductOnly: true, passkeyVerified: true, recoveryReady: !read, capability: cfg.capability };
       };
@@ -2851,9 +2864,7 @@ function nativePayProductRuntime({ env = process.env, operatorPublicKey = produc
             const [head, snapshot] = await Promise.all([provider.verifiedHead(opt), chain.snapshot(address)]);
             const { quote: q } = envelope, found = await policy2.transaction({ cbor: q.unsignedCbor, hash: q.txHash, address, snapshot, intentEnvelope: envelope });
             need13(found?.hash === scope.txHash && found.stakeApproved === false);
-            const fresh = await provider.verifiedHead(opt);
-            need13(fresh.slot >= head.slot);
-            return { exact: true, network: "preprod", txHash: scope.txHash, catalogTermsDigest: scope.catalogTermsDigest, display: found.display, validFromSlot: q.validFromSlot, expiresAtSlot: q.expiresAtSlot, slot: Math.max(fresh.slot, Math.floor(clock() / 1e3) - 1655683200) };
+            return { exact: true, network: "preprod", txHash: scope.txHash, catalogTermsDigest: scope.catalogTermsDigest, display: found.display, validFromSlot: q.validFromSlot, expiresAtSlot: q.expiresAtSlot, slot: Math.max(head.slot, Math.floor(clock() / 1e3) - 1655683200) };
           },
           terminal: async ({ owner: owner4, query, receipt, proof: proof2 }) => {
             need13(owner4 === address && payProductStatusQuery(query) && proof2?.txHash === query.txHash);
