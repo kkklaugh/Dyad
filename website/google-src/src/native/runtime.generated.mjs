@@ -682,7 +682,7 @@ var deny = () => new Error("native-pay-product-transport-denied");
 function createStrictProductHttps({ request = httpsRequest, timeoutMs = 35e3 } = {}) {
   if (typeof request !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 35e3) throw deny();
   return async (target, opt) => {
-    if (target !== productAudience || opt?.method !== "POST" || opt.credentials !== "omit" || opt.redirect !== "error" || opt.cache !== "no-store" || typeof opt.body !== "string" || !opt.headers || Object.keys(opt.headers).length !== names.length || !names.every((k) => Object.hasOwn(opt.headers, k)) || opt.headers["content-type"] !== "application/json" || !token(opt.headers[names[1]]) || !token(opt.headers[names[2]]) || opt.signal?.aborted || opt.timeoutMs !== void 0 && ![15e3, 35e3].includes(opt.timeoutMs)) throw deny();
+    if (target !== productAudience || opt?.method !== "POST" || opt.credentials !== "omit" || opt.redirect !== "error" || opt.cache !== "no-store" || typeof opt.body !== "string" || !opt.headers || Object.keys(opt.headers).length !== names.length || !names.every((k) => Object.hasOwn(opt.headers, k)) || opt.headers["content-type"] !== "application/json" || !token(opt.headers[names[1]]) || !token(opt.headers[names[2]]) || opt.signal?.aborted || opt.timeoutMs !== void 0 && ![15e3, 30e3, 35e3].includes(opt.timeoutMs)) throw deny();
     const data = Buffer.from(opt.body, "utf8");
     if (data.length < 1 || data.length > 35e4) throw deny();
     const headers3 = { "content-type": "application/json", "content-length": String(data.length), [names[1]]: opt.headers[names[1]], [names[2]]: opt.headers[names[2]] };
@@ -774,7 +774,7 @@ function productTransport(config2, { fetcher = createStrictProductHttps(), token
     signal?.throwIfAborted();
     const issuedAt = clock(), signedPayload = { ...payload, signerSignature: sign(null, productSignerSignatureBytes(phase3, issuedAt, payload), config2.issuerPrivateKey).toString("hex") };
     const body3 = { version: productTransportVersion, phase: phase3, issuedAt, payload: signedPayload }, request = { ...body3, mac: mac2(productRequestMacBytes(body3)) };
-    const timeoutMs = phase3.endsWith("quote") ? 35e3 : phase3.endsWith("status") ? 30e3 : 15e3;
+    const timeoutMs = phase3.endsWith("quote") || phase3.endsWith("status") ? 35e3 : 15e3;
     const r = await fetcher(productAudience, { method: "POST", headers: { "content-type": "application/json", [productHeader]: custom, "x-vercel-trusted-oidc-idp-token": trusted }, cache: "no-store", credentials: "omit", redirect: "error", body: JSON.stringify(request), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), timeoutMs });
     need6(r.ok && r.headers.get("content-type")?.toLowerCase().startsWith("application/json"));
     const bytes7 = new Uint8Array(await r.arrayBuffer());
@@ -4415,7 +4415,11 @@ function nativeHttp({ origin: origin2, clientId, clientSecret, store, oauthClien
         return json({ ok: await store.journalMark(session.subject, address, data.hash, authorize(data)) });
       }
       return json({ code: "not-found" }, 404);
-    } catch {
+    } catch (e) {
+      const safeNativeErrorCodes = /* @__PURE__ */ new Set(["native-pay-product-transport-denied", "native-pay-product-paused", "native-pay-product-denied", "native-stp-product-denied", "native-stp-product-proof-denied", "native-stp-product-parent-proof-denied", "native-product-different-rail-pending", "native-pay-journal-conflict", "native-chain-read-denied", "stale-passkey-authorization", "stale-chain-read", "wrong-wallet", "invalid-journal", "invalid-passkey-envelope", "invalid-callback", "oauth-endpoint", "invalid-request", "large-request"]);
+      const safePath = url.pathname.startsWith(prefix2) ? url.pathname.slice(prefix2.length).replace(/[^a-z0-9/_-]/gi, "").slice(0, 40) : "other";
+      const safeReason = typeof e?.message === "string" && safeNativeErrorCodes.has(e.message) ? e.message : "unknown";
+      console.warn("native-wallet-denied", safePath, safeReason);
       return json({ code: "native-wallet-denied" }, 403);
     }
   };

@@ -72,7 +72,7 @@ export function createProductEndpoint({config,current,stpCurrent,serviceFor,fetc
    const isStp=wire.phase.startsWith('stp-'),readOnly=wire.phase==='status'||wire.phase==='stp-status',admittedConfig=isStp?await stpCurrent?.():config;need(admittedConfig?.status&&admittedConfig.key===config.key&&admittedConfig.pin.signerPublicKey===config.pin.signerPublicKey);
    stage='signature';
    const {signerSignature,...payload}=wire.payload;need(typeof signerSignature==='string'&&/^[a-f0-9]{128}$/.test(signerSignature)&&idOK(payload,admittedConfig)&&verify(null,productSignerSignatureBytes(wire.phase,wire.issuedAt,payload),key,Buffer.from(signerSignature,'hex')));
-   const admitted=canonical(wire),admittedPayload=canonical(payload),deadline=wire.issuedAt+(wire.phase.endsWith('quote')?35000:wire.phase.endsWith('status')?30000:15000);
+   const admitted=canonical(wire),admittedPayload=canonical(payload),deadline=wire.issuedAt+(wire.phase.endsWith('quote')||wire.phase.endsWith('status')?35000:15000);
    const guard=async()=>{const c=isStp?await stpCurrent?.():await current();need(c?.status&&c.release===admittedConfig.release&&c.key===config.key&&c.ownerDigest===config.ownerDigest&&c.pin.signerPublicKey===config.pin.signerPublicKey&&(!isStp||c.recordDigest===admittedConfig.recordDigest)&&still()&&clock()<deadline&&canonical(wire)===admitted&&canonical(payload)===admittedPayload&&idOK(payload,c)&&(readOnly||c.writes&&c.mode===admittedConfig.mode));};
    stage='guard';await guard();
    stage='service';const svc=await serviceFor({phase:wire.phase,guard,deadline,requestDigest:wire.mac});need(typeof svc==='function');

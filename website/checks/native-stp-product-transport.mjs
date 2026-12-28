@@ -28,3 +28,16 @@ stp={...stake,mode:'off',writes:false};
 assert.equal(await call('stp-quote',stake.release),403);
 assert.equal(await call('stp-status',stake.release),200);assert.equal(seen,2);
 console.log('PASS actual mounted shared JWT/JWKS+Ed25519+HMAC S2S endpoint: default off, separate STP release, cross-rail denial, browser/issuer denial, status while writes off.');
+
+import {readFileSync} from 'node:fs';
+const runtimeSrc=readFileSync(new URL('../google-src/src/native/runtime.generated.mjs',import.meta.url),'utf8');
+const allowMatch=runtimeSrc.match(/opt\.timeoutMs !== void 0 && !\[([^\]]+)\]\.includes\(opt\.timeoutMs\)/);
+assert(allowMatch,'createStrictProductHttps timeoutMs allowlist not found');
+const allowedTimeouts=new Set(allowMatch[1].split(',').map(s=>Number(s.trim())));
+assert(allowedTimeouts.has(15000)&&allowedTimeouts.has(30000)&&allowedTimeouts.has(35000),'createStrictProductHttps must allow 15e3, 30e3, and 35e3');
+const transportMatch=runtimeSrc.match(/function productTransport[\s\S]*?(const timeoutMs = [^;]+;)/);
+assert(transportMatch,'productTransport timeoutMs computation not found');
+const usedTimeouts=(transportMatch[1].match(/\b\d+(?:e\d+)?\b/gi)??[]).map(Number);
+assert(usedTimeouts.length>0,'no timeout literals found in productTransport');
+for(const ms of usedTimeouts)assert(allowedTimeouts.has(ms),`productTransport timeoutMs ${ms} missing from createStrictProductHttps allowlist`);
+console.log('PASS createStrictProductHttps timeout allowlist covers all productTransport timeoutMs values (including 30e3 and 35e3).');
