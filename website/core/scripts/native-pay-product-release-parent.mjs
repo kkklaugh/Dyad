@@ -169,44 +169,116 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
   return Response.json({published:true,revision:floor.revision},{headers});
  }
  async function rebind(x){
-  need(exact(x,['version','pair','stp','transition'])&&x.version===productRebindVersion&&rebindShape(x.transition));
-  const c=await store.read({forWrite:true}),s=c.state;need(c.version!=null&&validProductReleaseCatalog(s,operatorPublicKey,stpPublicKey)&&validFirstChargeState(s)&&emptyNativeForRebind(s));
-  const record={oldPair:s.nativePayProductRelease,oldStp:s.nativeStpProductRelease,newPair:x.pair,newStp:x.stp,transition:x.transition};
-  need(verifyRebindHistory(record,operatorPublicKey,stpPublicKey));
-  const af=productReleaseFloor(record.oldPair),bf=stpReleaseFloor(record.oldStp),cf=productReleaseFloor(x.pair),df=stpReleaseFloor(x.stp),m=x.transition.manifest;
-  need(same(af,s.nativePayProductReleaseFloor)&&same(bf,s.nativeStpProductReleaseFloor));
-  const history=s.nativePreprodReleaseRebindHistory??[];need(history.length<16&&!history.some(r=>r.transition.manifest.oldPairDigest===m.oldPairDigest||r.transition.manifest.newPairDigest===m.newPairDigest));
-  const pr=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>x.pair,admitFloor:async()=>true}),pair=await pr?.read();const config=pair&&productTransportConfig(env,'parent',pair.manifest);need(config);
-  const sr=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:pr.read,readEnvelope:async()=>x.stp,admitFloor:async()=>true}),stake=await sr?.read();need(stake&&stake.pairDigest===pair.digest);
-  const current=()=>m.issuedAt<=clock()&&m.expiresAt>clock()&&clock()>=Math.max(record.oldPair.manifest.expiresAt,record.oldStp.manifest.expiresAt);
-  need(current());
-  // Prior release expired; both operator signatures and same owner scope
-  // are verified. Preserve already-terminal STP rows from prior known
-  // releases, reconcile abandoned unsigned quotes from independent absence,
-  // and settle an attempted STP from confirmed or expired-unconfirmed proof.
-  const rows=s.nativeProductIntents??[];
-  const stpTerminal=new Set(['absent-never-reserved','confirmed','expired-unconfirmed']);
-  const knownStpReleases=new Set([record.oldStp.manifest.release,...history.map(r=>r.oldStp.manifest.release)]);
-  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&(stpTerminal.has(r.phase)?knownStpReleases.has(r.release):r.release===record.oldStp.manifest.release&&['quoted','attempted'].includes(r.phase)))&&rows.filter(r=>r.phase==='attempted').length<=1);
-  const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=[],settledStp=[];
-  for(const r of rows){
-   if(stpTerminal.has(r.phase)){nextRows.push(r);continue;}
-   const proof=await prove({...r.refs,txHash:r.txHash});
-   need(validTerminal(proof)&&proof.txHash===r.txHash&&proof.collateralSpent===false);
-   if(r.phase==='attempted'){
-    need(proof.state==='confirmed'&&proof.confirmedDepth>=6||proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
-    const next={...r,phase:proof.state,proof};need(validStpProductRow(next));nextRows.push(next);
-    settledStp.push({txHash:r.txHash,scopeDigest:r.scopeDigest,refs:r.refs,proof});
-   }else{
-    need(proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
-    const next={...r,phase:'absent-never-reserved',proof};need(validStpProductRow(next));nextRows.push(next);
+  let stage='shape';
+  try{
+   need(exact(x,['version','pair','stp','transition'])&&x.version===productRebindVersion&&rebindShape(x.transition));
+   stage='catalog';
+   const c=await store.read({forWrite:true}),s=c.state;need(c.version!=null&&validProductReleaseCatalog(s,operatorPublicKey,stpPublicKey)&&validFirstChargeState(s)&&emptyNativeForRebind(s));
+   stage='history';
+   const record={oldPair:s.nativePayProductRelease,oldStp:s.nativeStpProductRelease,newPair:x.pair,newStp:x.stp,transition:x.transition};
+   need(verifyRebindHistory(record,operatorPublicKey,stpPublicKey));
+   stage='floor';
+   const af=productReleaseFloor(record.oldPair),bf=stpReleaseFloor(record.oldStp),cf=productReleaseFloor(x.pair),df=stpReleaseFloor(x.stp),m=x.transition.manifest;
+   need(same(af,s.nativePayProductReleaseFloor)&&same(bf,s.nativeStpProductReleaseFloor));
+   const history=s.nativePreprodReleaseRebindHistory??[];need(history.length<16&&!history.some(r=>r.transition.manifest.oldPairDigest===m.oldPairDigest||r.transition.manifest.newPairDigest===m.newPairDigest));
+   stage='pair';
+   const pr=createProductReleaseReader({role:'parent',env,origin,operatorPublicKey,clock,readEnvelope:async()=>x.pair,admitFloor:async()=>true}),pair=await pr?.read();const config=pair&&productTransportConfig(env,'parent',pair.manifest);need(config);
+   stage='stp';
+   const sr=createStpReleaseReader({role:'parent',env,origin,operatorPublicKey:stpPublicKey,clock,readVerifiedPair:pr.read,readEnvelope:async()=>x.stp,admitFloor:async()=>true}),stake=await sr?.read();need(stake&&stake.pairDigest===pair.digest);
+   stage='expiry';
+   const current=()=>m.issuedAt<=clock()&&m.expiresAt>clock()&&clock()>=Math.max(record.oldPair.manifest.expiresAt,record.oldStp.manifest.expiresAt);
+   need(current());
+   // Prior release expired; both operator signatures and same owner scope
+   // are verified. Preserve already-terminal STP rows from prior known
+   // releases, settle attempted rows first, then reconcile abandoned unsigned
+   // quotes (allowing an overlapping confirmed STP spend once past TTL+120).
+   stage='rows';
+   const rows=s.nativeProductIntents??[];
+   const stpTerminal=new Set(['absent-never-reserved','confirmed','expired-unconfirmed']);
+   const knownStpReleases=new Set([record.oldStp.manifest.release,...history.map(r=>r.oldStp.manifest.release)]);
+   need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&(stpTerminal.has(r.phase)?knownStpReleases.has(r.release):r.release===record.oldStp.manifest.release&&['quoted','attempted'].includes(r.phase)))&&rows.filter(r=>r.phase==='attempted').length<=1);
+   const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=new Array(rows.length),settledStp=[];
+   const koiosBase='https://preprod.koios.rest/api/v1/',intVal=v=>Number.isSafeInteger(v)&&v>=0;
+   let rebindGenesis=null;
+   async function koiosQuery(path,body,max){
+    const res=await fetcher(koiosBase+path,{method:body?'POST':'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000),headers:{accept:'application/json',...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    need(res.ok&&/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')??''));
+    const data=await res.json();need(Array.isArray(data)&&data.length<=max);return data;
    }
+   async function readRebindGenesis(){
+    if(!rebindGenesis)rebindGenesis=koiosQuery('genesis',null,1).then(g=>{
+     need(g.length===1&&String(g[0].networkmagic)==='1'&&g[0].networkid==='Testnet'&&Number(g[0].systemstart)===1654041600);
+     return g;
+    }).catch(e=>{rebindGenesis=null;throw e;});
+    return rebindGenesis;
+   }
+   async function readRebindTip(){
+    const list=await koiosQuery('tip',null,1),t=list[0];
+    need(list.length===1&&intVal(t.block_no)&&intVal(t.abs_slot)&&intVal(t.block_time)&&clock()/1000-t.block_time>=-10&&clock()/1000-t.block_time<=120);
+    return {height:t.block_no,slot:t.abs_slot};
+   }
+   async function proveSupersededQuote(r,spentRefs){
+    try{
+     await readRebindGenesis();
+     const head=await readRebindTip();
+     if(head.slot<=r.refs.expiresAtSlot+120)return null;
+     const first=await koiosQuery('tx_info',{_tx_hashes:[r.txHash],_inputs:true,_assets:true,_scripts:true,_metadata:true,_withdrawals:true,_certs:true,_governance:true},1);
+     if(first.length!==0)return null;
+     const utxos=await koiosQuery('utxo_info',{_utxo_refs:spentRefs,_extended:false},spentRefs.length);
+     if(utxos.length!==spentRefs.length||new Set(utxos.map(u=>u.tx_hash+'#'+u.tx_index)).size!==spentRefs.length||!utxos.every(u=>hash(u?.tx_hash)&&intVal(u.tx_index)&&u.tx_index<=65535&&spentRefs.includes(u.tx_hash+'#'+u.tx_index)&&u.is_spent===true))return null;
+     const fresh=await readRebindTip();
+     if(fresh.height<head.height||fresh.slot<head.slot||fresh.slot<=r.refs.expiresAtSlot+120)return null;
+     const again=await koiosQuery('tx_info',{_tx_hashes:[r.txHash],_inputs:true,_assets:true,_scripts:true,_metadata:true,_withdrawals:true,_certs:true,_governance:true},1);
+     if(again.length!==0)return null;
+     return {state:'expired-unconfirmed',txHash:r.txHash,verified:true,observedAtSlot:fresh.slot,block:null,confirmedDepth:null,collateralSpent:false};
+    }catch{return null;}
+   }
+   // Pass 1: preserve terminal rows and settle any attempted row.
+   stage='prove-attempted';
+   for(let idx=0;idx<rows.length;idx++){
+    const r=rows[idx];
+    if(stpTerminal.has(r.phase)){nextRows[idx]=r;continue;}
+    if(r.phase==='quoted')continue;
+    const proof=await prove({...r.refs,txHash:r.txHash});
+    need(validTerminal(proof)&&proof.txHash===r.txHash&&proof.collateralSpent===false);
+    need(proof.state==='confirmed'&&proof.confirmedDepth>=6||proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
+    const next={...r,phase:proof.state,proof};need(validStpProductRow(next));nextRows[idx]=next;
+    settledStp.push({txHash:r.txHash,scopeDigest:r.scopeDigest,refs:r.refs,proof});
+   }
+   const confirmedSpendRefs=new Map();
+   for(const r of nextRows){
+    if(r?.phase==='confirmed'&&r.proof?.state==='confirmed'&&r.proof.confirmedDepth>=6){
+     for(const ref of r.refs.normalRefs){
+      if(!confirmedSpendRefs.has(ref))confirmedSpendRefs.set(ref,new Set());
+      confirmedSpendRefs.get(ref).add(r.txHash);
+     }
+    }
+   }
+   // Pass 2: reconcile abandoned unsigned quotes (standard absence or superseded by confirmed STP spend).
+   stage='prove-quoted';
+   for(let idx=0;idx<rows.length;idx++){
+    const r=rows[idx];
+    if(r.phase!=='quoted')continue;
+    let proof=await prove({...r.refs,txHash:r.txHash});
+    if(!proof){
+     const spentRefs=r.refs.normalRefs.filter(ref=>[...(confirmedSpendRefs.get(ref)??[])].some(txHash=>txHash!==r.txHash));
+     if(spentRefs.length)proof=await proveSupersededQuote(r,spentRefs);
+    }
+    need(validTerminal(proof)&&proof.txHash===r.txHash&&proof.collateralSpent===false&&proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
+    const next={...r,phase:'absent-never-reserved',proof};need(validStpProductRow(next));nextRows[idx]=next;
+   }
+   stage='validate-next';
+   const state={...s,...(s.nativeProductIntents===undefined?{}:{nativeProductIntents:nextRows}),nativePayProductRelease:x.pair,nativeStpProductRelease:x.stp,nativePayProductReleaseFloor:cf,nativeStpProductReleaseFloor:df,nativePreprodReleaseRebindHistory:[...history,record]};
+   need(validProductReleaseCatalog(state,operatorPublicKey,stpPublicKey)&&Buffer.byteLength(JSON.stringify(state))<=196608&&await pr.assertRecord(pair)&&(await sr.read())?.digest===stake.digest&&current());
+   stage='write';
+   need(await store.write(c.version,state)===true);
+   stage='verify-write';
+   const fresh=await store.read();need(same(fresh.state.nativePayProductReleaseFloor,cf)&&same(fresh.state.nativeStpProductReleaseFloor,df)&&same(fresh.state.nativePreprodReleaseRebindHistory,state.nativePreprodReleaseRebindHistory)&&same(fresh.state.nativeProductIntents??[],nextRows));
+   return Response.json({rebound:true,revision:cf.revision,stpRevision:df.revision,...(settledStp.length?{settledStp}:{})},{headers});
+  }catch(e){
+   console.warn('product-release-rebind-denied',stage);
+   throw e;
   }
-  const state={...s,...(s.nativeProductIntents===undefined?{}:{nativeProductIntents:nextRows}),nativePayProductRelease:x.pair,nativeStpProductRelease:x.stp,nativePayProductReleaseFloor:cf,nativeStpProductReleaseFloor:df,nativePreprodReleaseRebindHistory:[...history,record]};
-  need(validProductReleaseCatalog(state,operatorPublicKey,stpPublicKey)&&Buffer.byteLength(JSON.stringify(state))<=196608&&await pr.assertRecord(pair)&&(await sr.read())?.digest===stake.digest&&current());
-  need(await store.write(c.version,state)===true);
-  const fresh=await store.read();need(same(fresh.state.nativePayProductReleaseFloor,cf)&&same(fresh.state.nativeStpProductReleaseFloor,df)&&same(fresh.state.nativePreprodReleaseRebindHistory,state.nativePreprodReleaseRebindHistory)&&same(fresh.state.nativeProductIntents??[],nextRows));
-  return Response.json({rebound:true,revision:cf.revision,stpRevision:df.revision,...(settledStp.length?{settledStp}:{})},{headers});
  }
  async function release(req){
   try{

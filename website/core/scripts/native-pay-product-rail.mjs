@@ -59,19 +59,31 @@ export function createProductEndpoint({config,current,stpCurrent,serviceFor,fetc
  const key=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(config.pin.signerPublicKey,'hex')]),format:'der',type:'spki'});
  return async req=>{
   const url=new URL(req.url),headers={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
+  let stage='route',phase='unknown';
   try{
    need(url.origin===productParent&&url.pathname===productPath&&!url.search&&req.method==='POST'&&![...req.headers.keys()].some(k=>['origin','cookie','referer','authorization','x-dyad-native-manual-oidc','x-dyad-native-manual-owner-oidc','x-dyad-native-intent-oidc','x-dyad-native-pay-transaction-oidc','x-dyad-bootstrap-probe-oidc'].includes(k)||k.startsWith('sec-fetch-')));
+   stage='jwt';
    const still=await verifyJwt(req.headers.get(productHeader));need(typeof still==='function');
+   stage='body';
    const len=req.headers.get('content-length');need(len===null||/^\d+$/.test(len)&&Number(len)<=maxProductBody);
    const wire=await productJson(req);need(exact(wire,['version','phase','issuedAt','payload','mac'])&&wire.version===productTransportVersion&&productPhases.includes(wire.phase)&&Number.isSafeInteger(wire.issuedAt)&&wire.issuedAt<=clock()+1000&&clock()-wire.issuedAt<=5000&&authentic(config.key,productRequestMacBytes(wire),wire.mac));
+   phase=wire.phase;
+   stage='config';
    const isStp=wire.phase.startsWith('stp-'),readOnly=wire.phase==='status'||wire.phase==='stp-status',admittedConfig=isStp?await stpCurrent?.():config;need(admittedConfig?.status&&admittedConfig.key===config.key&&admittedConfig.pin.signerPublicKey===config.pin.signerPublicKey);
+   stage='signature';
    const {signerSignature,...payload}=wire.payload;need(typeof signerSignature==='string'&&/^[a-f0-9]{128}$/.test(signerSignature)&&idOK(payload,admittedConfig)&&verify(null,productSignerSignatureBytes(wire.phase,wire.issuedAt,payload),key,Buffer.from(signerSignature,'hex')));
    const admitted=canonical(wire),admittedPayload=canonical(payload),deadline=wire.issuedAt+(wire.phase.endsWith('quote')?35000:wire.phase.endsWith('status')?30000:15000);
    const guard=async()=>{const c=isStp?await stpCurrent?.():await current();need(c?.status&&c.release===admittedConfig.release&&c.key===config.key&&c.ownerDigest===config.ownerDigest&&c.pin.signerPublicKey===config.pin.signerPublicKey&&(!isStp||c.recordDigest===admittedConfig.recordDigest)&&still()&&clock()<deadline&&canonical(wire)===admitted&&canonical(payload)===admittedPayload&&idOK(payload,c)&&(readOnly||c.writes&&c.mode===admittedConfig.mode));};
-   await guard();const svc=await serviceFor({phase:wire.phase,guard,deadline,requestDigest:wire.mac});need(typeof svc==='function');
-   const result=await svc(wire.phase,payload,guard);await guard();
+   stage='guard';await guard();
+   stage='service';const svc=await serviceFor({phase:wire.phase,guard,deadline,requestDigest:wire.mac});need(typeof svc==='function');
+   stage='execute';const result=await svc(wire.phase,payload,guard);
+   stage='post-guard';await guard();
+   stage='response';
    const frame={version:productTransportVersion,phase:wire.phase,issuedAt:clock(),requestMac:wire.mac,result},response=signProductResponse(config.key,frame);
    need(Buffer.byteLength(JSON.stringify(response))<=maxProductBody);return Response.json(response,{headers});
-  }catch{return Response.json({code:'native-pay-product-denied'},{status:403,headers});}
+  }catch{
+   console.warn('native-pay-product-denied',phase,stage);
+   return Response.json({code:'native-pay-product-denied'},{status:403,headers});
+  }
  };
 }
