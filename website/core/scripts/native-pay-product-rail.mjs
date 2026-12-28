@@ -59,11 +59,11 @@ export function createProductEndpoint({config,current,stpCurrent,serviceFor,fetc
  const key=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(config.pin.signerPublicKey,'hex')]),format:'der',type:'spki'});
  return async req=>{
   const url=new URL(req.url),headers={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
-  let stage='route',phase='unknown';
+  let stage='route',phase='unknown',jwtReason='';
   try{
    need(url.origin===productParent&&url.pathname===productPath&&!url.search&&req.method==='POST'&&![...req.headers.keys()].some(k=>['origin','cookie','referer','authorization','x-dyad-native-manual-oidc','x-dyad-native-manual-owner-oidc','x-dyad-native-intent-oidc','x-dyad-native-pay-transaction-oidc','x-dyad-bootstrap-probe-oidc'].includes(k)||k.startsWith('sec-fetch-')));
    stage='jwt';
-   const still=await verifyJwt(req.headers.get(productHeader));need(typeof still==='function');
+   const still=await verifyJwt(req.headers.get(productHeader),r=>{jwtReason=r;});need(typeof still==='function');
    stage='body';
    const len=req.headers.get('content-length');need(len===null||/^\d+$/.test(len)&&Number(len)<=maxProductBody);
    const wire=await productJson(req);need(exact(wire,['version','phase','issuedAt','payload','mac'])&&wire.version===productTransportVersion&&productPhases.includes(wire.phase)&&Number.isSafeInteger(wire.issuedAt)&&wire.issuedAt<=clock()+1000&&clock()-wire.issuedAt<=5000&&authentic(config.key,productRequestMacBytes(wire),wire.mac));
@@ -82,7 +82,7 @@ export function createProductEndpoint({config,current,stpCurrent,serviceFor,fetc
    const frame={version:productTransportVersion,phase:wire.phase,issuedAt:clock(),requestMac:wire.mac,result},response=signProductResponse(config.key,frame);
    need(Buffer.byteLength(JSON.stringify(response))<=maxProductBody);return Response.json(response,{headers});
   }catch{
-   console.warn('native-pay-product-denied',phase,stage);
+   console.warn('native-pay-product-denied',phase,stage==='jwt'&&jwtReason?'jwt:'+jwtReason:stage);
    return Response.json({code:'native-pay-product-denied'},{status:403,headers});
   }
  };

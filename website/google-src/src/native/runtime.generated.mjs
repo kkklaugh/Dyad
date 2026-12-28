@@ -2783,14 +2783,14 @@ function nativePayProductRuntime({ env = process.env, operatorPublicKey = produc
   if (!productHash(operatorPublicKey) || !signerStageAllowed(env) || !pool3) return null;
   const reads = readTransport ?? createProductReleaseRead({ key: env.DYAD_NATIVE_PAY_PRODUCT_TRANSPORT_SECRET, termsSecret: env.DYAD_NATIVE_TERMS_SHARED_SECRET, clock });
   const admitFloor = createSignerProductReleaseFloor({ pool: pool3, clock });
-  const releases = reads && admitFloor ? createProductReleaseReader({ role: "signer", env, origin: productSigner, readEnvelope: reads.readEnvelope, admitFloor, operatorPublicKey, clock }) : null;
-  if (!releases) return null;
-  const current = async () => env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED === "1" ? config(env, await releases.read(), clock) : null;
+  const makeReader = () => reads && admitFloor ? createProductReleaseReader({ role: "signer", env, origin: productSigner, readEnvelope: reads.readEnvelope, admitFloor, operatorPublicKey, clock }) : null;
+  if (!makeReader()) return null;
+  const current = async () => env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED === "1" ? config(env, await makeReader().read(), clock) : null;
   const merchantTerms = async () => {
     const c = await current();
     need13(c?.mode !== "off" && c);
     const data = await reads.terms();
-    need13(await releases.assertActive(c.entry, "writes"));
+    need13(!!config(env, c.entry, clock));
     return data;
   };
   const provider = nativeReceiptPreprodProvider({ fetcher, now: clock });
@@ -2905,12 +2905,14 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
   const transport = readTransport ?? createProductReleaseRead({ key: env.DYAD_NATIVE_PAY_PRODUCT_TRANSPORT_SECRET, termsSecret: env.DYAD_NATIVE_TERMS_SHARED_SECRET, clock });
   const stpFloor = createSignerStpReleaseFloor({ pool: pool3 });
   if (!transport || !stpFloor) return null;
-  const pairs = createProductReleaseReader({ role: "signer", env, origin: productSigner, readEnvelope: () => transport.readEnvelope(), admitFloor: async () => true, operatorPublicKey, clock });
-  const releases = createStpReleaseReader({ role: "signer", env, origin: productSigner, readVerifiedPair: pairs.read, readEnvelope: () => transport.readEnvelope(true), admitFloor: stpFloor, operatorPublicKey: stpPublicKey, clock });
-  if (!releases) return null;
+  const makeReader = () => {
+    const pairs = createProductReleaseReader({ role: "signer", env, origin: productSigner, readEnvelope: () => transport.readEnvelope(), admitFloor: async () => true, operatorPublicKey, clock });
+    return pairs ? createStpReleaseReader({ role: "signer", env, origin: productSigner, readVerifiedPair: pairs.read, readEnvelope: () => transport.readEnvelope(true), admitFloor: stpFloor, operatorPublicKey: stpPublicKey, clock }) : null;
+  };
+  if (!makeReader()) return null;
   const current = async () => {
     if (env.DYAD_NATIVE_STP_PRODUCT_STATUS_ENABLED !== "1") return null;
-    const r = await releases.read(), p = r?.pair, b = config(env, p, clock, true);
+    const r = await makeReader().read(), p = r?.pair, b = config(env, p, clock, true);
     if (!b || env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED !== "1" && (env.DYAD_NATIVE_PAY_PRODUCT_ENABLED !== "0" || p.manifest.writes || p.manifest.mode !== "off")) return null;
     if (!r || r.pairDigest !== p.digest || !r.manifest.status) return null;
     const on = env.DYAD_NATIVE_STP_PRODUCT_ENABLED === "1" && r.manifest.mode !== "off", mode = on ? r.manifest.mode : "off";

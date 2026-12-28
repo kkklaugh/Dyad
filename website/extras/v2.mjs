@@ -1347,6 +1347,7 @@ async function recheck(active,generationAtStart=generation) {
   catch { if(generationAtStart===generation){if(active.id===nativeWalletId&&typedFallback)await typedFallback();else if(session.current===active||!session.current)clearWallet(nativeIdentity()?'nativeSameTabExpired':'changed');} return false; }
   return generationAtStart===generation && session.current===active;
 }
+const nativeTxIssues={'wallet-current-precheck':'nativeTxCurrentIdentity','wallet-current-postcheck':'nativeTxCurrentIdentity','wallet-current-session':'nativeTxCurrentIdentity','wallet-current-owner':'nativeTxCurrentIdentity','wallet-current-binding':'nativeTxCurrentBinding','wallet-current-capability':'nativeTxCurrentCapability','wallet-current-hidden':'nativeTxCurrentHidden','wallet-current-aborted':'nativeTxCurrentAborted','wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
 async function connect(providerId,options={}) {
  const completed=options.completed??null,product=options.product??null,stake=options.stake??null;
  const nativeRead=providerId===nativePublicWalletId,typed=providerId===nativeWalletId,native=nativeRead||typed;
@@ -1401,9 +1402,8 @@ async function connect(providerId,options={}) {
    }
    if(restoredGeneration!==generation)return;
    portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';
-   const issues={'wallet-current-precheck':'nativeTxCurrentIdentity','wallet-current-postcheck':'nativeTxCurrentIdentity','wallet-current-session':'nativeTxCurrentIdentity','wallet-current-owner':'nativeTxCurrentIdentity','wallet-current-binding':'nativeTxCurrentBinding','wallet-current-capability':'nativeTxCurrentCapability','wallet-current-hidden':'nativeTxCurrentHidden','wallet-current-aborted':'nativeTxCurrentAborted','wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
    const deliberate=reason==='wallet-action-complete',declined=reason==='wallet-action-declined';
-   feedback=deliberate?'':declined?'sign-cancelled':reason==='wallet-action-finalizing'?'nativeTxFinalizing':reason==='wallet-action-pending'?'receiptWaiting':reason==='wallet-action-expired'?'receiptExpired':issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
+   feedback=deliberate?'':declined?'sign-cancelled':reason==='wallet-action-finalizing'?'nativeTxFinalizing':reason==='wallet-action-pending'?'receiptWaiting':reason==='wallet-action-expired'?'receiptExpired':nativeTxIssues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
    render();walletUi.connected();
    if(view==='wallet')void refreshWalletWorkspace(false);
    void readPayPositions();void readPosition();
@@ -1522,8 +1522,9 @@ async function resumeNativePayHandoff(){
    await run(async wallet=>{outcome=await settleNativeStpJournal(wallet);},{initialFeedback:'nativeTxPreparing'});
    if(session.current!==next.active||!validPortfolio())return;
    if(!outcome.ready){
-    feedback=outcome.unavailable?'nativeTxService':outcome.finalizing?'nativeTxFinalizing':'receiptWaiting';render();
-    if(typedFallback)await typedFallback(outcome.unavailable?'wallet-service-unavailable':outcome.finalizing?'wallet-action-finalizing':'wallet-action-pending',{actionDispatched:!!outcome.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(outcome.pending.phase)});
+    const block=outcome.reason??(outcome.unavailable?'wallet-service-unavailable':outcome.finalizing?'wallet-action-finalizing':'wallet-action-pending');
+    feedback=nativeTxIssues[block]??(outcome.finalizing?'nativeTxFinalizing':'receiptWaiting');render();
+    if(typedFallback)await typedFallback(block,{actionDispatched:!!outcome.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(outcome.pending.phase)});
     return;
    }
   }
@@ -1899,9 +1900,10 @@ async function settleNativeStpJournal(wallet){
   // Do not show the old receipt as completion of the newly requested action.
   freshReceipt=null;freshJoin=null;successNotice=null;if(islandPhase)resetIsland();
   return {ready:true};
- }catch{
+ }catch(e){
   if(live()&&!terminal&&!alreadyIncluded&&stpPending(previous)&&previous)installNativeStpJournalReceipt(wallet,previous);
-  return {ready:false,pending:!terminal&&stpPending(previous)?previous:null,unavailable:true};
+  const reason=typeof e?.message==='string'&&Object.hasOwn(nativeTxIssues,e.message)?e.message:'wallet-service-unavailable';
+  return {ready:false,pending:!terminal&&stpPending(previous)?previous:null,unavailable:reason==='wallet-service-unavailable',reason};
  }
 }
 async function runNativeStp(selection){
@@ -1913,9 +1915,9 @@ async function runNativeStp(selection){
   const journal=await settleNativeStpJournal(wallet);
   if(session.current!==wallet)return;
   if(!journal.ready){
-   journalBlock=journal.unavailable?'wallet-service-unavailable':journal.finalizing?'wallet-action-finalizing':'wallet-action-pending';
+   journalBlock=journal.reason??(journal.unavailable?'wallet-service-unavailable':journal.finalizing?'wallet-action-finalizing':'wallet-action-pending');
    installedAfterDispatch=!!journal.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(journal.pending.phase);
-   feedback=journal.unavailable?'nativeTxService':journal.finalizing?'nativeTxFinalizing':'receiptWaiting';render();return;
+   feedback=nativeTxIssues[journalBlock]??(journal.finalizing?'nativeTxFinalizing':'receiptWaiting');render();return;
   }
   if(!stpModeAllows(wallet.api.nativeStpProduct,selection.action)){feedback='nativeSameTabReadOnly';return;}
   const submittedGeneration=generation,owner=wallet.address;

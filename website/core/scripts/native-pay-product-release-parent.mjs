@@ -29,7 +29,7 @@ function verifyRebindHistory(r,pairKey,stakeKey){
  const af=productReleaseFloor(a),bf=stpReleaseFloor(b),cf=productReleaseFloor(c),df=stpReleaseFloor(d);
  return m.oldPairDigest===af.digest&&m.oldStpDigest===bf.digest&&m.newPairDigest===cf.digest&&m.newStpDigest===df.digest&&
   sigOK(pairKey,a.signature,productReleaseBytes(a.manifest))&&sigOK(pairKey,c.signature,productReleaseBytes(c.manifest))&&sigOK(stakeKey,b.signature,stpReleaseBytes(b.manifest))&&sigOK(stakeKey,d.signature,stpReleaseBytes(d.manifest))&&sigOK(pairKey,t.pairSignature,productRebindBytes(m))&&sigOK(stakeKey,t.stpSignature,productRebindBytes(m))&&
-  Object.keys(a.manifest).filter(k=>!mutablePair.has(k)).every(k=>same(a.manifest[k],c.manifest[k]))&&a.manifest.parentDeploymentId!==c.manifest.parentDeploymentId&&
+  Object.keys(a.manifest).filter(k=>!mutablePair.has(k)).every(k=>same(a.manifest[k],c.manifest[k]))&&(a.manifest.parentDeploymentId!==c.manifest.parentDeploymentId||a.manifest.signerDeploymentId!==c.manifest.signerDeploymentId)&&
   b.manifest.release===d.manifest.release&&b.manifest.pair===stpPair(a.manifest)&&d.manifest.pair===stpPair(c.manifest)&&af.scope!==cf.scope&&bf.pair!==df.pair&&cf.revision>af.revision&&df.revision>bf.revision&&cf.rank<=af.rank&&df.rank<=bf.rank&&
   m.issuedAt>=Math.max(a.manifest.expiresAt,b.manifest.expiresAt)&&c.manifest.issuedAt>=m.issuedAt&&d.manifest.issuedAt>=m.issuedAt&&m.expiresAt>=Math.max(c.manifest.expiresAt,d.manifest.expiresAt);
 }

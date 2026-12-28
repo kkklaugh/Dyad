@@ -48,22 +48,36 @@ export function createManualSignerJwtVerifier({pin,fetcher=fetch,now=Date.now,au
    return verifyRSA('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,sig);
   }catch{return false;}
  };
- return async token=>{
+ return async (token,onReject)=>{
+  let reason='format';
   try{
+   if(token==null||token===''){reason='missing';need(false);}
    need(typeof token==='string'&&token.length<=16384);
    const parts=token.split('.');need(parts.length===3);
    const [a,b,c]=parts.map(canonicalB64),header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(a)),claims=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b));
+   reason='header';
    need(header&&header.typ==='JWT'&&header.alg==='RS256'&&typeof header.kid==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(header.kid)&&Object.keys(header).every(k=>['typ','alg','kid'].includes(k)));
    // Vercel exchanges the original function token into a custom
    // audience: outer iat is refreshed, original nbf/exp are preserved.
    // Require a fresh exchange and both lifetimes within the documented 2h.
    const validTime=()=>{const n=Math.floor(now()/1000),int=v=>Number.isSafeInteger(v)&&v>=0;return int(claims.iat)&&int(claims.nbf)&&int(claims.exp)&&claims.iat<=n+5&&claims.nbf<=n+5&&n-claims.iat<=60&&claims.exp>n&&claims.exp>claims.iat&&claims.exp>claims.nbf&&claims.nbf<=claims.iat+5&&claims.exp-claims.iat<=7200&&claims.exp-claims.nbf<=7200;};
-   need(claims&&validTime()&&claims.iss===issuer&&claims.aud===pin.audience&&claims.sub==='owner:'+pin.ownerSlug+':project:'+pin.signerProjectSlug+':environment:production'&&claims.owner===pin.ownerSlug&&claims.owner_id===pin.ownerId&&claims.project===pin.signerProjectSlug&&claims.project_id===pin.signerProjectId&&claims.deployment_id===pin.signerDeploymentId&&claims.environment==='production'&&!Object.hasOwn(claims,'user_id')&&!Object.hasOwn(claims,'custom_environment_id'));
+   reason='format';
+   need(claims&&typeof claims==='object'&&!Array.isArray(claims));
+   reason='audience';
+   need(claims.aud===pin.audience);
+   reason='pin';
+   need(claims.iss===issuer&&claims.sub==='owner:'+pin.ownerSlug+':project:'+pin.signerProjectSlug+':environment:production'&&claims.owner===pin.ownerSlug&&claims.owner_id===pin.ownerId&&claims.project===pin.signerProjectSlug&&claims.project_id===pin.signerProjectId&&claims.deployment_id===pin.signerDeploymentId&&claims.environment==='production'&&!Object.hasOwn(claims,'user_id')&&!Object.hasOwn(claims,'custom_environment_id'));
+   reason='expiry';
+   need(validTime());
+   reason='jwks';
    let {keys,fromCache}=await loadKeys(false);
+   reason='signature';
    let ok=verifyWithKeys(keys,header.kid,parts,c);
-   if(!ok&&fromCache){({keys}=await loadKeys(true));ok=verifyWithKeys(keys,header.kid,parts,c);}
-   return validTime()&&ok?validTime:false;
-  }catch{return false;}
+   if(!ok&&fromCache){reason='jwks';({keys}=await loadKeys(true));reason='signature';ok=verifyWithKeys(keys,header.kid,parts,c);}
+   if(!ok){onReject?.('signature');return false;}
+   if(!validTime()){onReject?.('expiry');return false;}
+   return validTime;
+  }catch{onReject?.(reason);return false;}
  };
 }
 
