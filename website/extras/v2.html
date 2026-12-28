@@ -200,23 +200,22 @@
 </section>
 <section id="wallet-view" class="shell-view v2-wallet-view" hidden aria-labelledby="shell-title">
 <div class="wallet-page-toolbar"><p data-text="walletPageIntro">查看錢包資產與個人委託狀態。</p><button id="wallet-page-refresh" class="directory-refresh v2-pull-control" type="button" aria-busy="false"><span class="directory-refresh-icons" aria-hidden="true"><svg class="directory-refresh-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg><span class="directory-refresh-mark"><svg viewBox="0 0 24 24"><path fill="#147052" d="M11 3a9 9 0 0 1 0 18Z"/><path fill="#8ebd64" d="M13 3a9 9 0 0 1 0 18Z"/></svg></span></span><span class="directory-sr-only" data-text="recheck"></span></button></div>
-<div id="wallet-page-empty" class="wallet-page-empty"><div class="wallet-page-empty-copy"><p class="wallet-kicker">Cardano Preprod</p><h2 data-text="walletPageEmptyTitle">連接你的錢包</h2><p data-text="walletPageEmptyNote">登入後查看錢包餘額、收款地址與個人委託資訊。</p></div><button id="wallet-page-connect" type="button" data-text="connect"></button></div>
+<div id="wallet-page-empty" class="wallet-page-empty"><div class="wallet-empty-emblem"><svg class="wallet-dyad-mark" viewBox="0 0 86 62" aria-hidden="true" focusable="false"><path d="M40 0A31 31 0 0 0 40 62Z" fill="#d4edb7"/><path d="M46 0A31 31 0 0 1 46 62Z" fill="#b5d9c6"/></svg></div><div class="wallet-page-empty-copy"><p class="wallet-kicker">Cardano Preprod</p><h2 data-text="walletPageEmptyTitle">連接你的錢包</h2><p data-text="walletPageEmptyNote">登入後查看錢包餘額、收款地址與個人委託資訊。</p></div><button id="wallet-page-connect" type="button" data-text="connect"></button></div>
 <div class="wallet-panel v2-wallet-account" id="wallet-page-active" role="region" aria-labelledby="wallet-provider-name" hidden>
-<div class="wallet-page-top"><span class="wallet-kicker">Cardano Preprod</span><span class="wallet-page-connected-tag" data-text="walletPageConnected">已連接</span></div>
-<h2 id="wallet-provider-name"></h2>
-<dl class="wallet-facts">
-<div class="wallet-page-balance"><dt data-text="walletBalance"></dt><dd id="wallet-balance" aria-live="polite"></dd><small data-text="walletPageBalanceNote"></small></div>
-<div><dt data-text="walletAddress"></dt><dd class="wallet-address"><code id="wallet-address"></code><button type="button" id="wallet-copy" data-text="copyAddress"></button></dd></div>
-</dl>
-<p id="wallet-copy-status" role="status" hidden></p>
-<div class="wallet-roles">
-<div id="wallet-member"><span data-text="member"></span><p id="member-status"></p></div>
-<div><span data-text="creator"></span><p id="creator-status"></p><p id="settings-status"></p></div>
-</div>
-<div class="wallet-actions">
-<button type="button" id="wallet-switch" data-text="switchWallet"></button>
-<button type="button" id="wallet-disconnect" data-text="disconnect"></button>
-</div>
+ <div class="wallet-balance-hero">
+  <svg class="wallet-dyad-mark" viewBox="0 0 86 62" aria-hidden="true" focusable="false"><path d="M40 0A31 31 0 0 0 40 62Z" fill="#d4edb7"/><path d="M46 0A31 31 0 0 1 46 62Z" fill="#b5d9c6"/></svg>
+  <div class="wallet-page-top"><div class="wallet-hero-identity"><span class="wallet-kicker">Cardano Preprod</span><h2 id="wallet-provider-name"></h2></div><span class="wallet-page-connected-tag" data-text="walletPageConnected">已連接</span></div>
+  <dl class="wallet-facts"><div class="wallet-page-balance"><dt data-text="walletBalance"></dt><dd id="wallet-balance" aria-live="polite"></dd><small data-text="walletPageBalanceNote"></small></div></dl>
+ </div>
+ <div class="wallet-account-details">
+  <dl class="wallet-facts"><div><dt data-text="walletAddress"></dt><dd class="wallet-address"><code id="wallet-address"></code><button type="button" id="wallet-copy" data-text="copyAddress"></button></dd></div></dl>
+  <p id="wallet-copy-status" role="status" hidden></p>
+  <div class="wallet-roles">
+   <div id="wallet-member"><span data-text="member"></span><p id="member-status"></p></div>
+   <div><span data-text="creator"></span><p id="creator-status"></p><p id="settings-status"></p></div>
+  </div>
+  <div class="wallet-actions"><button type="button" id="wallet-switch" data-text="switchWallet"></button><button type="button" id="wallet-disconnect" data-text="disconnect"></button></div>
+ </div>
 </div>
 <div class="wallet-smart-section" id="wallet-smart-section" hidden><div id="pay-smart-wallet" hidden></div><div class="wallet-smart-fallback"><h2 data-text="walletSmartTitle">Pay 智慧錢包</h2><p data-text="walletSmartUnavailable"></p></div></div>
 <div class="wallet-page-governance">
