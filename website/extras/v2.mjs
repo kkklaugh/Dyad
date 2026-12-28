@@ -287,6 +287,11 @@ const copy = {
   exitHeading:['確認退出訂閱','Review exit'],
   stakeHeading:['確認質押註冊','Review delegation'],
   technicalDetails:['查看鏈上交易詳情','On-chain transaction details'],
+  nativeStpJoinPreview:['訂閱預覽','Subscription preview'],
+  nativeStpExitPreview:['退出預覽','Exit preview'],
+  nativeStpFeePending:['由錢包試算','Calculated in wallet'],
+  nativeStpActivationPending:['依啟用條件試算','Based on activation conditions'],
+  nativeStpPreviewHelp:['此處只預覽選擇的方案與本金。滑動後開啟 Dyad 錢包，必要時使用 Passkey 解鎖；請在錢包核對實際交易、網路費及適用的啟用費，再確認送出。','This previews your selected plan and principal only. Slide to open Dyad Wallet and unlock with a passkey if needed. Review the actual transaction, network fee and any applicable activation fee in the wallet before approving submission.'],
   slideSign:['滑動以開啟錢包簽名','Slide to open wallet'],
   slideHint:['滑到底端後放開，或聚焦後按 Enter 開啟錢包。','Release at the end, or press Enter when focused.'],
   walletSignPending:['等待錢包確認','Waiting for wallet confirmation'],
@@ -724,8 +729,8 @@ function render() {
   if(quote){
     review.hidden=false;
     if(!review.open){$('review-technical').open=false;review.showModal();}
-    const automatic=isAutoAction(quote.action),opening=quote.action==='autopay-open';
-    $('review-heading').textContent=t(automatic?(opening?'payAutoReview':'payAutoCancelReview'):quote.action==='pay'?'payJoinHeading':quote.action==='join'?'joinHeading':quote.action==='exit'?'exitHeading':'stakeHeading');
+    const nativePreview=quote.nativeStpPreview===true,automatic=isAutoAction(quote.action),opening=quote.action==='autopay-open';
+    $('review-heading').textContent=t(nativePreview?(quote.action==='join'?'nativeStpJoinPreview':'nativeStpExitPreview'):automatic?(opening?'payAutoReview':'payAutoCancelReview'):quote.action==='pay'?'payJoinHeading':quote.action==='join'?'joinHeading':quote.action==='exit'?'exitHeading':'stakeHeading');
     const shopName=(quote.action==='pay'||automatic?payListings:listings).find(x=>x.id===quote.shop)?.name||membershipGroups.find(x=>x.shop===quote.shop)?.merchantName||profile?.name;
     const context=[shopName,quote.tier].filter(Boolean).join(' · ');
     $('review-context-row').hidden=!context;
@@ -734,7 +739,7 @@ function render() {
     $('review-principal-row').hidden=reviewAmount==null;
     $('review-principal-label').textContent=t(automatic?(opening?'payAutoDeposit':'payAutoRefund'):quote.action==='pay'?'payPrice':quote.action==='exit'?'exitPrincipal':'principal');
     $('review-principal').textContent=reviewAmount==null?'':tAda(reviewAmount);
-    $('review-fee').textContent=tAda(quote.feeLovelace);
+    $('review-fee').textContent=nativePreview?t('nativeStpFeePending'):tAda(quote.feeLovelace);
     $('review-fee-label').textContent=t(automatic?'payAutoWalletFee':'fee');
     $('review-auto-details').hidden=!automatic;
     if(automatic){
@@ -754,16 +759,16 @@ function render() {
       $('review-auto-collateral-return').textContent=tAda(quote.collateralReturnLovelace);
     }
     $('review-activation-row').hidden=quote.action!=='join';
-    $('review-activation').textContent=quote.activationMode==='charged'?tAda(quote.activationLovelace):t(quote.activationMode==='waived'?'activationWaived':'activationOff');
-    $('review-description').textContent=t(automatic?(opening?'payAutoOpenHelp':memberFeeRecord(quote)?'payAutoCancelHelp':'payAutoCancelHelpLegacy'):quote.action==='pay'?'payReview':quote.action==='join'?'joinReview':quote.action==='exit'?'exitReview':'setupReview')+(quote.action==='join'&&quote.activationMode==='charged'?' '+t('activationPaidHint'):'');
-    $('review-technical').hidden=!(quote.hybridAddress||quote.pool);
+    $('review-activation').textContent=nativePreview?t(quote.selection.activationFee?'nativeStpActivationPending':'activationOff'):quote.activationMode==='charged'?tAda(quote.activationLovelace):t(quote.activationMode==='waived'?'activationWaived':'activationOff');
+    $('review-description').textContent=t(automatic?(opening?'payAutoOpenHelp':memberFeeRecord(quote)?'payAutoCancelHelp':'payAutoCancelHelpLegacy'):quote.action==='pay'?'payReview':quote.action==='join'?'joinReview':quote.action==='exit'?'exitReview':'setupReview')+(nativePreview?' '+t('nativeStpPreviewHelp'):quote.action==='join'&&quote.activationMode==='charged'?' '+t('activationPaidHint'):'');
+    $('review-technical').hidden=nativePreview||!(quote.hybridAddress||quote.pool);
     $('review-detail').textContent=quote.hybridAddress||quote.pool||'';
   }else{if(review.open)review.close();review.hidden=true;}
   $('cancel-transaction').disabled=busy;
   $('review-feedback').hidden=!quote||!feedback;
   $('review-feedback').textContent=feedback?t(feedback):'';
   $('slide-sign-track').querySelector('.slide-sign-label').textContent=t(busy?'walletSignPending':'slideSign');
-  slideSign.update(quote?.txHash??null,Boolean(quote&&!locked));
+  slideSign.update(quote?.nativeStpPreview===true?quote:quote?.txHash??null,Boolean(quote&&!locked));
   renderReceiptArchive();
   {
     renderRevenue();
@@ -1811,8 +1816,8 @@ async function prove(operation,params={},mode='stake') {
     if(operation==='publish'||operation==='register'||operation==='unlist'){successNotice=operation==='publish'&&!(params.offers??params.payOffers??[]).some(o=>o.enabled!==false)?'unlist':operation;if(operation!=='register')void readDirectory();}
   });
 }
-// Existing green merchant cards / exit actions route only typed selections;
-// the private signer independently obtains and displays the final actual fee.
+// Existing green merchant cards / exit actions preview only a typed selection;
+// the private signer independently obtains and displays the actual transaction.
 function nativeStpSelection(input){
  if(input.action==='join'){
   const entry=listings.find(x=>x.id===input.shop),offer=entry?.offers?.find(x=>x.id===input.tier&&x.enabled!==false);
@@ -1821,6 +1826,38 @@ function nativeStpSelection(input){
  }
  const position=membershipGroups.flatMap(g=>g.positions).find(p=>p.txHash===input.txHash&&p.outputIndex===input.outputIndex);
  return {kind:'stake-to-perk',action:'exit',position:{txHash:input.txHash,outputIndex:input.outputIndex},principalLovelace:position?.lovelace??null};
+}
+function canPreviewNativeStp(active,action){
+ return Boolean(active&&nativeIdentity()&&validPortfolio()&&(active.api.nativeHandoffReadOnly===true?nativeHandoff.productReady('stake')&&nativeWalletAvailable():stpModeAllows(active.api.nativeStpProduct,action)&&active.api.nativeStpProductStatusEnabled===true));
+}
+function prepareNativeStpPreview(input){
+ const active=session.current;
+ if(busy||quote||receiptState==='awaiting')return;
+ const selection=nativeStpSelection(input);
+ if(!selection||!stpSelection(selection)){feedback='price-changed';render();return;}
+ if(!canPreviewNativeStp(active,selection.action)){feedback='nativeSameTabReadOnly';render();return;}
+ // This is not a quote or a signable body. Bind the user-visible selection
+ // to the current wallet and session. Only the completed slide opens signer.
+ quote={nativeStpPreview:true,active,owner:active.address,generation,input:{...input},selection,action:selection.action,shop:input.shop,tier:input.tier,principalLovelace:selection.principalLovelace};
+ feedback='';render();
+}
+function openNativeStpPreview(prepared){
+ const active=session.current;
+ if(busy||receiptState==='awaiting'||quote!==prepared)return;
+ const current=nativeStpSelection(prepared.input);
+ if(active!==prepared.active||active?.address!==prepared.owner||generation!==prepared.generation||!canPreviewNativeStp(active,prepared.action)){
+  quote=null;slideSign.reset();feedback='nativeSameTabReadOnly';render();return;
+ }
+ if(!current||!stpSelection(current)||JSON.stringify(current)!==JSON.stringify(prepared.selection)){
+  quote=null;slideSign.reset();feedback='price-changed';render();return;
+ }
+ if(current.action==='join'&&membershipGroups.some(g=>g.shop===current.shop&&g.positions.length)){
+  quote=null;slideSign.reset();feedback='already-subscribed';render();return;
+ }
+ // Consume the preview before opening, with no await before window.open.
+ // A duplicate activation or a cancelled preview cannot dispatch.
+ quote=null;slideSign.reset();render();
+ return runNativeStp(current);
 }
 function stpJournalApi(wallet){
  return wallet?.id===nativeWalletId&&wallet.api.nativeStpProductStatusEnabled===true&&typeof wallet.api.stpProductPending==='function'&&typeof wallet.api.stpProductStatus==='function';
@@ -1881,12 +1918,18 @@ async function runNativeStp(selection){
    feedback=journal.unavailable?'nativeTxService':journal.finalizing?'nativeTxFinalizing':'receiptWaiting';render();return;
   }
   if(!stpModeAllows(wallet.api.nativeStpProduct,selection.action)){feedback='nativeSameTabReadOnly';return;}
-  const result=await wallet.api.executeStpProduct(selection,wallet.address);
-  if(!await recheck(wallet)||!stpReceipt(result))return;
+  const submittedGeneration=generation,owner=wallet.address;
+  const result=await wallet.api.executeStpProduct(selection,owner);
+  const live=()=>generation===submittedGeneration&&session.current===wallet&&wallet.address===owner;
+  if(!live()||!stpReceipt(result)||result.action!==selection.action)return;
   if(result.status==='declined'){declined=true;feedback='sign-cancelled';return;}
   if(!['submitted','pending'].includes(result.status))throw Error('wallet-request-denied');
+  // The exact-origin typed signer only returns this receipt after its own
+  // owner checks. Retrieve the durable owner-bound journal immediately; two
+  // generic identity RPCs here delay closing but cannot authorize anything.
   const pending=await wallet.api.stpProductPending();
-  if(!pending||pending.txHash!==result.txHash||pending.action!==result.action||!installNativeStpJournalReceipt(wallet,pending))throw Error('wallet-request-denied');
+  if(!live())return;
+  if(!pending||pending.txHash!==result.txHash||pending.kind!==result.kind||pending.action!==result.action||!installNativeStpJournalReceipt(wallet,pending))throw Error('wallet-request-denied');
   installedAfterDispatch=true;
   receipt.shop=selection.shop;receipt.tier=selection.tier;freshReceipt=receipt.txHash;if(receipt.action==='join')freshJoin=receipt.txHash;
   try{localStorage.setItem(receiptKey(),JSON.stringify(receipt));}catch{}
@@ -1902,7 +1945,7 @@ async function runNativeStp(selection){
  if(receipt?.kind==='stake-to-perk'&&receiptState==='awaiting')void checkReceipt();
 }
 async function prepare(input) {
-  if(nativeIdentity()&&['join','exit'].includes(input.action)){const selection=nativeStpSelection(input);if(!selection||!stpSelection(selection)){feedback='price-changed';render();return;}return runNativeStp(selection);}
+  if(nativeIdentity()&&['join','exit'].includes(input.action))return prepareNativeStpPreview(input);
   if(!requireTransactionWallet())return;
   if (receiptState==='awaiting'||busy) return;
   if(input.action==='pay'||input.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true)){
@@ -1943,8 +1986,9 @@ async function prepare(input) {
   }
 }
 async function sign() {
-  if(!requireTransactionWallet())return;
   const prepared=quote;
+  if(prepared?.nativeStpPreview===true)return openNativeStpPreview(prepared);
+  if(!requireTransactionWallet())return;
   if (!prepared || receiptState==='awaiting') return;
   if(prepared.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true||!memberFeeRecord(prepared))){feedback='autopay-enrollment-paused';render();return;}
   return run(async active=>{
