@@ -11,6 +11,7 @@ const id=/^[a-zA-Z0-9_-]{20,128}$/;
 const hex=/^(?:[a-f0-9]{2})+$/;
 const headers={'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const json=(v,status=200,additional={})=>Response.json(v,{status,headers:{...headers,...additional}});
+const safeNativeErrorCodes=new Set(['native-pay-product-transport-denied','native-pay-product-paused','native-pay-product-denied','native-stp-product-denied','native-stp-product-proof-denied','native-stp-product-parent-proof-denied','native-product-different-rail-pending','native-pay-journal-conflict','native-chain-read-denied','stale-passkey-authorization','stale-chain-read','wrong-wallet','invalid-journal','invalid-passkey-envelope','invalid-callback','oauth-endpoint','invalid-request','large-request']);
 const flowCookie=v=>'__Host-dyad-native-flow='+v+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300';
 const clearCookie=name=>name+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 function cookie(req,name){
@@ -97,6 +98,11 @@ export function nativeHttp({origin,clientId,clientSecret,store,oauthClient,now=D
    }
    if(url.pathname===prefix+'journal/attempt'){if(!managedSigning||origin===PASSKEY_ORIGIN&&transactionsEnabled!==true)return json({code:'native-signing-paused'},503);only(data,['address','hash',...journalFields]);assertTicket(data);if(address!==data.address||!/^[a-f0-9]{64}$/.test(data.hash))throw Error('wrong-wallet');return json({ok:await store.journalMark(session.subject,address,data.hash,authorize(data))});}
    return json({code:'not-found'},404);
-  }catch{return json({code:'native-wallet-denied'},403);}
+  }catch(e){
+   const safePath=url.pathname.startsWith(prefix)?url.pathname.slice(prefix.length).replace(/[^a-z0-9/_-]/gi,'').slice(0,40):'other';
+   const safeReason=typeof e?.message==='string'&&safeNativeErrorCodes.has(e.message)?e.message:'unknown';
+   console.warn('native-wallet-denied',safePath,safeReason);
+   return json({code:'native-wallet-denied'},403);
+  }
  };
 }
