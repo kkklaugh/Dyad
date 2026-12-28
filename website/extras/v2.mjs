@@ -27,6 +27,7 @@ const copy = {
   nativeTxCurrentBinding:['錢包連線資料核對失敗，原登入保留。請先確認訂閱狀態。','Wallet connection verification failed. Sign-in retained; check subscription status.'],
   nativeTxDenied:['錢包服務未允許本次請求，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service denied this request. Sign-in retained; check subscription status before sending again.'],
   nativeTxService:['錢包服務暫時無法使用，原登入保留。請先查詢訂閱狀態，勿重送。','Wallet service is unavailable. Sign-in retained; check subscription status before sending again.'],
+  nativeTxFinalizing:['上一筆交易已上鏈，正等待 6 個區塊最終確認（約 2 分鐘）後即可進行下一筆。','Previous transaction is on-chain; wait for 6-block finality (~2 min) before starting the next one.'],
   nativeTxTimeout:['錢包服務處理逾時，原登入保留。結果未確認，請先查詢訂閱狀態。','Wallet service timed out. Sign-in retained; check subscription status.'],
   nativeTxClock:['無法確認交易有效時間，原登入保留。請先查詢訂閱狀態，勿重送。','Could not verify transaction time. Sign-in retained; check subscription status before sending again.'],
   nativeTxChain:['鏈上資料暫時無法確認，原登入保留。請先查詢訂閱狀態，勿重送。','Chain data unavailable. Sign-in retained; check subscription status before sending again.'],
@@ -1397,11 +1398,11 @@ async function connect(providerId,options={}) {
    portfolioPass=kept.accessPass;portfolioExpiry=kept.accessPassExpiresAt;walletState='connected';payMemberState='checking';
    const issues={'wallet-current-precheck':'nativeTxCurrentIdentity','wallet-current-postcheck':'nativeTxCurrentIdentity','wallet-current-session':'nativeTxCurrentIdentity','wallet-current-owner':'nativeTxCurrentIdentity','wallet-current-binding':'nativeTxCurrentBinding','wallet-current-capability':'nativeTxCurrentCapability','wallet-current-hidden':'nativeTxCurrentHidden','wallet-current-aborted':'nativeTxCurrentAborted','wallet-service-denied':'nativeTxDenied','wallet-request-denied':'nativeTxDenied','wallet-service-unavailable':'nativeTxService','wallet-service-timeout':'nativeTxTimeout','wallet-request-timeout':'nativeTxTimeout','wallet-clock-unavailable':'nativeTxClock','wallet-chain-unavailable':'nativeTxChain'};
    const deliberate=reason==='wallet-action-complete',declined=reason==='wallet-action-declined';
-   feedback=deliberate?'':declined?'sign-cancelled':reason==='wallet-action-pending'?'receiptWaiting':reason==='wallet-action-expired'?'receiptExpired':issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
+   feedback=deliberate?'':declined?'sign-cancelled':reason==='wallet-action-finalizing'?'nativeTxFinalizing':reason==='wallet-action-pending'?'receiptWaiting':reason==='wallet-action-expired'?'receiptExpired':issues[reason]??(meta?.actionDispatched===false?'nativeTxNotStarted':'nativeTxDisconnected');
    render();walletUi.connected();
    if(view==='wallet')void refreshWalletWorkspace(false);
    void readPayPositions();void readPosition();
-   if(receipt?.kind==='stake-to-perk'&&receiptState==='awaiting')void checkReceipt({publicOnly:true});
+   if(receipt?.kind==='stake-to-perk'&&receiptState==='awaiting'&&reason!=='wallet-action-finalizing'&&reason!=='wallet-service-unavailable')void checkReceipt({publicOnly:true});
   })();
   return restorePromise;
  };
@@ -1516,8 +1517,8 @@ async function resumeNativePayHandoff(){
    await run(async wallet=>{outcome=await settleNativeStpJournal(wallet);},{initialFeedback:'nativeTxPreparing'});
    if(session.current!==next.active||!validPortfolio())return;
    if(!outcome.ready){
-    feedback=outcome.unavailable?'nativeTxService':'receiptWaiting';render();
-    if(typedFallback)await typedFallback(outcome.unavailable?'wallet-service-unavailable':'wallet-action-pending',{actionDispatched:!!outcome.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(outcome.pending.phase)});
+    feedback=outcome.unavailable?'nativeTxService':outcome.finalizing?'nativeTxFinalizing':'receiptWaiting';render();
+    if(typedFallback)await typedFallback(outcome.unavailable?'wallet-service-unavailable':outcome.finalizing?'wallet-action-finalizing':'wallet-action-pending',{actionDispatched:!!outcome.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(outcome.pending.phase)});
     return;
    }
   }
@@ -1835,37 +1836,34 @@ function installNativeStpJournalReceipt(wallet,p,status='awaiting'){
  rememberReceipt(current,status,status==='included'?current.block:undefined);
  return true;
 }
-// Only the verified unlocked signer can settle its existing journal. One
-// status query, then reread pending after a true terminal result; a public
-// receipt never unlocks a transaction rail.
+// Only the verified unlocked signer can settle its existing journal. A
+// terminal status response has already atomically settled the journal
+// server-side; a public 1-block receipt never unlocks a transaction rail.
 async function settleNativeStpJournal(wallet){
  const token=generation,live=()=>generation===token&&session.current===wallet;
- let previous=null,terminal=false;
+ let previous=null,terminal=false,alreadyIncluded=false;
  if(!stpJournalApi(wallet)||!live())return {ready:false,unavailable:true};
  try{
   previous=await wallet.api.stpProductPending();
   if(!live())return {ready:false};
   if(!stpPending(previous))throw Error('wallet-request-denied');
   if(previous===null)return {ready:true};
+  alreadyIncluded=receipt?.txHash===previous.txHash&&receiptState==='included';
   const query={kind:previous.kind,action:previous.action,txHash:previous.txHash,expiresAtSlot:previous.expiresAtSlot};
   const proof=await wallet.api.stpProductStatus(query);
   if(!live())return {ready:false};
   if(!stpReceipt(proof)||proof.kind!==query.kind||proof.action!==query.action||proof.txHash!==query.txHash||['submitted','declined'].includes(proof.status))throw Error('wallet-request-denied');
   terminal=['confirmed','expired-unconfirmed','absent-never-reserved'].includes(proof.status);
-  if(!terminal){installNativeStpJournalReceipt(wallet,previous);return {ready:false,pending:previous,unavailable:proof.status==='unknown'};}
+  if(!terminal){
+   if(!alreadyIncluded)installNativeStpJournalReceipt(wallet,previous);
+   return {ready:false,pending:previous,unavailable:proof.status==='unknown',finalizing:alreadyIncluded&&proof.status==='pending'};
+  }
   if(!installNativeStpJournalReceipt(wallet,previous,proof.status==='confirmed'?'included':'expired'))return {ready:false,unavailable:true};
   // Do not show the old receipt as completion of the newly requested action.
   freshReceipt=null;freshJoin=null;successNotice=null;if(islandPhase)resetIsland();
-  const remaining=await wallet.api.stpProductPending();
-  if(!live())return {ready:false};
-  if(!stpPending(remaining))throw Error('wallet-request-denied');
-  if(remaining!==null){
-   if(remaining.txHash!==previous.txHash)installNativeStpJournalReceipt(wallet,remaining);
-   return {ready:false,pending:remaining,unavailable:true};
-  }
   return {ready:true};
  }catch{
-  if(live()&&!terminal&&stpPending(previous)&&previous)installNativeStpJournalReceipt(wallet,previous);
+  if(live()&&!terminal&&!alreadyIncluded&&stpPending(previous)&&previous)installNativeStpJournalReceipt(wallet,previous);
   return {ready:false,pending:!terminal&&stpPending(previous)?previous:null,unavailable:true};
  }
 }
@@ -1878,9 +1876,9 @@ async function runNativeStp(selection){
   const journal=await settleNativeStpJournal(wallet);
   if(session.current!==wallet)return;
   if(!journal.ready){
-   journalBlock=journal.unavailable?'wallet-service-unavailable':'wallet-action-pending';
+   journalBlock=journal.unavailable?'wallet-service-unavailable':journal.finalizing?'wallet-action-finalizing':'wallet-action-pending';
    installedAfterDispatch=!!journal.pending&&['attempt-requested','attempted','dispatch-started','submitted'].includes(journal.pending.phase);
-   feedback=journal.unavailable?'nativeTxService':'receiptWaiting';render();return;
+   feedback=journal.unavailable?'nativeTxService':journal.finalizing?'nativeTxFinalizing':'receiptWaiting';render();return;
   }
   if(!stpModeAllows(wallet.api.nativeStpProduct,selection.action)){feedback='nativeSameTabReadOnly';return;}
   const result=await wallet.api.executeStpProduct(selection,wallet.address);

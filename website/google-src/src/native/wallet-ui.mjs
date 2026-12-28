@@ -128,7 +128,7 @@ const publicTransactionRpc=nativeRpc({pin:publicReadPin,typedOnly:true,getApi:()
  payProduct:()=>authViaPasskey&&identity?.passkeySessionVerified===true&&productCapability(identity?.nativePayProduct)?identity.nativePayProduct:null,
  stpProduct:()=>authViaPasskey&&identity?.passkeySessionVerified===true&&stpCapability(identity?.nativeStpProduct)?identity.nativeStpProduct:null,lock,
  onPhase:phase=>{
-  const text={connected:'Preparing your transaction…','receipt-check':'Checking transaction status…','product-review-preparing':'Verifying transaction details…','product-unavailable':'This transaction is temporarily unavailable. Return to Dyad.','product-submitted':'Transaction submitted. Returning to Dyad…','product-pending':'Transaction result pending. Returning to Dyad…','product-declined':'Transaction declined. Returning to Dyad…','product-status-ready':'Transaction status checked. Returning to Dyad…'};
+  const text={connected:'Preparing your transaction…','receipt-check':'Checking transaction status…','product-review-preparing':'Verifying transaction details…','product-unavailable':'This transaction is temporarily unavailable. Return to Dyad.','product-submitted':'Transaction submitted. Returning to Dyad…','product-pending':'Transaction result pending. Returning to Dyad…','product-declined':'Transaction declined. Returning to Dyad…','product-status-ready':'Previous transaction verified.'};
   // Only a successfully authenticated, exact-origin public transaction
   // channel switches to signing-only. Standalone management and first
   // enrollment/recovery retain their existing wallet sections.
@@ -141,6 +141,7 @@ const publicTransactionRpc=nativeRpc({pin:publicReadPin,typedOnly:true,getApi:()
   if(phase==='connected'){
    render();show('logout',false);
   }
+  if(phase==='product-review-preparing')delete document.body.dataset.transactionOutcome;
   if(text[phase]&&!(phase==='receipt-check'&&document.body.dataset.transactionOutcome==='1'))status(text[phase]);
   if(['product-submitted','product-pending','product-declined','product-status-ready'].includes(phase))document.body.dataset.transactionOutcome='1';
  }});
