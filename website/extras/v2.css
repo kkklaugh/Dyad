@@ -1596,3 +1596,76 @@ body.v2-shell .wallet-delegation-dialog{
   .wallet-delegation-dialog .wallet-directory-option,.wallet-directory-mark{transition:none}
   .wallet-delegation-dialog .wallet-directory-option:active{transform:none}
 }
+
+/* Wallet workspace: one continuous Dyad surface, not nested cards. */
+body.v2-shell:has(#wallet-view:not([hidden])){
+ background:radial-gradient(ellipse at 79% 0%,#d4edb7 0%,transparent 56%),radial-gradient(ellipse at 0% 12%,#b7dacb 0%,transparent 49%),linear-gradient(170deg,#eef5e7 0%,#f7f8f4 64%,#f2f4f2 100%);
+}
+body.v2-shell:has(#wallet-view:not([hidden]))>header{background:transparent}
+body.v2-shell #wallet-view.v2-wallet-view{gap:26px 38px;padding:0 clamp(7px,1.25vw,20px) 24px;color:#153d2f}
+body.v2-shell #wallet-view .wallet-page-toolbar{justify-content:flex-end;min-height:0;margin-bottom:-20px}
+body.v2-shell #wallet-view .wallet-page-empty,body.v2-shell #wallet-view .v2-wallet-account,
+body.v2-shell #wallet-view .wallet-balance-hero,body.v2-shell #wallet-view .wallet-page-governance,
+body.v2-shell #wallet-view .wallet-smart-fallback,
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card,
+body.v2-shell #wallet-view #setting-dyad-wallet{
+ background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible
+}
+body.v2-shell #wallet-view .wallet-page-empty{padding:34px 0;min-height:210px}
+body.v2-shell #wallet-view .wallet-empty-emblem{border-radius:50%;background:#153d2f}
+body.v2-shell #wallet-view .v2-wallet-account{gap:32px;padding:0}
+body.v2-shell #wallet-view .wallet-balance-hero{min-height:0;padding:36px 0 24px;gap:24px;overflow:hidden}
+.wallet-balance-hero>.wallet-dyad-mark{right:-12px;bottom:-30px;width:clamp(145px,24vw,250px);opacity:.10}
+body.v2-shell #wallet-view #wallet-provider-name{font-size:clamp(1rem,2vw,1.2rem);font-weight:680}
+.wallet-balance-hero .wallet-kicker{font-size:.7rem;font-weight:600;letter-spacing:.03em}
+body.v2-shell #wallet-view .wallet-balance-hero #wallet-balance{font-size:clamp(3.25rem,6.3vw,5.5rem);line-height:1.02;letter-spacing:-.06em;font-weight:780}
+.wallet-balance-hero .wallet-page-balance dt{font-size:1rem}
+.wallet-page-balance small{font-size:.73rem;display:block;margin-top:10px}
+.wallet-page-connected-tag::before{box-shadow:none}
+.wallet-account-details{padding:30px 0 10px;gap:13px;justify-content:center}
+.wallet-account-details .wallet-address{border:0}
+.wallet-account-details .wallet-address code,.wallet-page-stake-address code{font-size:.85rem;color:#365a49}
+.wallet-extra-details{padding:0;margin:0;background:transparent;border:0;border-radius:0}
+.wallet-extra-details summary{cursor:pointer;font-size:.83rem;font-weight:650;color:#456554;padding:10px 0;min-height:44px;box-sizing:border-box}
+.wallet-extra-details .wallet-roles{margin:0 0 10px;padding:0}
+body.v2-shell #wallet-view .v2-wallet-account button:not(:disabled){background:transparent;color:#153d2f;padding:8px 12px}
+body.v2-shell #wallet-view .v2-wallet-account button:not(:disabled):hover{background:#153d2f12}
+body.v2-shell #wallet-view #wallet-switch:not(:disabled){background:#153d2f;color:#f8fcf5}
+body.v2-shell #wallet-view .wallet-page-governance,
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card,
+body.v2-shell #wallet-view .wallet-smart-fallback{padding:18px 0 12px;border-top:1px solid #153d2f20}
+body.v2-shell #wallet-view .wallet-page-section-heading h2,
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-heading h4,
+body.v2-shell #wallet-view .wallet-smart-fallback h2{font-size:clamp(1.25rem,2.4vw,1.6rem);line-height:1.2;font-weight:750;letter-spacing:-.025em}
+.wallet-page-governance{gap:8px}
+.wallet-page-stake-address{border:0}
+.wallet-delegation-card{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:12px 0}
+.wallet-delegation-top{grid-column:1;grid-row:1;gap:10px}
+.wallet-delegation-icon{background:transparent;border-radius:0;flex-basis:25px}
+.wallet-delegation-top h3{font-size:1.03rem;margin:0;font-weight:700}
+.wallet-delegation-value{grid-column:1;grid-row:2;padding-inline-start:35px}
+body.v2-shell #wallet-view .wallet-delegation-value strong{font-size:1rem;font-weight:700}
+body.v2-shell #wallet-view .wallet-delegation-card button{grid-column:2;grid-row:1/span 2;min-height:44px}
+body.v2-shell #wallet-view .wallet-delegation-card button:not(:disabled){background:transparent;color:#245d43;font-size:.85rem;font-weight:700;padding:8px 0 8px 10px}
+body.v2-shell #wallet-view .wallet-delegation-card button:not(:disabled):hover{background:#153d2f0d}
+.wallet-delegation-card+.wallet-delegation-card{border-color:#153d2f14}
+.wallet-delegation-limit{border:0;padding-top:4px}
+#pay-smart-wallet .v3-wallet-balance-label{margin-top:12px}
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-balance{font-size:clamp(2.6rem,4.5vw,3.75rem);font-weight:780;letter-spacing:-.055em}
+#pay-smart-wallet .v3-wallet-facts{border:0;padding:2px 0;margin:12px 0}
+#pay-smart-wallet .v3-wallet-fact strong{font-size:1.02rem}
+#pay-smart-wallet .v3-wallet-mandate{border-color:#153d2f14}
+body.v2-shell #wallet-view #pay-smart-wallet button.v3-wallet-secondary:not(:disabled){background:transparent;color:#245d43}
+body.v2-shell #wallet-view #pay-smart-wallet button.v3-wallet-secondary:not(:disabled):hover{background:#153d2f12}
+body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-warning{color:#694b1a;background:#f4e5c6;padding:8px 10px;border-radius:10px}
+@media(max-width:760px){
+ body.v2-shell:has(#wallet-view:not([hidden]))>header{background:#e9f3e5d9;backdrop-filter:blur(16px)}
+ body.v2-shell #wallet-view.v2-wallet-view{padding:0 10px 20px;gap:20px}
+ body.v2-shell #wallet-view .v2-wallet-account{gap:0}
+ body.v2-shell #wallet-view .wallet-balance-hero{padding:20px 0 18px;gap:22px}
+ body.v2-shell #wallet-view .wallet-balance-hero #wallet-balance{font-size:clamp(2.75rem,12.5vw,4.4rem)}
+ body.v2-shell #wallet-view .wallet-account-details{padding:0;gap:7px}
+ body.v2-shell #wallet-view .wallet-account-details .wallet-actions{margin-top:1px}
+ body.v2-shell #wallet-view .wallet-page-governance,body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card,body.v2-shell #wallet-view .wallet-smart-fallback{padding:18px 0 8px}
+ body.v2-shell #wallet-view .wallet-page-empty{padding:26px 0}
+}
