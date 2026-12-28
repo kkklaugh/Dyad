@@ -33,6 +33,17 @@ export function nativeHttp({origin,clientId,clientSecret,store,oauthClient,now=D
  if(new URL(origin).origin!==origin||!origin.startsWith('https://')||!clientId||!clientSecret||!store)throw Error('native-wallet-unconfigured');
  const passkeys=passkeysEnabled===true?nativePasskeyApi({origin,store:passkeyStore,bindingStore:store,managementStore,now}):null;
  const oauth=oauthClient??new OAuth2Client({clientId,clientSecret,redirectUri:redirect});
+ const management=!!passkeys&&!!managementStore&&typeof authorizePasskeyJournal==='function';
+ const context=async bearer=>{
+   const at=now();
+   if(typeof store.getSessionContext==='function')return store.getSessionContext(bearer,origin,at,management);
+   // Compatibility for lightweight fixture stores only; deployed store uses
+   // its single SQL snapshot. No mutable authorization is cached.
+   const session=await store.getSession(bearer,origin,at);if(!session)return null;
+   const address=await store.getBinding(session.subject),recovery=management?await managementStore.state(session,at):null;
+   return {session,address,recovery};
+ };
+
  return async req=>{
   const url=new URL(req.url);
   if(url.origin!==origin||!url.pathname.startsWith('/api/native-wallet/'))return json({code:'not-found'},404);
@@ -55,11 +66,11 @@ export function nativeHttp({origin,clientId,clientSecret,store,oauthClient,now=D
    }
    const bearer=cookie(req,'__Host-dyad-native');
    if(!bearer)return json({code:'unauthenticated'},401);
-   const session=await store.getSession(bearer,origin,now());if(!session)return json({code:'unauthenticated'},401,{'Set-Cookie':clearCookie('__Host-dyad-native')});assertSession(session,origin,now());
-   if(url.pathname===prefix+'logout'&&req.method==='POST'){only(await bounded(req,100),[]);await store.revokeSession(bearer,origin);return json({ok:true},200,{'Set-Cookie':clearCookie('__Host-dyad-native')});}
-   const address=await store.getBinding(session.subject);
-   const management=!!passkeys&&!!managementStore&&typeof authorizePasskeyJournal==='function';
-   const recovery=management?await managementStore.state(session,now()):null;
+   if(url.pathname===prefix+'logout'&&req.method==='POST'){
+    const session=await store.getSession(bearer,origin,now());if(!session)return json({code:'unauthenticated'},401,{'Set-Cookie':clearCookie('__Host-dyad-native')});assertSession(session,origin,now());
+    only(await bounded(req,100),[]);await store.revokeSession(bearer,origin);return json({ok:true},200,{'Set-Cookie':clearCookie('__Host-dyad-native')});
+   }
+   const current=await context(bearer);if(!current)return json({code:'unauthenticated'},401,{'Set-Cookie':clearCookie('__Host-dyad-native')});const {session,address,recovery}=current;assertSession(session,origin,now());
    const managedSigning=signingEnabled===true&&(origin!==PASSKEY_ORIGIN&&!passkeys||management&&recovery?.recoveryReady===true&&recovery?.passkeySessionVerified===true);
    const authorize=(data)=>management?(c)=>authorizePasskeyJournal(c,session,address,now(),data.credentialId,data.verificationVersion):undefined;
    const journalFields=management?['credentialId','verificationVersion']:[];
@@ -79,9 +90,9 @@ export function nativeHttp({origin,clientId,clientSecret,store,oauthClient,now=D
     const rows=await chainRead({path:input.path,body:input.body,address});
     // No response after session logout/revocation, address or proof change,
     // or verification expiry during the network read.
-    const fresh=await store.getSession(bearer,origin,now());assertSession(fresh,origin,now());
-    if(fresh.subject!==session.subject||fresh.sessionId!==session.sessionId||await store.getBinding(fresh.subject)!==address)throw Error('stale-chain-read');
-    const state=await managementStore.state(fresh,now());
+    const latest=await context(bearer),fresh=latest?.session;assertSession(fresh,origin,now());
+    if(fresh.subject!==session.subject||fresh.sessionId!==session.sessionId||latest.address!==address)throw Error('stale-chain-read');
+    const state=latest.recovery;
     if(!state.recoveryReady||!state.passkeySessionVerified||state.passkeyVerifiedCredentialId!==input.credentialId||state.passkeyVerificationVersion!==input.verificationVersion)throw Error('stale-chain-read');
     return json(rows);
    }

@@ -11,7 +11,7 @@ import {diagnoseNativeKoiosTransport} from './native-koios-transport-diagnostics
 import {nativeManualEndpointMode} from './native-manual-owner-endpoint.mjs';
 import {manualDigest,manualOwner,manualHash,manualJournalDigest} from './native-manual-owner-wire.mjs';
 import {createNativeOwnerTerminal} from './native-owner-terminal.mjs';
-import {nativeHandoffScope,nativeHandoffParentIssuer} from './native-handoff.mjs';
+import {nativeHandoffScope,nativeHandoffParentIssuer,nativeHandoffStpPreviewPath} from './native-handoff.mjs';
 import {createNativeHandoffSnapshot} from './native-handoff-snapshot.mjs';
 import {createNativeHandoffSnapshot as createNativeProductSnapshot} from './native-product-snapshot.mjs';
 import {timingSafeEqual} from 'node:crypto';
@@ -203,7 +203,10 @@ export async function evergreen(req) {
     const handoffIssuer=oidc&&nativeHandoffScope(env,origin,scope)?nativeHandoffParentIssuer(env):null;
     const manualMode=oidc&&walletConfig?.mode==='preview'?nativeManualEndpointMode(env,origin,scope):null;
     const nativeHandoffConfig=handoffIssuer?{issuer:handoffIssuer,snapshot:createNativeHandoffSnapshot(fetch,Date.now),productHints:{stake:!!productReleaseOperatorPin&&!!stpOperatorPin&&env.DYAD_NATIVE_STP_PRODUCT_STATUS_ENABLED==='1',pay:!!productReleaseOperatorPin&&validReviewedPublicFinitePayWalletPin(reviewedPublicFinitePayWalletPin)&&env.DYAD_NATIVE_PAY_PRODUCT_STATUS_ENABLED==='1'},
-      preflight:nativeReadPreflight(env,manualMode)}:undefined;
+      preflight:nativeReadPreflight(env,manualMode),
+      // Estimate requests use the existing chain runtime, not the private
+      // signer release resolver or its database; no new write capability.
+      stpPreview:new URL(req.url).pathname===nativeHandoffStpPreviewPath?createNativeStpParentRuntime({chain,secret})?.preview:undefined}:undefined;
     // The pinned signer deployment is the issuer of the freshly verified
     // Passkey/session and actual local journal statement; the parent also
     // independently verifies owner CIP8 for consent and chain/body evidence.

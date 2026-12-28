@@ -4,8 +4,8 @@ import {createNativeStpReads} from '../../google-src/src/native/stp-reads.mjs';
 import {createStpProductVerifier,stpQuoteFromBuilder} from '../../google-src/src/native/stp-product-policy.mjs';
 import {createWalletPreparationLedger} from './wallet-preparation-ledger.mjs';
 import {createNativeHandoffSnapshot} from './native-handoff-snapshot.mjs';
-import {stpMarkerVerifier,stpParentTerms} from './native-stp-product-proof.mjs';
-import {stpProductValiditySlots} from '../../extras/v2.stp-product-wire.mjs';
+import {stpMarkerVerifier,stpParentTerms,stpCatalogRevision} from './native-stp-product-proof.mjs';
+import {stpAddress,stpSelection,stpProductValiditySlots,principal} from '../../extras/v2.stp-product-wire.mjs';
 import {getTier,walletIdentity,stakeLovelace} from './evergreen-policy.mjs';
 const need=x=>{if(!x)throw Error('native-stp-product-parent-runtime-denied');};
 const base='https://preprod.koios.rest/api/v1/';
@@ -47,6 +47,37 @@ export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=D
   need(Number.isSafeInteger(built.issuedAtSlot)&&built.expiresAtSlot-built.issuedAtSlot===stpProductValiditySlots);
   return stpQuoteFromBuilder({built,intent:i,terms:t,owner:identity.owner});
  }
+ // Same actual builder as native consent, but project only display amounts.
+ // The unsigned CBOR, hash, marker, ticket and scope never leave this function.
+ async function preview({state,owner,selection}){
+  need(stpAddress(owner)&&stpSelection(selection));
+  let feeLovelace,principalLovelace,activationLovelace,activationMode,issuedAtSlot,expiresAtSlot,stillCurrent;
+  if(selection.action==='join'){
+   const shops=state.shops.filter(s=>s.id===selection.shop&&s.public===true);
+   if(shops.length!==1)throw Object.assign(Error('not listed'),{code:'not-listed'});
+   const intent={...selection,merchantAddress:shops[0].address};
+   let revision;try{revision=stpCatalogRevision(state,intent,owner);}catch{throw Object.assign(Error('price changed'),{code:'price-changed'});}
+   const q=await buildQuote({state,identity:{owner},intent});
+   principalLovelace=q.intent.principalLovelace;activationLovelace=q.terms.activationLovelace;activationMode=q.terms.activationMode;
+   feeLovelace=q.feeLovelace;issuedAtSlot=q.issuedAtSlot;expiresAtSlot=q.refs.expiresAtSlot;
+   need(q.terms.catalogRevision===revision);
+   stillCurrent=latest=>{try{return stpCatalogRevision(latest,intent,owner)===revision;}catch{return false;}};
+  }else{
+   // Exit consumes only the exact existing hybrid outpoint. The same builder
+   // verifies owner, position and unspent value; no ordinary inputs required.
+   const [,built]=await Promise.all([readGenesis(),chain.exit({networkId:0,changeAddress:owner,utxos:[]},selection.position.txHash,selection.position.outputIndex,true)]);
+   need(built.network==='preprod'&&built.action==='exit'&&built.paymentHash===owner.slice(2,58)&&principal(built.principalLovelace)&&(selection.principalLovelace===null||selection.principalLovelace===built.principalLovelace));
+   principalLovelace=built.principalLovelace;activationLovelace='0';activationMode='none';feeLovelace=built.feeLovelace;
+   issuedAtSlot=built.issuedAtSlot;expiresAtSlot=built.expiresAtSlot;stillCurrent=()=>true;
+  }
+  need(principal(principalLovelace)&&typeof feeLovelace==='string'&&/^\d{1,7}$/.test(feeLovelace)&&BigInt(feeLovelace)>0n&&BigInt(feeLovelace)<=1000000n);
+  const p=BigInt(principalLovelace),a=BigInt(activationLovelace),f=BigInt(feeLovelace);
+  const observedAt=clock(),wall=Math.floor(observedAt/1000)-1655683200;
+  need(a>=0n&&a<=p&&Number.isSafeInteger(issuedAtSlot)&&Number.isSafeInteger(expiresAtSlot)&&expiresAtSlot-issuedAtSlot===stpProductValiditySlots&&wall>=issuedAtSlot-10&&wall+50<expiresAtSlot);
+  const expiresAt=Math.min(observedAt+45000,(expiresAtSlot+1655683200-50)*1000);
+  return {expiresAt,stillCurrent,summary:{preview:'native-stp-estimate-v1',owner,selection,principalLovelace,activationMode,activationLovelace,feeLovelace,
+   totalLovelace:selection.action==='join'?String(p+a+f):null,refundLovelace:selection.action==='exit'?String(p-f):null,observedAt}};
+ }
  let protocolMemo=null;
  const cachedLedger={
   tip:()=>ledger.tip(),
@@ -76,5 +107,5 @@ export function createNativeStpParentRuntime({chain,secret,fetcher=fetch,clock=D
    }});
   return verify.verify({identity,scope,scopeDigest,quote,ticket,snapshot:await snapshot(identity.owner)});
  }
- return Object.freeze({buildQuote,verifyFresh});
+ return Object.freeze({buildQuote,verifyFresh,preview});
 }

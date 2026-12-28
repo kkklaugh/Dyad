@@ -29,7 +29,8 @@ export function nativeHandoffParentIssuer(env,pin=reviewedNativeHandoffIssuerPin
   return {start:x=>sign(null,nativeHandoffStartBytes(x),key).toString('hex'),verifyRedeem:x=>sig(x.issuerSignature)&&verify(null,nativeHandoffRedeemBytes(x),signer,Buffer.from(x.issuerSignature,'hex'))};
  }catch{return null;}
 }
-export const nativeHandoffRoute=/^\/api\/v2\/evergreen\/native-handoff-(?:terms|start|redeem|snapshot)$/;
+export const nativeHandoffStpPreviewPath='/api/v2/evergreen/native-handoff-stp-preview';
+export const nativeHandoffRoute=/^\/api\/v2\/evergreen\/native-handoff-(?:terms|start|redeem|snapshot|stp-preview)$/;
 export function nativeHandoffScope(env,origin,scope){return origin===nativePublicParentOrigin&&env.VERCEL_PROJECT_ID==='prj_EYivUZaVUygMTVNrrihY5OFMLzhj'&&env.VERCEL_ENV==='production'&&env.VERCEL_GIT_COMMIT_REF==='main'&&env.DYAD_NATIVE_PUBLIC_SAME_TAB_ENABLED==='1'&&scope?.allowed===true&&scope.migrated===true&&!scope.readOnly;}
 export function nativeHandoffMessage({state,challenge,address,expiresAt,sessionBinding,credentialBinding}){
  if(!hash(state)||!hash(challenge)||!handoffAddress(address)||!hash(sessionBinding)||!hash(credentialBinding)||!int(expiresAt))throw Error('handoff-proof');

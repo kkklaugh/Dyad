@@ -7,7 +7,11 @@ const credentialPattern=/^[A-Za-z0-9_-]{1,1366}$/;
 const versionPattern=/^[A-Za-z0-9_-]{43}$/;
 export function createNativeChainFetcher({authorization,fetcher=fetch}){
  if(typeof authorization!=='function'||typeof fetcher!=='function')throw Error('native-chain-unconfigured');
- return async(input,options={})=>{
+ // Browser same-origin gateway requests each use verified DB reads before
+ // and after Koios. Keep only one request in flight per wallet tab; server-
+ // side direct Koios adapters remain parallel. No caching or retries.
+ let tail=Promise.resolve();
+ const read=async(input,options={})=>{
   if(input==='/api/native-wallet/stp-terms'){
    if(options.method&&options.method!=='GET'||options.body!==undefined)throw Error('native-chain-read-unavailable');
    return fetcher(input,{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:options.signal??AbortSignal.timeout(10000)});
@@ -28,5 +32,9 @@ export function createNativeChainFetcher({authorization,fetcher=fetch}){
    if(!r.ok)throw Error('native-chain-read-unavailable');
    return r;
   }catch{throw Error('native-chain-read-unavailable');}
+ };
+ return (input,options={})=>{
+  const result=tail.then(()=>{options.signal?.throwIfAborted();return read(input,options);});
+  tail=result.then(()=>undefined,()=>undefined);return result;
  };
 }

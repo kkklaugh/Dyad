@@ -289,9 +289,15 @@ const copy = {
   technicalDetails:['查看鏈上交易詳情','On-chain transaction details'],
   nativeStpJoinPreview:['訂閱預覽','Subscription preview'],
   nativeStpExitPreview:['退出預覽','Exit preview'],
-  nativeStpFeePending:['由錢包試算','Calculated in wallet'],
-  nativeStpActivationPending:['依啟用條件試算','Based on activation conditions'],
-  nativeStpPreviewHelp:['此處只預覽選擇的方案與本金。滑動後開啟 Dyad 錢包，必要時使用 Passkey 解鎖；請在錢包核對實際交易、網路費及適用的啟用費，再確認送出。','This previews your selected plan and principal only. Slide to open Dyad Wallet and unlock with a passkey if needed. Review the actual transaction, network fee and any applicable activation fee in the wallet before approving submission.'],
+  nativeStpFeeEstimate:['預估交易手續費','Estimated network fee'],
+  nativeStpTotalEstimate:['預估交易總額（含本金）','Estimated total (including principal)'],
+  nativeStpRefundEstimate:['預估返還','Estimated return'],
+  nativeStpEstimateLoading:['正在依目前鏈上資料試算費用…','Calculating fees from current chain data…'],
+  nativeStpEstimateFailed:['暫時無法取得可靠的費用試算，請重新試算。','A verified fee estimate is unavailable. Please try again.'],
+  nativeStpEstimateExpired:['費用試算已過期，請重新試算。','The fee estimate has expired. Review a fresh estimate.'],
+  nativeStpEstimateRetry:['重新試算','Recalculate'],
+  nativeStpEstimateRequired:['先完成費用試算','Review the fee estimate first'],
+  nativeStpPreviewHelp:['金額依目前鏈上資料試算，尚未簽名或送出。滑動開啟 Dyad 錢包，必要時使用 Passkey 解鎖；請核對錢包重新計算的實際交易與費用，再確認送出。','Amounts are estimated from current chain data; nothing has been signed or submitted. Slide to open Dyad Wallet and unlock with a passkey if needed. Review the actual transaction and recalculated fees before approving submission.'],
   slideSign:['滑動以開啟錢包簽名','Slide to open wallet'],
   slideHint:['滑到底端後放開，或聚焦後按 Enter 開啟錢包。','Release at the end, or press Enter when focused.'],
   walletSignPending:['等待錢包確認','Waiting for wallet confirmation'],
@@ -373,6 +379,7 @@ const copy = {
 };
 
 const API='/api/v2/evergreen',AUTO='/api/v2/autopay';
+const nativeStpEstimatePath=API+'/native-handoff-stp-preview';
 const publicPreprod=location.origin==='https://stake-to-perk-preprod.vercel.app';
 const isAutoAction=action=>action==='autopay-open'||action==='autopay-cancel';
 const amountOK=value=>/^\d+$/.test(String(value??''));
@@ -639,7 +646,7 @@ function offerAmount(offer,mode){
   return mode==='stake'&&!('stakeLovelace' in offer)&&!('lovelace' in offer)?getTier(offer.id)?.lovelace:null;
 }
 async function request(path,body) {
-  const response=await fetch(path,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout([API+'/prove',API+'/merchant-revenue'].includes(path)?50000:24000),
+  const response=await fetch(path,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout([API+'/prove',API+'/merchant-revenue',nativeStpEstimatePath].includes(path)?55000:24000),
     ...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
   const result=await response.json();
   if (!response.ok) throw Object.assign(Error('request'),{code:result.code,...(result.code==='wallet-collateral'?{failureTicket:result.failureTicket,requiredOrdinary:result.requiredOrdinary}:{})});
@@ -729,18 +736,21 @@ function render() {
   if(quote){
     review.hidden=false;
     if(!review.open){$('review-technical').open=false;review.showModal();}
-    const nativePreview=quote.nativeStpPreview===true,automatic=isAutoAction(quote.action),opening=quote.action==='autopay-open';
+    const nativePreview=quote.nativeStpPreview===true,estimate=nativePreview&&nativeEstimateReady(quote)?quote.estimate:null,automatic=isAutoAction(quote.action),opening=quote.action==='autopay-open';
     $('review-heading').textContent=t(nativePreview?(quote.action==='join'?'nativeStpJoinPreview':'nativeStpExitPreview'):automatic?(opening?'payAutoReview':'payAutoCancelReview'):quote.action==='pay'?'payJoinHeading':quote.action==='join'?'joinHeading':quote.action==='exit'?'exitHeading':'stakeHeading');
     const shopName=(quote.action==='pay'||automatic?payListings:listings).find(x=>x.id===quote.shop)?.name||membershipGroups.find(x=>x.shop===quote.shop)?.merchantName||profile?.name;
     const context=[shopName,quote.tier].filter(Boolean).join(' · ');
     $('review-context-row').hidden=!context;
     $('review-context').textContent=context;
-    const reviewAmount=automatic?(opening?quote.depositLovelace:quote.refundLovelace):quote.action==='pay'?quote.lovelace:quote.principalLovelace;
+    const reviewAmount=nativePreview?(estimate?.principalLovelace??quote.principalLovelace):automatic?(opening?quote.depositLovelace:quote.refundLovelace):quote.action==='pay'?quote.lovelace:quote.principalLovelace;
     $('review-principal-row').hidden=reviewAmount==null;
     $('review-principal-label').textContent=t(automatic?(opening?'payAutoDeposit':'payAutoRefund'):quote.action==='pay'?'payPrice':quote.action==='exit'?'exitPrincipal':'principal');
     $('review-principal').textContent=reviewAmount==null?'':tAda(reviewAmount);
-    $('review-fee').textContent=nativePreview?t('nativeStpFeePending'):tAda(quote.feeLovelace);
-    $('review-fee-label').textContent=t(automatic?'payAutoWalletFee':'fee');
+    $('review-fee').textContent=nativePreview?(estimate?tAda(estimate.feeLovelace):'—'):tAda(quote.feeLovelace);
+    $('review-fee-label').textContent=t(nativePreview?'nativeStpFeeEstimate':automatic?'payAutoWalletFee':'fee');
+    $('review-native-total-row').hidden=!nativePreview;
+    $('review-native-total-label').textContent=t(quote.action==='exit'?'nativeStpRefundEstimate':'nativeStpTotalEstimate');
+    $('review-native-total').textContent=estimate?tAda(quote.action==='exit'?estimate.refundLovelace:estimate.totalLovelace):'—';
     $('review-auto-details').hidden=!automatic;
     if(automatic){
       const fees=memberFeeRecord(quote);
@@ -759,16 +769,21 @@ function render() {
       $('review-auto-collateral-return').textContent=tAda(quote.collateralReturnLovelace);
     }
     $('review-activation-row').hidden=quote.action!=='join';
-    $('review-activation').textContent=nativePreview?t(quote.selection.activationFee?'nativeStpActivationPending':'activationOff'):quote.activationMode==='charged'?tAda(quote.activationLovelace):t(quote.activationMode==='waived'?'activationWaived':'activationOff');
-    $('review-description').textContent=t(automatic?(opening?'payAutoOpenHelp':memberFeeRecord(quote)?'payAutoCancelHelp':'payAutoCancelHelpLegacy'):quote.action==='pay'?'payReview':quote.action==='join'?'joinReview':quote.action==='exit'?'exitReview':'setupReview')+(nativePreview?' '+t('nativeStpPreviewHelp'):quote.action==='join'&&quote.activationMode==='charged'?' '+t('activationPaidHint'):'');
+    $('review-activation').textContent=nativePreview?(estimate?(estimate.activationMode==='charged'?tAda(estimate.activationLovelace):tAda('0')+' · '+t(estimate.activationMode==='waived'?'activationWaived':'activationOff')):quote.selection.activationFee?'—':tAda('0')):quote.activationMode==='charged'?tAda(quote.activationLovelace):t(quote.activationMode==='waived'?'activationWaived':'activationOff');
+    const estimateState=nativePreview&&!estimate?(quote.estimateState==='loading'?'nativeStpEstimateLoading':quote.estimateState==='error'?'nativeStpEstimateFailed':'nativeStpEstimateExpired'):'';
+    $('review-native-estimate-state').hidden=!estimateState;
+    $('review-native-estimate-state').textContent=estimateState?t(estimateState):'';
+    $('review-native-estimate-retry').hidden=!nativePreview||!!estimate||quote.estimateState==='loading';
+    $('review-description').textContent=t(automatic?(opening?'payAutoOpenHelp':memberFeeRecord(quote)?'payAutoCancelHelp':'payAutoCancelHelpLegacy'):quote.action==='pay'?'payReview':quote.action==='join'?'joinReview':quote.action==='exit'?'exitReview':'setupReview')+(nativePreview?' '+t('nativeStpPreviewHelp')+(estimate?.activationMode==='charged'?' '+t('activationPaidHint'):''):quote.action==='join'&&quote.activationMode==='charged'?' '+t('activationPaidHint'):'');
     $('review-technical').hidden=nativePreview||!(quote.hybridAddress||quote.pool);
     $('review-detail').textContent=quote.hybridAddress||quote.pool||'';
   }else{if(review.open)review.close();review.hidden=true;}
   $('cancel-transaction').disabled=busy;
   $('review-feedback').hidden=!quote||!feedback;
   $('review-feedback').textContent=feedback?t(feedback):'';
-  $('slide-sign-track').querySelector('.slide-sign-label').textContent=t(busy?'walletSignPending':'slideSign');
-  slideSign.update(quote?.nativeStpPreview===true?quote:quote?.txHash??null,Boolean(quote&&!locked));
+  const nativeEstimateBlocked=quote?.nativeStpPreview===true&&!nativeEstimateReady(quote);
+  $('slide-sign-track').querySelector('.slide-sign-label').textContent=t(busy?'walletSignPending':nativeEstimateBlocked?'nativeStpEstimateRequired':'slideSign');
+  slideSign.update(quote?.nativeStpPreview===true?quote:quote?.txHash??null,Boolean(quote&&!locked&&!nativeEstimateBlocked));
   renderReceiptArchive();
   {
     renderRevenue();
@@ -1831,6 +1846,47 @@ function nativeStpSelection(input){
 function canPreviewNativeStp(active,action){
  return Boolean(active&&nativeIdentity()&&validPortfolio()&&(active.api.nativeHandoffReadOnly===true?nativeHandoff.productReady('stake')&&nativeWalletAvailable():stpModeAllows(active.api.nativeStpProduct,action)&&active.api.nativeStpProductStatusEnabled===true));
 }
+let nativeStpEstimateFlight=null;
+function nativeEstimateReady(prepared){
+ return prepared?.estimateState==='ready'&&!!prepared.estimate&&performance.now()<prepared.estimateDeadline;
+}
+function validatedNativeEstimate(r,prepared){
+ const selection=prepared.selection,coin=x=>typeof x==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(x);
+ if(r?.preview!=='native-stp-estimate-v1'||r.owner!==prepared.owner||!stpSelection(r.selection)||JSON.stringify(r.selection)!==JSON.stringify(selection)||
+    ![r.principalLovelace,r.activationLovelace,r.feeLovelace].every(coin)||!Number.isSafeInteger(r.observedAt)||r.observedAt<=0||!Number.isSafeInteger(r.remainingMs)||r.remainingMs<1000||r.remainingMs>45000)return false;
+ const p=BigInt(r.principalLovelace),a=BigInt(r.activationLovelace),f=BigInt(r.feeLovelace);
+ if(p<2000000n||p>1000000000000n||a>p||f<=0n||f>1000000n||selection.principalLovelace!==null&&r.principalLovelace!==selection.principalLovelace)return false;
+ return selection.action==='join'&&r.refundLovelace===null&&r.totalLovelace===String(p+a+f)&&(selection.activationFee?(r.activationMode==='charged'&&a>0n||r.activationMode==='waived'&&a===0n):r.activationMode==='disabled'&&a===0n)||
+        selection.action==='exit'&&r.totalLovelace===null&&r.activationMode==='none'&&a===0n&&r.refundLovelace===String(p-f);
+}
+async function loadNativeStpEstimate(prepared){
+ const active=session.current,pass=portfolioPass;
+ if(quote!==prepared||prepared.estimateState==='loading'||active!==prepared.active||active?.address!==prepared.owner||generation!==prepared.generation||!canPreviewNativeStp(active,prepared.action))return;
+ prepared.estimateState='loading';prepared.estimate=null;feedback='';clearTimeout(prepared.estimateTimer);render();
+ const live=()=>quote===prepared&&session.current===active&&generation===prepared.generation&&portfolioPass===pass&&validPortfolio();
+ try{
+  const key=JSON.stringify(prepared.selection);
+  let flight=nativeStpEstimateFlight;
+  if(flight&&(flight.active!==active||flight.pass!==pass||flight.key!==key))throw Error('preview-in-flight');
+  if(!flight){
+   flight={active,pass,key,promise:request(nativeStpEstimatePath,{wallet:{networkId:0,changeAddress:prepared.owner},accessPass:pass,selection:prepared.selection})};
+   nativeStpEstimateFlight=flight;
+   void flight.promise.finally(()=>{if(nativeStpEstimateFlight===flight)nativeStpEstimateFlight=null;}).catch(()=>{});
+  }
+  const r=await flight.promise;
+  if(!live())return;
+  if(!validatedNativeEstimate(r,prepared))throw Error('invalid-preview');
+  prepared.estimate=r;prepared.estimateState='ready';
+  const ttl=Math.max(0,r.remainingMs-1000);prepared.estimateDeadline=performance.now()+ttl;
+  prepared.estimateTimer=setTimeout(()=>{if(quote===prepared){prepared.estimateState='expired';prepared.estimate=null;render();}},ttl);
+ }catch(e){if(live()){prepared.estimateState='error';prepared.estimate=null;feedback=Object.hasOwn(copy,e?.code??'')?e.code:'';}}
+ finally{
+  if(quote===prepared&&session.current===active&&generation===prepared.generation){
+   if(prepared.estimateState==='loading'){prepared.estimateState='error';prepared.estimate=null;}
+   render();
+  }
+ }
+}
 function prepareNativeStpPreview(input){
  const active=session.current;
  if(busy||quote||receiptState==='awaiting')return;
@@ -1839,12 +1895,13 @@ function prepareNativeStpPreview(input){
  if(!canPreviewNativeStp(active,selection.action)){feedback='nativeSameTabReadOnly';render();return;}
  // This is not a quote or a signable body. Bind the user-visible selection
  // to the current wallet and session. Only the completed slide opens signer.
- quote={nativeStpPreview:true,active,owner:active.address,generation,input:{...input},selection,action:selection.action,shop:input.shop,tier:input.tier,principalLovelace:selection.principalLovelace};
- feedback='';render();
+ quote={nativeStpPreview:true,active,owner:active.address,generation,input:{...input},selection,action:selection.action,shop:input.shop,tier:input.tier,principalLovelace:selection.principalLovelace,estimateState:'idle',estimate:null};
+ feedback='';void loadNativeStpEstimate(quote);
 }
 function openNativeStpPreview(prepared){
  const active=session.current;
  if(busy||receiptState==='awaiting'||quote!==prepared)return;
+ if(!nativeEstimateReady(prepared)){if(prepared.estimateState==='ready'){prepared.estimateState='expired';prepared.estimate=null;}render();return;}
  const current=nativeStpSelection(prepared.input);
  if(active!==prepared.active||active?.address!==prepared.owner||generation!==prepared.generation||!canPreviewNativeStp(active,prepared.action)){
   quote=null;slideSign.reset();feedback='nativeSameTabReadOnly';render();return;
@@ -1857,7 +1914,7 @@ function openNativeStpPreview(prepared){
  }
  // Consume the preview before opening, with no await before window.open.
  // A duplicate activation or a cancelled preview cannot dispatch.
- quote=null;slideSign.reset();render();
+ clearTimeout(prepared.estimateTimer);quote=null;slideSign.reset();render();
  return runNativeStp(current);
 }
 function stpJournalApi(wallet){
@@ -2092,8 +2149,9 @@ function setLanguage(next){
   render();
 }
 const slideSign=bindSlideSign($('slide-sign-track'),$('confirm-transaction'),sign);
-function cancelReview(){if(!busy){quote=null;slideSign.reset();render();}}
+function cancelReview(){if(!busy){if(quote?.nativeStpPreview===true)clearTimeout(quote.estimateTimer);quote=null;slideSign.reset();render();}}
 $('cancel-transaction').onclick=cancelReview;
+$('review-native-estimate-retry').onclick=()=>{if(quote?.nativeStpPreview===true){feedback='';void loadNativeStpEstimate(quote);}};
 $('evergreen-review').addEventListener('cancel',event=>{event.preventDefault();cancelReview();});
 function recoverReceiptClick(){return checkReceipt({publicOnly:receipt?.kind==='stake-to-perk'});}
 $('check-receipt').onclick=recoverReceiptClick;

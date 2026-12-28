@@ -6,7 +6,8 @@ import {createProductEndpoint,productPath,productIsolation,productParent as prod
 import {nativeManualPath} from './native-manual-owner-wire.mjs';
 import {createNativeManualEndpoint} from './native-manual-owner-endpoint.mjs';
 import {validNativeManualCatalog} from './native-manual-owner-schema.mjs';
-import {createNativeHandoff} from './native-handoff.mjs';
+import {createNativeHandoff,nativeHandoffRoute,nativeHandoffStpPreviewPath,nativePublicParentOrigin} from './native-handoff.mjs';
+import {stpAddress,stpExact,stpSelection} from '../../extras/v2.stp-product-wire.mjs';
 import {walletPreparationPath,validPreparationRows,createWalletPreparationApi,preparationBlocks} from './wallet-preparation-api.mjs';
 import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalletRows} from './pay-wallet-api.mjs';
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
@@ -330,12 +331,31 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
     if(url.pathname===productPath)return productEndpoint?productEndpoint(req):reject('native-pay-product-paused',404);
     if(url.pathname!==nativeManualPath&&productIsolation(url,req.method,nativeProduct))return reject('native-pay-product-isolation',503);
     if(url.pathname===nativeManualPath)return manualEndpoint?manualEndpoint(req):reject('native-manual-paused',503);
-    if(/^\/api\/v2\/evergreen\/native-handoff-(?:terms|start|redeem|snapshot)$/.test(url.pathname)){
+    if(nativeHandoffRoute.test(url.pathname)){
       if(!nativeHandoff||url.search)return reject('native-handoff-unavailable',503);
       const action=url.pathname.split('/').at(-1);
       if(action==='native-handoff-terms')return req.method==='GET'?nativeHandoff(action,{},url.origin):reject('method',405);
       if(req.method!=='POST'||req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')!=='same-origin'||req.headers.get('sec-fetch-mode')!=='cors')return reject('origin',403);
       let input;try{const len=req.headers.get('content-length');if(len!==null&&(!/^\d+$/.test(len)||Number(len)>20000))throw Error('size');input=await jsonBody(req,20000);}catch{return reject('bad-request');}
+      if(url.pathname===nativeHandoffStpPreviewPath){
+        // Narrow, authenticated, display-only dry run. Never enter the
+        // ordinary quote path, issue a transaction ticket or touch a journal.
+        if(url.origin!==nativePublicParentOrigin||typeof nativeHandoffConfig?.stpPreview!=='function'||nativeHandoffConfig.productHints?.stake!==true)return reject('native-stp-preview-unavailable',503);
+        if(!stpExact(input,['wallet','accessPass','selection'])||!stpExact(input.wallet,['networkId','changeAddress'])||input.wallet.networkId!==0||!stpAddress(input.wallet.changeAddress)||typeof input.accessPass!=='string'||input.accessPass.length>4096||!stpSelection(input.selection))return reject('bad-request',400);
+        try{
+          const grant=readNativeSession(input,url.origin);if(!grant)return reject('native-handoff-proof',403);
+          const {state}=await read();if(!allowsNativeReadPortfolio(input,url.origin,state))return reject('native-handoff-proof',403);
+          const estimate=await nativeHandoffConfig.stpPreview({state,owner:grant.address,selection:input.selection});
+          const {state:latest}=await read();if(!allowsNativeReadPortfolio(input,url.origin,latest))return reject('native-handoff-proof',403);
+          if(!estimate.stillCurrent(latest))return reject('price-changed',409);
+          const remainingMs=Math.min(45000,estimate.expiresAt-clock());
+          if(!Number.isSafeInteger(remainingMs)||remainingMs<1000)return reject('native-stp-preview-unavailable',503);
+          return reply({...estimate.summary,remainingMs});
+        }catch(e){
+          if(['price-changed','not-listed','no-funds','same-role','unverified-wallet','wallet-size','wallet-address','no-stake','exit-output','activation-unavailable','epoch-transition'].includes(e?.code))return reject(e.code,409);
+          return reject('native-stp-preview-unavailable',503);
+        }
+      }
       try{return await nativeHandoff(action,input,url.origin);}catch{return reject('native-handoff-unavailable',503);}
     }
     const preparationRoute=walletPreparationPath.exec(url.pathname);

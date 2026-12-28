@@ -14,12 +14,16 @@ const status=records=>({recoveryReady:records.filter(r=>r.recoveryVerified).leng
 function targetOk(records,f){
  return records.length>=2&&status(records).stateVersion===f.stateVersion&&f.credentialId!==f.targetId&&records.some(x=>x.id===f.targetId&&x.address===f.address)&&records.some(x=>x.id===f.credentialId&&x.address===f.address&&x.recoveryVerified===true);
 }
+export function passkeyStateFromSnapshot(records,r){
+ if(!Array.isArray(records)||records.length>5)throw Error('recovery-catalog-invalid');
+ const matched=records.some(x=>x.id===r?.id&&x.recoveryVerified);
+ return {...status(records),passkeySessionVerified:!!matched,passkeyVerifiedCredentialId:matched?r.id:null,passkeyVerificationVersion:matched?r.version:null};
+}
 export async function passkeySessionState(c,s,now){
  const records=await activePasskeyList(c,s.subject);
  if(records.length>5)throw Error('recovery-catalog-invalid');
  const r=first(await c.query('select credential_id as id,proof_version as version from dyad_native.passkey_session_proofs where subject=$1 and session_id=$2 and origin=$3 and expires>$4',[s.subject,s.sessionId,s.origin,now]));
- const matched=records.some(x=>x.id===r?.id&&x.recoveryVerified);
- return {...status(records),passkeySessionVerified:!!matched,passkeyVerifiedCredentialId:matched?r.id:null,passkeyVerificationVersion:matched?r.version:null};
+ return passkeyStateFromSnapshot(records,r);
 }
 // Caller must execute this inside the same DB transaction as reserve/attempt,
 // before the address lock, so revocation and signing authorization serialize.

@@ -9,8 +9,8 @@ export function nativeDbConfig(env,pin){
  u.pathname!=='/postgres'||u.search||u.hash||decodeURIComponent(u.username)!==expectedUser||!u.password||
  fp!==pin.dbCaSha256||!cert.ca||env.DYAD_NATIVE_DB_CA.trim()!==cert.toString().trim())throw Error('native-db-unreviewed');
  return {host:pin.dbHost,port:pin.dbPort,user:expectedUser,password:decodeURIComponent(u.password),database:'postgres',
- ssl:{ca:cert.toString(),rejectUnauthorized:true,servername:pin.dbHost},max:2,allowExitOnIdle:true,
- connectionTimeoutMillis:10000,idleTimeoutMillis:10000,statement_timeout:10000};
+ ssl:{ca:cert.toString(),rejectUnauthorized:true,servername:pin.dbHost},max:1,allowExitOnIdle:true,
+ connectionTimeoutMillis:10000,idleTimeoutMillis:1000,statement_timeout:10000};
 }
 export function scopedPool(pool){
  async function connect(){
