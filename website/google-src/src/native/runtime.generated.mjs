@@ -774,7 +774,7 @@ function productTransport(config2, { fetcher = createStrictProductHttps(), token
     signal?.throwIfAborted();
     const issuedAt = clock(), signedPayload = { ...payload, signerSignature: sign(null, productSignerSignatureBytes(phase3, issuedAt, payload), config2.issuerPrivateKey).toString("hex") };
     const body3 = { version: productTransportVersion, phase: phase3, issuedAt, payload: signedPayload }, request = { ...body3, mac: mac2(productRequestMacBytes(body3)) };
-    const timeoutMs = phase3.endsWith("quote") || phase3.endsWith("status") ? 35e3 : 15e3;
+    const timeoutMs = phase3.endsWith("quote") || phase3.endsWith("status") || phase3.endsWith("reserve") ? 35e3 : 15e3;
     const r = await fetcher(productAudience, { method: "POST", headers: { "content-type": "application/json", [productHeader]: custom, "x-vercel-trusted-oidc-idp-token": trusted }, cache: "no-store", credentials: "omit", redirect: "error", body: JSON.stringify(request), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), timeoutMs });
     need6(r.ok && r.headers.get("content-type")?.toLowerCase().startsWith("application/json"));
     const bytes7 = new Uint8Array(await r.arrayBuffer());
@@ -1252,16 +1252,22 @@ function nativePreprodChain(fetcher = fetch, now = Date.now) {
     check2(Array.isArray(rows));
     return rows;
   }
+  let genesisPromise = null;
   async function genesis() {
-    const rows = await query("genesis");
-    const g = rows[0];
-    check2(rows.length === 1 && String(g.networkmagic) === "1" && g.networkid === "Testnet" && Number(g.systemstart) === 1654041600);
+    if (!genesisPromise) genesisPromise = query("genesis").then((rows) => {
+      const g = rows[0];
+      check2(rows.length === 1 && String(g.networkmagic) === "1" && g.networkid === "Testnet" && Number(g.systemstart) === 1654041600);
+      return g;
+    }).catch((e) => {
+      genesisPromise = null;
+      throw e;
+    });
+    return genesisPromise;
   }
   async function snapshot(address) {
     check2(addr.test(address));
-    await genesis();
-    const owner4 = Cardano.Address.fromBytes(address).toBech32(), head = await ledger.tip();
-    const rows = await query("address_info", { _addresses: [owner4] });
+    const owner4 = Cardano.Address.fromBytes(address).toBech32();
+    const [, head, rows] = await Promise.all([genesis(), ledger.tip(), query("address_info", { _addresses: [owner4] })]);
     if (!rows.length) return { network: "preprod", verifiedPreprod: true, address, balanceCbor: "00", utxos: [] };
     check2(rows.length === 1);
     const x = rows[0];
@@ -2337,46 +2343,61 @@ function raw(cbor6, action) {
 function createNativeStpPolicy({ ledger = createWalletPreparationLedger(), clock = Date.now, merchantLookup, stakeAccount, positionLookup, exactProductOneKey = false } = {}) {
   return async function transaction({ cbor: cbor6, hash: expected2, address, snapshot, intentEnvelope: i }) {
     check5(addr3.test(address) && hash6.test(expected2) && i?.kind === "stake-to-perk" && i.txHash === expected2 && ["join", "exit", "register", "delegate"].includes(i.action) && snapshot?.network === "preprod" && snapshot.verifiedPreprod === true && snapshot.address === address && Array.isArray(snapshot.utxos));
-    const action = i.action, parts3 = raw(cbor6, action), tx = Serialization10.Transaction.fromCbor(cbor6), b = tx.body(), owner4 = bech(address), pay = address.slice(2, 58), stake = address.slice(58), head = await ledger.tip(), protocol = await ledger.protocol(head);
+    const action = i.action, parts3 = raw(cbor6, action), tx = Serialization10.Transaction.fromCbor(cbor6), b = tx.body(), owner4 = bech(address), pay = address.slice(2, 58), stake = address.slice(58), head = await ledger.tip();
     check5(tx.getId() === expected2 && tx.isValid() && integer3(head.slot) && integer3(b.ttl()) && b.ttl() > head.slot + 10 && b.ttl() <= head.slot + 300 && (b.networkId() == null || b.networkId() === 0) && (b.validityStartInterval() == null || b.validityStartInterval() <= head.slot));
     const certAction = ["register", "delegate"].includes(action);
     check5(!exactProductOneKey || !certAction);
     const signers = b.requiredSigners()?.values() ?? [];
     check5(signers.length <= 2 && signers.every((k) => k.toCore() === pay || certAction && k.toCore() === stake));
     const inputs = b.inputs().values(), outputs = b.outputs(), fee = b.fee(), sz = cbor6.length / 2 + (exactProductOneKey ? 106 : certAction ? 212 : 110);
-    check5(inputs.length >= 1 && inputs.length <= 32 && new Set(inputs.map(ref4)).size === inputs.length && outputs.length >= 1 && outputs.length <= 4 && outputs.every((o) => plain3(o) && o.address().getNetworkId() === 0) && fee > 0n && fee <= 1000000n && protocol?.epoch === head.epoch && ["minFeeA", "minFeeB", "coinsPerUtxoSize", "maxTxSize"].every((k) => integer3(protocol[k]) && protocol[k] > 0) && sz <= protocol.maxTxSize && fee >= BigInt(protocol.minFeeA) * BigInt(sz - (exactProductOneKey ? 0 : 1)) + BigInt(protocol.minFeeB));
-    for (const o of outputs) check5(o.amount().coin() >= BigInt(protocol.coinsPerUtxoSize) * BigInt(160 + o.toCbor().length / 2));
+    check5(inputs.length >= 1 && inputs.length <= 32 && new Set(inputs.map(ref4)).size === inputs.length && outputs.length >= 1 && outputs.length <= 4 && outputs.every((o) => plain3(o) && o.address().getNetworkId() === 0) && fee > 0n && fee <= 1000000n);
+    const checkProtocol = (protocol) => {
+      check5(protocol?.epoch === head.epoch && ["minFeeA", "minFeeB", "coinsPerUtxoSize", "maxTxSize"].every((k) => integer3(protocol[k]) && protocol[k] > 0) && sz <= protocol.maxTxSize && fee >= BigInt(protocol.minFeeA) * BigInt(sz - (exactProductOneKey ? 0 : 1)) + BigInt(protocol.minFeeB));
+      for (const o of outputs) check5(o.amount().coin() >= BigInt(protocol.coinsPerUtxoSize) * BigInt(160 + o.toCbor().length / 2));
+    };
     let sourceAddress = owner4, principal2 = 0n, activation = 0n, deposit = 0n, merchant = null, hybrid = null, merchantName = null;
-    let mark = null, verifiedMerchant = null;
+    let mark = null, verifiedMerchant = null, proof2 = null;
+    const sourceRefs = inputs.map((x) => ({ txHash: String(x.transactionId()), outputIndex: Number(x.index()) }));
     if (action === "join") {
       const aux = tx.auxiliaryData()?.toCore(), blob = aux?.blob;
       mark = blob?.get(674n)?.get("msg");
       check5(blob?.size === 1 && blob.get(674n)?.size === 1 && !aux.scripts?.length && Array.isArray(mark) && /^[a-f0-9]{56}$/.test(mark[2]) && /^[a-f0-9]{56}$/.test(mark[3]) && stakeMarkerAmount(mark) === i.principalLovelace && mark[4] === i.tier && hex9(blake2b3(bytes3(parts3[3]), { dkLen: 32 })) === b.auxiliaryDataHash());
       check5((mark.length === 10 || mark.length === 11) && mark[8] === i.activationLovelace && String(head.epoch) === mark[6] && Number(mark[7]) >= clock() / 1e3 && Number(mark[7]) <= clock() / 1e3 + 360 && hash6.test(mark.at(-1)));
       check5(typeof merchantLookup === "function");
-      verifiedMerchant = await merchantLookup(i.shop, i.tier, mark, head, protocol);
+      const [meta, joinProof] = await Promise.all([(async () => {
+        const protocol = await ledger.protocol(head);
+        checkProtocol(protocol);
+        return merchantLookup(i.shop, i.tier, mark, head, protocol);
+      })(), ledger.proof(sourceRefs, owner4, head)]);
+      verifiedMerchant = meta;
+      proof2 = joinProof;
       check5(verifiedMerchant?.merchantAddress === "00" + mark[2] + mark[3] && (!i.merchantAddress || i.merchantAddress === verifiedMerchant.merchantAddress) && verifiedMerchant.principalLovelace === i.principalLovelace && verifiedMerchant.activationLovelace === i.activationLovelace);
-    }
-    if (action === "join" || action === "exit") {
-      let addressOfMerchant = action === "join" ? verifiedMerchant.merchantAddress : i.merchantAddress;
-      if (action === "exit" && typeof positionLookup === "function") {
-        const history = await positionLookup(i.position, address, head);
+      const addressOfMerchant = verifiedMerchant.merchantAddress;
+      check5(addr3.test(addressOfMerchant) && addressOfMerchant.slice(2, 58) !== pay && addressOfMerchant.slice(58) !== stake);
+      merchant = bech(addressOfMerchant);
+      hybrid = bech("00" + pay + addressOfMerchant.slice(58));
+    } else if (action === "exit") {
+      const [protocol, history] = await Promise.all([ledger.protocol(head), typeof positionLookup === "function" ? positionLookup(i.position, address, head) : Promise.resolve(null)]);
+      checkProtocol(protocol);
+      let addressOfMerchant = i.merchantAddress;
+      if (typeof positionLookup === "function") {
         check5(!addressOfMerchant || history?.merchantAddress === addressOfMerchant);
         addressOfMerchant = history?.merchantAddress;
       }
       check5(addr3.test(addressOfMerchant) && addressOfMerchant.slice(2, 58) !== pay && addressOfMerchant.slice(58) !== stake);
       merchant = bech(addressOfMerchant);
       hybrid = bech("00" + pay + addressOfMerchant.slice(58));
-    }
-    if (action === "exit") {
       const p = i.position;
       check5(hash6.test(p?.txHash) && integer3(p.outputIndex) && p.outputIndex >= 0 && p.outputIndex <= 65535 && inputs.length === 1 && ref4(inputs[0]) === p.txHash + "#" + p.outputIndex);
       sourceAddress = hybrid;
       principal2 = amount6(p.principalLovelace);
       check5(principal2 >= 2000000n && outputs.every((o) => o.address().toBech32() === owner4));
+      proof2 = await ledger.proof(sourceRefs, sourceAddress, head);
+    } else {
+      const protocol = await ledger.protocol(head);
+      checkProtocol(protocol);
+      proof2 = await ledger.proof(sourceRefs, sourceAddress, head);
     }
-    const sourceRefs = inputs.map((x) => ({ txHash: String(x.transactionId()), outputIndex: Number(x.index()) }));
-    const proof2 = await ledger.proof(sourceRefs, sourceAddress, head);
     check5(proof2.length === sourceRefs.length && new Set(proof2.map((x) => x.txHash + "#" + x.outputIndex)).size === proof2.length);
     const ordinary = new Map(snapshot.utxos.map((raw2) => {
       const u = Serialization10.TransactionUnspentOutput.fromCbor(raw2);
@@ -2448,12 +2469,11 @@ function createStpProductVerifier({ ledger, merchantLookup, positionLookup, term
   }
   async function verify7({ identity, scope, scopeDigest, quote: q, ticket: ticket3, snapshot }) {
     checkStpBinding({ identity, scope, scopeDigest, quote: q, ticket: ticket3 });
-    await fresh(q);
     need10(snapshot?.verifiedPreprod === true && snapshot.network === "preprod" && snapshot.address === identity.owner && Array.isArray(snapshot.utxos) && snapshot.utxos.length <= 32);
     const i = q.intent, tx = Serialization11.Transaction.fromCbor(q.unsignedCbor), b = tx.body(), refs = { normalRefs: b.inputs().values().map(ref5).sort(), collateralRefs: [], validFromSlot: b.validityStartInterval() ?? null, expiresAtSlot: b.ttl() };
     need10(tx.getId() === q.txHash && String(b.fee()) === q.feeLovelace && same2(refs, q.refs));
     const mark = tx.auxiliaryData()?.toCore()?.blob?.get(674n)?.get("msg");
-    const observed = await termsLookup(i, mark);
+    const [, observed] = await Promise.all([fresh(q), termsLookup(i, mark)]);
     need10(stpTerms(observed, i) && same2(observed, q.terms));
     let fetchedMerchant = false, fetchedPosition = false;
     const policy2 = createNativeStpPolicy({
@@ -2479,9 +2499,8 @@ function createStpProductVerifier({ ledger, merchantLookup, positionLookup, term
     const p = await policy2({ cbor: q.unsignedCbor, hash: q.txHash, address: identity.owner, snapshot, intentEnvelope: envelope });
     need10(p.hash === q.txHash && p.stakeApproved === false && p.display.owner === bech2(identity.owner) && rawAddress(p.display.merchant) === i.merchantAddress && rawAddress(p.display.hybrid) === q.hybridAddress && p.display.principalLovelace === i.principalLovelace && p.display.activationLovelace === q.terms.activationLovelace && p.display.feeLovelace === q.feeLovelace && p.display.expiresAtSlot === q.refs.expiresAtSlot && (i.action === "join" ? fetchedMerchant && !fetchedPosition : fetchedPosition && !fetchedMerchant));
     if (i.action === "join") need10(b.outputs()[q.outputIndex]?.address().toBytes() === q.hybridAddress);
-    const again = await termsLookup(i, mark);
+    const [again] = await Promise.all([termsLookup(i, mark), fresh(q)]);
     need10(stpTerms(again, i) && same2(again, q.terms));
-    await fresh(q);
     return Object.freeze({ txHash: q.txHash, refs, display: { kind: stpKind, action: i.action, network: "preprod", owner: p.display.owner, merchant: p.display.merchant, merchantName: p.display.merchantName ?? null, hybrid: p.display.hybrid, shop: i.shop ?? null, tier: i.tier ?? null, principalLovelace: i.principalLovelace, activationMode: q.terms.activationMode, activationLovelace: q.terms.activationLovelace, feeLovelace: q.feeLovelace, refundLovelace: i.action === "exit" ? String(BigInt(i.principalLovelace) - BigInt(q.feeLovelace)) : null, expiresAtSlot: q.refs.expiresAtSlot, access: i.action === "join" ? "conditional-after-confirmation-or-snapshot" : "inactive-after-confirmed-spend" } });
   }
   return Object.freeze({ verify: verify7, fresh });
@@ -2621,8 +2640,11 @@ function createStpProductServer({ session, recoverySession, parent, ledger, jour
       await signed(x, r, opt);
       const { signed: bytes7, witness, ...args } = x, expected2 = phase2(x, "attempted", fields5(x, [...proofs, "journalDigest"])), check9 = { ...args, ticket: r.envelope.ticket };
       const guard = async () => {
-        await fresh(x, r, opt);
-        need11(same3(await parent.attemptCheck(check9, opt), expected2));
+        const s = await auth(x, opt), e = r.envelope;
+        need11(stpExact(e, ["kind", "quote", "ticket"]) && e.kind === "stake-to-perk" && stpQuote(e.quote, e.quote.intent));
+        checkStpBinding({ identity: { ...fields5(s, ids), sessionBinding: s.sessionBinding, release: s.capability.release }, scope: x.scope, scopeDigest: x.scopeDigest, quote: e.quote, ticket: e.ticket });
+        const [ticket3, att] = await Promise.all([parent.ticket({ scope: x.scope, scopeDigest: x.scopeDigest, ticket: e.ticket }, opt), parent.attemptCheck(check9, opt)]);
+        need11(stpExact(ticket3, ["scope", "expiresAt", "markerAttested"]) && same3(ticket3.scope, x.scope) && Number.isSafeInteger(ticket3.expiresAt) && clock() < ticket3.expiresAt && ticket3.markerAttested === (x.scope.action === "join") && same3(att, expected2));
         await auth(x, opt);
         need11(await journal.transition(x.scopeDigest, "attempted", { phase: "dispatch-started" }));
         opt.signal?.throwIfAborted();
@@ -2680,8 +2702,7 @@ function createNativeStpReads({ fetcher = fetch, clock = Date.now, productValidi
   }
   async function merchantLookup(shop2, tier2, mark, head, protocol) {
     check6(/^[a-f0-9]{32}$/.test(shop2) && ["sPlus", "sPro", "sUltra"].includes(tier2) && Array.isArray(mark) && integer4(head?.epoch));
-    await genesis();
-    const r = await fetcher("/api/native-wallet/stp-terms", { cache: "no-store", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(1e4) });
+    const [, r] = await Promise.all([genesis(), fetcher("/api/native-wallet/stp-terms", { cache: "no-store", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(1e4) })]);
     check6(r.ok);
     const d = await r.json();
     check6(Array.isArray(d.listings) && d.listings.length <= 80);
@@ -2689,11 +2710,12 @@ function createNativeStpReads({ fetcher = fetch, clock = Date.now, productValidi
     check6(rows.length === 1);
     const s = rows[0], offers = s.offers?.filter((x) => x.id === tier2 && x.enabled === true);
     check6(/^00[a-f0-9]{112}$/.test(s.stakeRecipientAddress) && typeof s.activationFee === "boolean" && typeof s.name === "string" && s.name.length > 0 && s.name.length <= 120 && !/[\p{Cc}\p{Cf}]/u.test(s.name) && offers?.length === 1 && validTierLovelace(offers[0].lovelace));
-    const merchantAddress = s.stakeRecipientAddress, principalLovelace = offers[0].lovelace, a = await account(merchantAddress.slice(58));
+    const merchantAddress = s.stakeRecipientAddress, principalLovelace = offers[0].lovelace;
+    const [a, priorRows] = await Promise.all([account(merchantAddress.slice(58)), s.activationFee ? koios("epoch_info?_epoch_no=" + (head.epoch - 1)) : Promise.resolve(null)]);
     check6(a?.status === "registered" && pool.test(a.delegated_pool));
     let activationLovelace = "0";
     if (s.activationFee) {
-      const [prior, ...rest] = await koios("epoch_info?_epoch_no=" + (head.epoch - 1));
+      const [prior, ...rest] = priorRows;
       check6(!rest.length && prior?.epoch_no === head.epoch - 1 && integer4(prior.start_time) && integer4(prior.end_time) && prior.end_time - prior.start_time === 432e3);
       const start = prior.end_time, end = start + 432e3, quotedAt = Number(mark[7]) - 300, now = Math.floor(clock() / 1e3);
       check6(integer4(quotedAt) && quotedAt <= now + 10 && now - quotedAt <= productValiditySlots && now <= Number(mark[7]) && end - now >= 130);
@@ -2919,6 +2941,25 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
     return { ...b, pair: p, stpEntry: r, release: r.manifest.release, mode, capability: { version: stpVersion, release: r.manifest.release, mode } };
   };
   const provider = nativeReceiptPreprodProvider({ fetcher, now: clock }), chain = nativePreprodChain(fetcher, clock), ledger = createWalletPreparationLedger(fetcher, clock), terminal = createNativeOwnerTerminal({ fetcher, now: clock });
+  let genesisMemo = null, protocolMemo = null;
+  const readGenesis = (url, opts) => {
+    if (!genesisMemo) genesisMemo = fetcher(url, opts).then((r) => {
+      if (!r.ok) throw Error("native-stp-genesis");
+      return r.text().then((body3) => ({ status: r.status, statusText: r.statusText, headers: [["content-type", r.headers.get("content-type") ?? "application/json"]], body: body3 }));
+    }).catch((e) => {
+      genesisMemo = null;
+      throw e;
+    });
+    return genesisMemo.then((g) => new Response(g.body, { status: g.status, statusText: g.statusText, headers: g.headers }));
+  };
+  const readProtocol = async (h) => {
+    const t = clock();
+    if (protocolMemo && protocolMemo.epoch === h.epoch && t - protocolMemo.at < 6e4) return protocolMemo.value;
+    const value = await ledger.protocol(h);
+    protocolMemo = { epoch: h.epoch, at: clock(), value };
+    return value;
+  };
+  const cachedLedger = { tip: () => ledger.tip(), proof: (...a) => ledger.proof(...a), protocol: readProtocol };
   return Object.freeze({
     async capability(address, state2) {
       if (!state2?.passkeySessionVerified || !stpAddress(address) || sha2(address) !== env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST) return {};
@@ -3016,19 +3057,15 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
       }, ledger: {
         async verify({ scope, scopeDigest, envelope, markerAttested }, opt) {
           const proofTerms = () => readTerms();
-          let genesisMemo = null;
           const q = envelope.quote, reads = createNativeStpReads({ clock, productValiditySlots: stpProductValiditySlots, fetcher: async (url, opts) => {
             if (url === "/api/native-wallet/stp-terms") return Response.json(await proofTerms());
             const u = new URL(url);
             need13(u.origin === "https://preprod.koios.rest" && u.pathname.startsWith("/api/v1/"));
-            if (url === "https://preprod.koios.rest/api/v1/genesis") {
-              if (!genesisMemo) genesisMemo = fetcher(url, opts);
-              return (await genesisMemo).clone();
-            }
+            if (url === "https://preprod.koios.rest/api/v1/genesis") return readGenesis(url, opts);
             return fetcher(url, opts);
           } });
           const verifier = createStpProductVerifier({
-            ledger,
+            ledger: cachedLedger,
             clock,
             verifiedHead: () => provider.verifiedHead(opt),
             merchantLookup: reads.merchantLookup,
@@ -3042,7 +3079,7 @@ function nativeStpProductRuntime({ env = process.env, operatorPublicKey = produc
           return verifier.verify({ identity: requestIdentity, scope, scopeDigest, quote: q, ticket: envelope.ticket, snapshot: await chain.snapshot(address) });
         },
         async protocol() {
-          return ledger.protocol(await ledger.tip());
+          return readProtocol(await ledger.tip());
         },
         async terminal({ owner: owner4, query, receipt, proof: proof2 }) {
           need13(owner4 === address && stpStatusQuery(query) && proof2?.txHash === query.txHash);
