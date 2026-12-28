@@ -396,12 +396,12 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       const now=Math.floor(clock()/1000);
       let epochEnd=null;
       if(activationFee){
-        const [prior,...rest]=await query('epoch_info?_epoch_no='+(head.epoch-1));
+        const [epochRows,poolId,params]=await Promise.all([query('epoch_info?_epoch_no='+(head.epoch-1)),delegatedPool(owner.stake),chain.protocol(head.epoch)]);
+        const [prior,...rest]=epochRows;
         const epoch={start_time:prior?.end_time,end_time:prior?.end_time+432000};
         if(rest.length||prior?.epoch_no!==head.epoch-1||!index(prior.start_time)||!index(prior.end_time)||prior.end_time-prior.start_time!==432000||
            epoch.start_time>now||epoch.end_time-now<(nativeProduct===true?300:180))throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});
         epochEnd=epoch.end_time;
-        const [poolId,params]=await Promise.all([delegatedPool(owner.stake),chain.protocol(head.epoch)]);
         const rate=await poolRate(poolId,head.epoch);
         fee=rate&&activationQuote({lovelace:tier.lovelace,annualRate:rate.annualRate,nowSeconds:now,
           epochStart:epoch.start_time,epochEnd:epoch.end_time,coinsPerUtxoSize:Number(params.coinsPerUtxoSize)});

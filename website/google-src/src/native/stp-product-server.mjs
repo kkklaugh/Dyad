@@ -69,7 +69,14 @@ export function createStpProductServer({session,recoverySession,parent,ledger,jo
   async dispatch(x,opt={}){
    need(stpExact(x,['scope','scopeDigest',...proofs,'journalDigest','signed','witness']));const r=await read(x,'attempted',opt);await signed(x,r,opt);
    const {signed:bytes,witness,...args}=x,expected=phase(x,'attempted',fields(x,[...proofs,'journalDigest'])),check={...args,ticket:r.envelope.ticket};
-   const guard=async()=>{await fresh(x,r,opt);need(same(await parent.attemptCheck(check,opt),expected));await auth(x,opt);need(await journal.transition(x.scopeDigest,'attempted',{phase:'dispatch-started'}));opt.signal?.throwIfAborted();};
+   const guard=async()=>{
+    const s=await auth(x,opt),e=r.envelope;
+    need(stpExact(e,['kind','quote','ticket'])&&e.kind==='stake-to-perk'&&stpQuote(e.quote,e.quote.intent));
+    checkStpBinding({identity:{...fields(s,ids),sessionBinding:s.sessionBinding,release:s.capability.release},scope:x.scope,scopeDigest:x.scopeDigest,quote:e.quote,ticket:e.ticket});
+    const [ticket,att]=await Promise.all([parent.ticket({scope:x.scope,scopeDigest:x.scopeDigest,ticket:e.ticket},opt),parent.attemptCheck(check,opt)]);
+    need(stpExact(ticket,['scope','expiresAt','markerAttested'])&&same(ticket.scope,x.scope)&&Number.isSafeInteger(ticket.expiresAt)&&clock()<ticket.expiresAt&&ticket.markerAttested===(x.scope.action==='join')&&same(att,expected));
+    await auth(x,opt);need(await journal.transition(x.scopeDigest,'attempted',{phase:'dispatch-started'}));opt.signal?.throwIfAborted();
+   };
    const hash=await provider.submitExact({signed:bytes,hash:x.scope.txHash,expiresAtSlot:x.scope.expiresAtSlot,guard,signal:opt.signal});need(hash===x.scope.txHash&&await journal.transition(x.scopeDigest,'dispatch-started',{phase:'submitted'}));return {kind:'stake-to-perk',action:x.scope.action,txHash:hash,status:'submitted'};
   },
   async status(x,opt){

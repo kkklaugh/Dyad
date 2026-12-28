@@ -32,7 +32,7 @@ export function createNativeStpPolicy({ledger=createWalletPreparationLedger(),cl
  // reads, never provided by an untrusted storefront bridge.
  return async function transaction({cbor,hash:expected,address,snapshot,intentEnvelope:i}){
   check(addr.test(address)&&hash.test(expected)&&i?.kind==='stake-to-perk'&&i.txHash===expected&&['join','exit','register','delegate'].includes(i.action)&&snapshot?.network==='preprod'&&snapshot.verifiedPreprod===true&&snapshot.address===address&&Array.isArray(snapshot.utxos));
-  const action=i.action, parts=raw(cbor,action),tx=Serialization.Transaction.fromCbor(cbor),b=tx.body(),owner=bech(address),pay=address.slice(2,58),stake=address.slice(58),head=await ledger.tip(),protocol=await ledger.protocol(head);
+  const action=i.action, parts=raw(cbor,action),tx=Serialization.Transaction.fromCbor(cbor),b=tx.body(),owner=bech(address),pay=address.slice(2,58),stake=address.slice(58),head=await ledger.tip();
   check(tx.getId()===expected&&tx.isValid()&&integer(head.slot)&&integer(b.ttl())&&b.ttl()>head.slot+10&&b.ttl()<=head.slot+300&&(b.networkId()==null||b.networkId()===0)&&(b.validityStartInterval()==null||b.validityStartInterval()<=head.slot));
   const certAction=['register','delegate'].includes(action);check(!exactProductOneKey||!certAction);const signers=b.requiredSigners()?.values()??[];
   check(signers.length<=2&&signers.every(k=>k.toCore()===pay||certAction&&k.toCore()===stake));
@@ -42,10 +42,14 @@ export function createNativeStpPolicy({ledger=createWalletPreparationLedger(),cl
   // Legacy/cert paths retain the original estimate; product dispatch must
   // additionally check the actual witness bytes and final minFeeA/B.
   const inputs=b.inputs().values(),outputs=b.outputs(),fee=b.fee(),sz=cbor.length/2+(exactProductOneKey?106:certAction?212:110);
-  check(inputs.length>=1&&inputs.length<=32&&new Set(inputs.map(ref)).size===inputs.length&&outputs.length>=1&&outputs.length<=4&&outputs.every(o=>plain(o)&&o.address().getNetworkId()===0)&&fee>0n&&fee<=1_000_000n&&protocol?.epoch===head.epoch&&['minFeeA','minFeeB','coinsPerUtxoSize','maxTxSize'].every(k=>integer(protocol[k])&&protocol[k]>0)&&sz<=protocol.maxTxSize&&fee>=BigInt(protocol.minFeeA)*BigInt(sz-(exactProductOneKey?0:1))+BigInt(protocol.minFeeB));
-  for(const o of outputs)check(o.amount().coin()>=BigInt(protocol.coinsPerUtxoSize)*BigInt(160+o.toCbor().length/2));
+  check(inputs.length>=1&&inputs.length<=32&&new Set(inputs.map(ref)).size===inputs.length&&outputs.length>=1&&outputs.length<=4&&outputs.every(o=>plain(o)&&o.address().getNetworkId()===0)&&fee>0n&&fee<=1_000_000n);
+  const checkProtocol=protocol=>{
+   check(protocol?.epoch===head.epoch&&['minFeeA','minFeeB','coinsPerUtxoSize','maxTxSize'].every(k=>integer(protocol[k])&&protocol[k]>0)&&sz<=protocol.maxTxSize&&fee>=BigInt(protocol.minFeeA)*BigInt(sz-(exactProductOneKey?0:1))+BigInt(protocol.minFeeB));
+   for(const o of outputs)check(o.amount().coin()>=BigInt(protocol.coinsPerUtxoSize)*BigInt(160+o.toCbor().length/2));
+  };
   let sourceAddress=owner, principal=0n,activation=0n,deposit=0n,merchant=null,hybrid=null,merchantName=null;
-  let mark=null,verifiedMerchant=null;
+  let mark=null,verifiedMerchant=null,proof=null;
+  const sourceRefs=inputs.map(x=>({txHash:String(x.transactionId()),outputIndex:Number(x.index())}));
   if(action==='join'){
    // The public directory need not publish the STP payout address. Extract
    // from the signed body metadata, then independently pin to authenticated
@@ -54,21 +58,27 @@ export function createNativeStpPolicy({ledger=createWalletPreparationLedger(),cl
    check(blob?.size===1&&blob.get(674n)?.size===1&&!aux.scripts?.length&&Array.isArray(mark)&&/^[a-f0-9]{56}$/.test(mark[2])&&/^[a-f0-9]{56}$/.test(mark[3])&&stakeMarkerAmount(mark)===i.principalLovelace&&mark[4]===i.tier&&hex(blake2b(bytes(parts[3]),{dkLen:32}))===b.auxiliaryDataHash());
    check((mark.length===10||mark.length===11)&&mark[8]===i.activationLovelace&&String(head.epoch)===mark[6]&&Number(mark[7])>=clock()/1000&&Number(mark[7])<=clock()/1000+360&&hash.test(mark.at(-1)));
    check(typeof merchantLookup==='function');
-   verifiedMerchant=await merchantLookup(i.shop,i.tier,mark,head,protocol);
+   const [meta,joinProof]=await Promise.all([(async()=>{const protocol=await ledger.protocol(head);checkProtocol(protocol);const vm=await merchantLookup(i.shop,i.tier,mark,head,protocol);return vm;})(),ledger.proof(sourceRefs,owner,head)]);
+   verifiedMerchant=meta;proof=joinProof;
    check(verifiedMerchant?.merchantAddress==='00'+mark[2]+mark[3]&&(!i.merchantAddress||i.merchantAddress===verifiedMerchant.merchantAddress)&&verifiedMerchant.principalLovelace===i.principalLovelace&&verifiedMerchant.activationLovelace===i.activationLovelace);
-  }
-  if(action==='join'||action==='exit'){
-   let addressOfMerchant=action==='join'?verifiedMerchant.merchantAddress:i.merchantAddress;
-   if(action==='exit'&&typeof positionLookup==='function'){const history=await positionLookup(i.position,address,head);check(!addressOfMerchant||history?.merchantAddress===addressOfMerchant);addressOfMerchant=history?.merchantAddress;}
+   let addressOfMerchant=verifiedMerchant.merchantAddress;
    check(addr.test(addressOfMerchant)&&addressOfMerchant.slice(2,58)!==pay&&addressOfMerchant.slice(58)!==stake);
    merchant=bech(addressOfMerchant);hybrid=bech('00'+pay+addressOfMerchant.slice(58));
-  }
-  if(action==='exit'){
+  }else if(action==='exit'){
+   const [protocol,history]=await Promise.all([ledger.protocol(head),typeof positionLookup==='function'?positionLookup(i.position,address,head):Promise.resolve(null)]);
+   checkProtocol(protocol);
+   let addressOfMerchant=i.merchantAddress;
+   if(typeof positionLookup==='function'){check(!addressOfMerchant||history?.merchantAddress===addressOfMerchant);addressOfMerchant=history?.merchantAddress;}
+   check(addr.test(addressOfMerchant)&&addressOfMerchant.slice(2,58)!==pay&&addressOfMerchant.slice(58)!==stake);
+   merchant=bech(addressOfMerchant);hybrid=bech('00'+pay+addressOfMerchant.slice(58));
    const p=i.position;check(hash.test(p?.txHash)&&integer(p.outputIndex)&&p.outputIndex>=0&&p.outputIndex<=65535&&inputs.length===1&&ref(inputs[0])===p.txHash+'#'+p.outputIndex);
    sourceAddress=hybrid;principal=amount(p.principalLovelace);check(principal>=2_000_000n&&outputs.every(o=>o.address().toBech32()===owner));
+   proof=await ledger.proof(sourceRefs,sourceAddress,head);
+  }else{
+   const protocol=await ledger.protocol(head);checkProtocol(protocol);
+   proof=await ledger.proof(sourceRefs,sourceAddress,head);
   }
-  const sourceRefs=inputs.map(x=>({txHash:String(x.transactionId()),outputIndex:Number(x.index())}));
-  const proof=await ledger.proof(sourceRefs,sourceAddress,head);check(proof.length===sourceRefs.length&&new Set(proof.map(x=>x.txHash+'#'+x.outputIndex)).size===proof.length);
+  check(proof.length===sourceRefs.length&&new Set(proof.map(x=>x.txHash+'#'+x.outputIndex)).size===proof.length);
   const ordinary=new Map(snapshot.utxos.map(raw=>{const u=Serialization.TransactionUnspentOutput.fromCbor(raw);return [ref(u.input()),u.output()];}));
   check(ordinary.size===snapshot.utxos.length);
   let total=0n;for(const x of sourceRefs){const k=x.txHash+'#'+x.outputIndex,p=proof.find(y=>y.txHash+'#'+y.outputIndex===k);check(p?.confirmed===true&&p.unspent===true&&p.address===sourceAddress);const coin=amount(p.lovelace);total+=coin;if(action!=='exit'){const o=ordinary.get(k);check(o&&plain(o)&&o.address().toBech32()===owner&&o.amount().coin()===coin);}}

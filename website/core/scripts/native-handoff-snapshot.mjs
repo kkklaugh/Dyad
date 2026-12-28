@@ -24,9 +24,9 @@ export function createNativeHandoffSnapshot(fetcher=fetch,now=Date.now){
   check(rows.length===1&&String(g.networkmagic)==='1'&&g.networkid==='Testnet'&&Number(g.systemstart)===1654041600);
  }
  async function snapshot(address){
-  check(addr.test(address));await genesis();
-  const owner=Cardano.Address.fromBytes(address).toBech32(),head=await ledger.tip();
-  const rows=await query('address_info',{_addresses:[owner]});
+  check(addr.test(address));
+  const owner=Cardano.Address.fromBytes(address).toBech32();
+  const [,head,rows]=await Promise.all([genesis(),ledger.tip(),query('address_info',{_addresses:[owner]})]);
   if(!rows.length)return {network:'preprod',verifiedPreprod:true,address,balanceCbor:'00',utxos:[]};
   check(rows.length===1);const x=rows[0];
   check(x.address===owner&&x.script_address===false&&amount.test(x.balance)&&Array.isArray(x.utxo_set)&&x.utxo_set.length<=64);

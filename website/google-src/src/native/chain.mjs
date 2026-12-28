@@ -18,14 +18,19 @@ export function nativePreprodChain(fetcher=fetch,now=Date.now){
   const r=await fetcher(base+path,{method:body?'POST':'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(12000),...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
   check(r.ok);const rows=await r.json();check(Array.isArray(rows));return rows;
  }
+ let genesisPromise=null;
  async function genesis(){
-  const rows=await query('genesis');const g=rows[0];
-  check(rows.length===1&&String(g.networkmagic)==='1'&&g.networkid==='Testnet'&&Number(g.systemstart)===1654041600);
+  if(!genesisPromise)genesisPromise=query('genesis').then(rows=>{
+   const g=rows[0];
+   check(rows.length===1&&String(g.networkmagic)==='1'&&g.networkid==='Testnet'&&Number(g.systemstart)===1654041600);
+   return g;
+  }).catch(e=>{genesisPromise=null;throw e;});
+  return genesisPromise;
  }
  async function snapshot(address){
-  check(addr.test(address));await genesis();
-  const owner=Cardano.Address.fromBytes(address).toBech32(),head=await ledger.tip();
-  const rows=await query('address_info',{_addresses:[owner]});
+  check(addr.test(address));
+  const owner=Cardano.Address.fromBytes(address).toBech32();
+  const [,head,rows]=await Promise.all([genesis(),ledger.tip(),query('address_info',{_addresses:[owner]})]);
   if(!rows.length)return {network:'preprod',verifiedPreprod:true,address,balanceCbor:'00',utxos:[]};
   check(rows.length===1);const x=rows[0];
   check(x.address===owner&&x.script_address===false&&amount.test(x.balance)&&Array.isArray(x.utxo_set)&&x.utxo_set.length<=64);

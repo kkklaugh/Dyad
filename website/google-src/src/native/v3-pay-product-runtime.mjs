@@ -146,6 +146,19 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
   return {...b,pair:p,stpEntry:r,release:r.manifest.release,mode,capability:{version:stpVersion,release:r.manifest.release,mode}};
  };
  const provider=nativeReceiptPreprodProvider({fetcher,now:clock}),chain=nativePreprodChain(fetcher,clock),ledger=createWalletPreparationLedger(fetcher,clock),terminal=createNativeOwnerTerminal({fetcher,now:clock});
+ let genesisMemo=null,protocolMemo=null;
+ const readGenesis=(url,opts)=>{
+  if(!genesisMemo)genesisMemo=fetcher(url,opts).then(r=>{if(!r.ok)throw Error('native-stp-genesis');return r.text().then(body=>({status:r.status,statusText:r.statusText,headers:[['content-type',r.headers.get('content-type')??'application/json']],body}));}).catch(e=>{genesisMemo=null;throw e;});
+  return genesisMemo.then(g=>new Response(g.body,{status:g.status,statusText:g.statusText,headers:g.headers}));
+ };
+ const readProtocol=async h=>{
+  const t=clock();
+  if(protocolMemo&&protocolMemo.epoch===h.epoch&&t-protocolMemo.at<60000)return protocolMemo.value;
+  const value=await ledger.protocol(h);
+  protocolMemo={epoch:h.epoch,at:clock(),value};
+  return value;
+ };
+ const cachedLedger={tip:()=>ledger.tip(),proof:(...a)=>ledger.proof(...a),protocol:readProtocol};
  return Object.freeze({
   async capability(address,state){
    if(!state?.passkeySessionVerified||!stpAddress(address)||sha(address)!==env.DYAD_NATIVE_PAY_PRODUCT_OWNER_DIGEST)return {};
@@ -205,21 +218,20 @@ export function nativeStpProductRuntime({env=process.env,operatorPublicKey=produ
    },ledger:{
     async verify({scope,scopeDigest,envelope,markerAttested},opt){
      const proofTerms=()=>readTerms();
-     let genesisMemo=null;
      const q=envelope.quote,reads=createNativeStpReads({clock,productValiditySlots:stpProductValiditySlots,fetcher:async(url,opts)=>{
       if(url==='/api/native-wallet/stp-terms')return Response.json(await proofTerms());
       const u=new URL(url);need(u.origin==='https://preprod.koios.rest'&&u.pathname.startsWith('/api/v1/'));
-      if(url==='https://preprod.koios.rest/api/v1/genesis'){if(!genesisMemo)genesisMemo=fetcher(url,opts);return (await genesisMemo).clone();}
+      if(url==='https://preprod.koios.rest/api/v1/genesis')return readGenesis(url,opts);
       return fetcher(url,opts);
      }});
-     const verifier=createStpProductVerifier({ledger,clock,verifiedHead:()=>provider.verifiedHead(opt),merchantLookup:reads.merchantLookup,positionLookup:reads.positionLookup,verifyMarker:async(_mark,owner)=>markerAttested===true&&owner===address,
+     const verifier=createStpProductVerifier({ledger:cachedLedger,clock,verifiedHead:()=>provider.verifiedHead(opt),merchantLookup:reads.merchantLookup,positionLookup:reads.positionLookup,verifyMarker:async(_mark,owner)=>markerAttested===true&&owner===address,
       termsLookup:async(i,mark)=>{
        const state=i.action==='exit'?{shops:[]}:{shops:(await proofTerms()).listings.map(s=>({id:s.id,name:s.name,address:s.stakeRecipientAddress,public:true,activationFee:s.activationFee,offers:s.offers}))};
        return stpParentTerms({state,intent:i,owner:address,activationMode:i.action==='exit'?'none':i.activationFee?(mark[8]==='0'?'waived':'charged'):'disabled',activationLovelace:i.action==='exit'?'0':mark[8]});
       }});
      return verifier.verify({identity:requestIdentity,scope,scopeDigest,quote:q,ticket:envelope.ticket,snapshot:await chain.snapshot(address)});
     },
-    async protocol(){return ledger.protocol(await ledger.tip());},
+    async protocol(){return readProtocol(await ledger.tip());},
     async terminal({owner,query,receipt,proof}){
      need(owner===address&&stpStatusQuery(query)&&proof?.txHash===query.txHash);
      const local=await journal.original(query.txHash);

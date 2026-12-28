@@ -39,12 +39,11 @@ export function createStpProductVerifier({ledger,merchantLookup,positionLookup,t
  }
  async function verify({identity,scope,scopeDigest,quote:q,ticket,snapshot}){
   checkStpBinding({identity,scope,scopeDigest,quote:q,ticket});
-  await fresh(q);
   need(snapshot?.verifiedPreprod===true&&snapshot.network==='preprod'&&snapshot.address===identity.owner&&Array.isArray(snapshot.utxos)&&snapshot.utxos.length<=32);
   const i=q.intent,tx=Serialization.Transaction.fromCbor(q.unsignedCbor),b=tx.body(),refs={normalRefs:b.inputs().values().map(ref).sort(),collateralRefs:[],validFromSlot:b.validityStartInterval()??null,expiresAtSlot:b.ttl()};
   need(tx.getId()===q.txHash&&String(b.fee())===q.feeLovelace&&same(refs,q.refs));
   const mark=tx.auxiliaryData()?.toCore()?.blob?.get(674n)?.get('msg');
-  const observed=await termsLookup(i,mark);
+  const [,observed]=await Promise.all([fresh(q),termsLookup(i,mark)]);
   need(stpTerms(observed,i)&&same(observed,q.terms));
   let fetchedMerchant=false,fetchedPosition=false;
   const policy=createNativeStpPolicy({ledger,clock,exactProductOneKey:true,
@@ -54,8 +53,7 @@ export function createStpProductVerifier({ledger,merchantLookup,positionLookup,t
   const p=await policy({cbor:q.unsignedCbor,hash:q.txHash,address:identity.owner,snapshot,intentEnvelope:envelope});
   need(p.hash===q.txHash&&p.stakeApproved===false&&p.display.owner===bech(identity.owner)&&rawAddress(p.display.merchant)===i.merchantAddress&&rawAddress(p.display.hybrid)===q.hybridAddress&&p.display.principalLovelace===i.principalLovelace&&p.display.activationLovelace===q.terms.activationLovelace&&p.display.feeLovelace===q.feeLovelace&&p.display.expiresAtSlot===q.refs.expiresAtSlot&&(i.action==='join'?fetchedMerchant&&!fetchedPosition:fetchedPosition&&!fetchedMerchant));
   if(i.action==='join')need(b.outputs()[q.outputIndex]?.address().toBytes()===q.hybridAddress);
-  const again=await termsLookup(i,mark);need(stpTerms(again,i)&&same(again,q.terms));
-  await fresh(q);
+  const [again]=await Promise.all([termsLookup(i,mark),fresh(q)]);need(stpTerms(again,i)&&same(again,q.terms));
   return Object.freeze({txHash:q.txHash,refs,display:{kind:stpKind,action:i.action,network:'preprod',owner:p.display.owner,merchant:p.display.merchant,merchantName:p.display.merchantName??null,hybrid:p.display.hybrid,shop:i.shop??null,tier:i.tier??null,principalLovelace:i.principalLovelace,activationMode:q.terms.activationMode,activationLovelace:q.terms.activationLovelace,feeLovelace:q.feeLovelace,refundLovelace:i.action==='exit'?String(BigInt(i.principalLovelace)-BigInt(q.feeLovelace)):null,expiresAtSlot:q.refs.expiresAtSlot,access:i.action==='join'?'conditional-after-confirmation-or-snapshot':'inactive-after-confirmed-spend'}});
  }
  return Object.freeze({verify,fresh});

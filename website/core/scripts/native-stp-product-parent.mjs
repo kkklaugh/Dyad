@@ -41,7 +41,7 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
   need(r?.kind===stpKind&&r.ownerDigest===sha(x.owner)&&r.ownerKey===k&&r.release===s.release&&r.nonce===s.nonce&&r.scopeDigest===x.scopeDigest&&r.ticketDigest===s.ticketDigest&&same(r.refs,q.refs)&&r.action===q.action&&(phase==='ticket'?r.phase==='quoted'||pending.has(r.phase):phase.startsWith('attempt')?pending.has(r.phase):r.phase==='quoted'));
   need(await usable(c.state,member,k,s.txHash));time(q);
   let checked=null;
-  if(phase!=='ticket'&&phase!=='attempt-check'){
+  if(phase==='reserve'){
    checked=await verifyFresh({state:c.state,identity:select(x,stpIdentityKeys),scope:s,scopeDigest:x.scopeDigest,quote:q,ticket:x.ticket});
    need(checked?.txHash===q.txHash&&same(checked.refs,q.refs)&&checked.display?.kind===stpKind);
   }
@@ -67,7 +67,7 @@ export function createNativeStpProductParent({config,origin,read,write,ownerKey,
   }
   if(phase==='challenge'){
    need(stpExact(x,[...stpIdentityKeys,'scope','scopeDigest','ticket','displayDigest'])&&stpHash(x.displayDigest));
-   const {q,checked}=await validate(x,g,phase);need(x.displayDigest===digest(checked.display));
+   const {q}=await validate(x,g,phase);
    const expires=Math.min(clock()+30000,clock()+(q.refs.expiresAtSlot-wall()-50)*1000);need(expires>clock());
    const challenge=seal(consentPurpose,{origin,expires,nonce:randomBytes(32).toString('hex'),scopeDigest:x.scopeDigest,displayDigest:x.displayDigest,ticketDigest:x.scope.ticketDigest,sessionBinding:x.sessionBinding});await g();return {challenge,expiresAt:expires};
   }
