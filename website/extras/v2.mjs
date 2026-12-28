@@ -475,11 +475,11 @@ function renderBackgroundIsland(workPending){
     paintIsland('done',node.dataset.pose,node.dataset.titleKey,node.dataset.descriptionKey);
     return true;
   }
-  const recoveredReceipt=receiptState==='awaiting'&&!freshReceipt&&!foregroundJobs.size&&!manualWaitOpen;
+  // Completion stays on the same compact surface, even when work finished quickly.
+  if(successNotice){
+    const name=notices[successNotice];showIslandDone(noticePose(successNotice),name,name+'Help');return true;
+  }
   if(islandPhase==='waiting'){
-    if(successNotice){
-      const name=notices[successNotice];showIslandDone(noticePose(successNotice),name,name+'Help');return true;
-    }
     if(!workPending){
       if(islandKind==='receipt'&&receiptState==='included'){
         const name=notices[receipt?.action]??'islandFinished';showIslandDone(noticePose(receipt?.action),name,name+'Help');
@@ -493,7 +493,8 @@ function renderBackgroundIsland(workPending){
       return true;
     }
   }
-  if(workPending&&(waitDismissed||recoveredReceipt||islandPhase==='waiting')){
+  // Default to background progress; the large view is available only by explicit tap.
+  if(workPending&&!manualWaitOpen){
     islandPhase='waiting';islandKind=receiptState==='awaiting'?'receipt':'background';
     paintIsland('waiting','waiting',islandKind==='receipt'?'receiptWaiting':'islandWaiting','islandChecking');
     return true;
@@ -503,8 +504,8 @@ function renderBackgroundIsland(workPending){
 function renderWait(){
   const modal=$('v2-status-dialog'),workPending=foregroundJobs.size>0||receiptState==='awaiting';
   if(renderBackgroundIsland(workPending)){if(modal.open)modal.close();return;}
-  const waiting=!waitDismissed&&(foregroundJobs.size>0||receiptState==='awaiting'&&(freshReceipt===receipt?.txHash||manualWaitOpen));
-  const pose=successNotice?noticePose(successNotice):waiting&&!quote?'waiting':'';
+  const waiting=manualWaitOpen&&!waitDismissed&&workPending;
+  const pose=waiting&&!quote?'waiting':'';
   if(!pose||$('wallet-chooser').open){if(modal.open)modal.close();return;}
   if(modal.dataset.pose!==pose){modal.dataset.pose=pose;$('v2-status-mark').replaceChildren(halves(pose));}
   const notice=notices[successNotice];
