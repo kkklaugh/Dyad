@@ -181,18 +181,21 @@ export function createProductReleaseParent({env,origin,store,operatorPublicKey=p
   const current=()=>m.issuedAt<=clock()&&m.expiresAt>clock()&&clock()>=Math.max(record.oldPair.manifest.expiresAt,record.oldStp.manifest.expiresAt);
   need(current());
   // Prior release expired; both operator signatures and same owner scope
-  // are verified. Reconcile a known attempted STP only from confirmed chain
-  // proof, or an abandoned unsigned quote only from independent absence.
+  // are verified. Preserve already-terminal STP rows from prior known
+  // releases, reconcile abandoned unsigned quotes from independent absence,
+  // and settle an attempted STP from confirmed or expired-unconfirmed proof.
   const rows=s.nativeProductIntents??[];
-  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&r.release===record.oldStp.manifest.release&&['quoted','absent-never-reserved','attempted','confirmed'].includes(r.phase))&&rows.filter(r=>r.phase==='quoted').length<=1&&rows.filter(r=>r.phase==='attempted').length<=1);
+  const stpTerminal=new Set(['absent-never-reserved','confirmed','expired-unconfirmed']);
+  const knownStpReleases=new Set([record.oldStp.manifest.release,...history.map(r=>r.oldStp.manifest.release)]);
+  need(Array.isArray(rows)&&rows.every(r=>validStpProductRow(r)&&r.ownerDigest===config.ownerDigest&&(stpTerminal.has(r.phase)?knownStpReleases.has(r.release):r.release===record.oldStp.manifest.release&&['quoted','attempted'].includes(r.phase)))&&rows.filter(r=>r.phase==='attempted').length<=1);
   const prove=createNativeOwnerTerminal({fetcher,now:clock}),nextRows=[],settledStp=[];
   for(const r of rows){
-   if(r.phase==='absent-never-reserved'||r.phase==='confirmed'){nextRows.push(r);continue;}
+   if(stpTerminal.has(r.phase)){nextRows.push(r);continue;}
    const proof=await prove({...r.refs,txHash:r.txHash});
    need(validTerminal(proof)&&proof.txHash===r.txHash&&proof.collateralSpent===false);
    if(r.phase==='attempted'){
-    need(proof.state==='confirmed'&&proof.confirmedDepth>=6);
-    const next={...r,phase:'confirmed',proof};need(validStpProductRow(next));nextRows.push(next);
+    need(proof.state==='confirmed'&&proof.confirmedDepth>=6||proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
+    const next={...r,phase:proof.state,proof};need(validStpProductRow(next));nextRows.push(next);
     settledStp.push({txHash:r.txHash,scopeDigest:r.scopeDigest,refs:r.refs,proof});
    }else{
     need(proof.state==='expired-unconfirmed'&&proof.observedAtSlot>r.refs.expiresAtSlot+120);
