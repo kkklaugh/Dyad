@@ -147,3 +147,60 @@ state={...structuredClone(r2State),nativeProductIntents:[structuredClone(q1),str
 supSlot=q1.refs.expiresAtSlot+120;assert.equal((await callLater(r2ToR3)).status,403);
 assert.deepEqual(state.nativeProductIntents.map(r=>r.phase),['quoted','attempted']);
 console.log('PASS superseded abandoned quote settled via overlapping confirmed STP spend past TTL+120; unmatched spent quote and pre-grace quote denied.');
+
+// Signer-only deployment rollover: same parentDeploymentId with changed
+// signerDeploymentId -> 200; unchanged BOTH deployment IDs -> 403.
+const r2ParentSame=envp({...r2Pair.manifest,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000,signerDeploymentId:'dpl_'+h('W',20),signerSourceSha256:h('2')});
+const r2StpSignerOnly=envs({...r2Stp.manifest,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000,pair:stpPair(r2ParentSame.manifest)});
+const sameParentEnv={...env,VERCEL_DEPLOYMENT_ID:r2Pair.manifest.parentDeploymentId,VERCEL_GIT_COMMIT_SHA:r2Pair.manifest.parentCommitSha};
+const callSameParent=x=>createProductReleaseParent({env:sameParentEnv,origin:productParent,store,operatorPublicKey,stpPublicKey,clock:()=>laterNow,fetcher:(...args)=>provider(...args)}).release(new Request(productParent+productReleasePath,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(x)}));
+state=structuredClone(r2State);
+assert.equal((await callSameParent(rebindBody(r2Pair,r2Stp,r2ParentSame,r2StpSignerOnly,laterNow))).status,200);
+assert.equal(state.nativePayProductReleaseFloor.revision,4);assert.equal(state.nativeStpProductReleaseFloor.revision,4);
+const bothSamePair=envp({...r2Pair.manifest,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000});
+const bothSameStp=envs({...r2Stp.manifest,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000,pair:stpPair(bothSamePair.manifest)});
+state=structuredClone(r2State);
+assert.equal((await callSameParent(rebindBody(r2Pair,r2Stp,bothSamePair,bothSameStp,laterNow))).status,403);
+console.log('PASS signer-only deployment rebind accepted; unchanged parent and signer deployment IDs denied.');
+
+// Finite zero-PII JWT rejection reasons on createManualSignerJwtVerifier and createProductEndpoint.
+const {createManualSignerJwtVerifier}=await import('../core/scripts/native-manual-owner-endpoint.mjs');
+const {createProductEndpoint}=await import('../core/scripts/native-pay-product-rail.mjs');
+const {productHeader}=await import('../extras/v2.pay-product-transport.mjs');
+const rsa=generateKeyPairSync('rsa',{modulusLength:2048}),otherRsa=generateKeyPairSync('rsa',{modulusLength:2048});
+const jwk={...rsa.publicKey.export({format:'jwk'}),kid:'k1',alg:'RS256',use:'sig'};
+const pin={ownerSlug:next.ownerSlug,ownerId:next.ownerId,signerProjectSlug:next.signerProjectSlug,signerProjectId:next.signerProjectId,signerDeploymentId:next.signerDeploymentId,signerPublicKey:next.signerPublicKey,audience:productAudience};
+const makeJwt=(claimsOverrides={},headerOverrides={},key=rsa.privateKey)=>{
+ const t=Math.floor(now/1000);
+ const hdr={typ:'JWT',alg:'RS256',kid:'k1',...headerOverrides};
+ const claims={iss:'https://oidc.vercel.com/'+pin.ownerSlug,aud:pin.audience,sub:'owner:'+pin.ownerSlug+':project:'+pin.signerProjectSlug+':environment:production',owner:pin.ownerSlug,owner_id:pin.ownerId,project:pin.signerProjectSlug,project_id:pin.signerProjectId,deployment_id:pin.signerDeploymentId,environment:'production',iat:t,nbf:t,exp:t+300,...claimsOverrides};
+ const body=Buffer.from(JSON.stringify(hdr)).toString('base64url')+'.'+Buffer.from(JSON.stringify(claims)).toString('base64url');
+ return body+'.'+sign('RSA-SHA256',Buffer.from(body),key).toString('base64url');
+};
+let jwksOk=true;
+const jwksFetcher=async()=>jwksOk?Response.json({keys:[jwk]}):new Response('err',{status:503});
+const verifier=createManualSignerJwtVerifier({pin,audience:productAudience,now:()=>now,fetcher:jwksFetcher});
+const rejectOf=async token=>{let got=null;assert.equal(await verifier(token,r=>{got=r;}),false);return got;};
+assert.equal(await rejectOf(null),'missing');
+assert.equal(await rejectOf(''),'missing');
+assert.equal(await rejectOf('not-a-jwt'),'format');
+assert.equal(await rejectOf(makeJwt({},{alg:'HS256'})),'header');
+assert.equal(await rejectOf(makeJwt({aud:'https://wrong.example'})),'audience');
+assert.equal(await rejectOf(makeJwt({deployment_id:'dpl_'+h('Z',20)})),'pin');
+assert.equal(await rejectOf(makeJwt({iat:Math.floor(now/1000)-120,nbf:Math.floor(now/1000)-120})),'expiry');
+jwksOk=false;
+assert.equal(await rejectOf(makeJwt()),'jwks');
+jwksOk=true;
+assert.equal(await rejectOf(makeJwt({},{},otherRsa.privateKey)),'signature');
+let validReject=null;
+assert.equal(typeof await verifier(makeJwt(),r=>{validReject=r;}),'function');
+assert.equal(validReject,null);
+const ep=createProductEndpoint({config:{pin,key:secret,namespace,ownerDigest,release:next.release,mode:'active',status:true,writes:true},current:async()=>null,serviceFor:async()=>()=>{throw Error('unexpected');},fetcher:jwksFetcher,clock:()=>now});
+const warns=[],origWarn=console.warn;console.warn=(...a)=>warns.push(a);
+try{
+ assert.equal((await ep(new Request(productAudience,{method:'POST',headers:{'content-type':'application/json'},body:'{}'}))).status,403);
+ assert.equal((await ep(new Request(productAudience,{method:'POST',headers:{'content-type':'application/json',[productHeader]:makeJwt({aud:'wrong'})},body:'{}'}))).status,403);
+}finally{console.warn=origWarn;}
+assert.deepEqual(warns,[['native-pay-product-denied','unknown','jwt:missing'],['native-pay-product-denied','unknown','jwt:audience']]);
+console.log('PASS finite zero-PII JWT rejection reasons on verifier and product endpoint.');
+
