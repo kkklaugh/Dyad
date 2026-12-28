@@ -112,3 +112,38 @@ reads=0;res=await callLater(r2ToR3);assert.equal(res.status,200);
 const r2Settled=await res.json();assert.equal(r2Settled.settledStp.length,1);assert.equal(r2Settled.settledStp[0].txHash,expiredAttempted.txHash);assert.equal(r2Settled.settledStp[0].proof.state,'expired-unconfirmed');
 assert.equal(state.nativeProductIntents.at(-1).phase,'expired-unconfirmed');
 console.log('PASS consecutive R1->R2->R3 rebind preserves prior terminal rows with 0 Koios reads, denies unknown release, reconciles multiple quotes and expired attempted.');
+
+// Superseded abandoned quote: Q1 shares input U0 with Tx2 (attempted -> confirmed
+// at depth >= 6). Rebind settles Tx2 first, then clears Q1 as absent-never-reserved
+// even though U0 is spent. Unmatched spent quote or pre-grace quote still denies.
+const q1={...quoted,txHash:h('a'),nonce:h('b'),scopeDigest:h('c'),ticketDigest:h('d'),requestDigest:h('e'),release:r2Stp.manifest.release};
+const tx2={...attempted,txHash:h('b'),nonce:h('c'),scopeDigest:h('d'),ticketDigest:h('e'),requestDigest:h('f'),release:r2Stp.manifest.release,proof:null};
+let supSlot=10000;
+provider=async(url,opts)=>{
+ reads++;assert(url.startsWith('https://preprod.koios.rest/api/v1/'));const path=url.split('/').at(-1);
+ if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet',systemstart:1654041600}]);
+ if(path==='tip')return Response.json([{block_no:1000,abs_slot:supSlot,block_time:laterNow/1000}]);
+ const input=JSON.parse(opts.body);
+ if(path==='tx_info'){
+  const ids=input._tx_hashes;
+  if(ids[0]===tx2.txHash)return Response.json([{tx_hash:tx2.txHash,block_height:990,absolute_slot:8900,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,inputs:[{tx_hash:h('f'),tx_index:0}],outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);
+  if(ids[0]===q1.txHash)return Response.json([]);
+  assert.deepEqual(ids,[h('f')]);return Response.json([{tx_hash:h('f'),block_height:900,absolute_slot:8000,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);
+ }
+ if(path==='utxo_info'){assert.deepEqual(input._utxo_refs,q1.refs.normalRefs);return Response.json([{tx_hash:h('f'),tx_index:0,is_spent:true}]);}
+ throw Error('unexpected request');
+};
+// Case 1: Q1 superseded by confirmed Tx2 past TTL+120 -> 200, row order preserved
+state={...structuredClone(r2State),nativeProductIntents:[structuredClone(q1),structuredClone(tx2)]};
+supSlot=10000;res=await callLater(r2ToR3);assert.equal(res.status,200);
+assert.deepEqual(state.nativeProductIntents.map(r=>[r.txHash,r.phase]),[[q1.txHash,'absent-never-reserved'],[tx2.txHash,'confirmed']]);
+assert.equal((await res.json()).settledStp[0].txHash,tx2.txHash);
+// Case 2: Only Q1 with spent U0 and NO confirmed overlapping tx -> 403
+state={...structuredClone(r2State),nativeProductIntents:[structuredClone(q1)]};
+supSlot=10000;assert.equal((await callLater(r2ToR3)).status,403);
+assert.equal(state.nativeProductIntents[0].phase,'quoted');
+// Case 3: Q1 overlaps Tx2 (spent U0) but NOT past TTL+120 grace -> 403
+state={...structuredClone(r2State),nativeProductIntents:[structuredClone(q1),structuredClone(tx2)]};
+supSlot=q1.refs.expiresAtSlot+120;assert.equal((await callLater(r2ToR3)).status,403);
+assert.deepEqual(state.nativeProductIntents.map(r=>r.phase),['quoted','attempted']);
+console.log('PASS superseded abandoned quote settled via overlapping confirmed STP spend past TTL+120; unmatched spent quote and pre-grace quote denied.');
