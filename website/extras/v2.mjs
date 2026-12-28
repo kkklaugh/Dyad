@@ -533,6 +533,19 @@ function knownLocalNativeStp(active,tx){
   return Array.isArray(archive)&&archive.some(r=>r?.txHash===tx.txHash&&r.action===tx.action&&r.expiresAtSlot===tx.expiresAtSlot&&r.recordedAt===tx.recordedAt&&!['included','expired'].includes(r.status));
  }catch{return false;}
 }
+// Ordinary exit confirmation can outlive a wallet extension callback.
+// Only a receipt already saved for this exact connected full address qualifies.
+function knownLocalOrdinaryExit(active,tx){
+ if(!active||nativeIdentity()||!walletIdentity(active.address)||tx?.kind!=null||tx?.action!=='exit'||tx.owner!==active.address||!hash32.test(tx.txHash??'')||!Number.isSafeInteger(tx.expiresAtSlot)||tx.expiresAtSlot<=0||!Number.isSafeInteger(tx.recordedAt)||tx.recordedAt<=0)return false;
+ try{
+  const saved=JSON.parse(localStorage.getItem(receiptKeyFor(active.address)));
+  return saved?.kind==null&&saved?.action==='exit'&&saved.owner===active.address&&saved.txHash===tx.txHash&&saved.expiresAtSlot===tx.expiresAtSlot&&saved.recordedAt===tx.recordedAt&&!['included','expired'].includes(saved.status);
+ }catch{return false;}
+}
+function ordinaryExitDeadline(task){
+ let timer;
+ return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('wallet response timed out'),{name:'TimeoutError'})),12000);})]).finally(()=>clearTimeout(timer));
+}
 async function readKnownNativeStpReceipt(active,tx){
  if(!knownLocalNativeStp(active,tx))return null;
  try{
@@ -559,7 +572,7 @@ function safeReceipt(tx){
   if(tx.kind==='stake-to-perk'&&['join','exit'].includes(tx.action)){
    record.kind=tx.kind;
    if(/^00[a-f0-9]{112}$/.test(tx.owner??''))record.owner=tx.owner;
-  }
+  }else if(tx.action==='exit'&&tx.kind==null&&walletIdentity(tx.owner))record.owner=tx.owner;
   if(isAutoAction(tx.action)&&hash32.test(tx.vaultId??''))record.vaultId=tx.vaultId;
   const recovery=validRecovery(tx.recoveryReceipt);if(recovery)record.recoveryReceipt=recovery;
   if(merchantId.test(tx.shop??''))record.shop=tx.shop;
@@ -2052,16 +2065,18 @@ async function sign() {
   if(prepared.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true||!memberFeeRecord(prepared))){feedback='autopay-enrollment-paused';render();return;}
   return run(async active=>{
     const witness=await session.sign(prepared.unsignedCbor,{identityOnly:true});
-    if (!await recheck(active)) return;
+    const ordinaryExit=prepared.action==='exit';
+    const sameWallet=()=>ordinaryExit?ordinaryExitDeadline(()=>recheck(active)):recheck(active);
+    if (!await sameWallet()) return;
     const automatic=isAutoAction(prepared.action);
     const result=automatic?await request(AUTO+'/assemble',{ticket:prepared.ticket,witness}):prepared.action==='stake'
       ? {txHash:prepared.txHash,signedCbor:mergeWitness(prepared.unsignedCbor,witness,prepared.txHash)}
       : await request(API+(prepared.action==='pay'?'/pay-assemble':'/assemble'),{ticket:prepared.ticket,witness});
-    if (result.txHash!==prepared.txHash || (automatic&&result.vaultId!==prepared.vaultId) || !await recheck(active)) return;
+    if (result.txHash!==prepared.txHash || (automatic&&result.vaultId!==prepared.vaultId) || !await sameWallet()) return;
     if(automatic)try {assertAssembledPreview(prepared.unsignedCbor,result.signedCbor,prepared.txHash);}
     catch {throw Object.assign(Error('assembled transaction differs from wallet preview'),{code:'witness-mismatch'});}
     const tx={txHash:result.txHash,action:prepared.action,recordedAt:Date.now(),expiresAtSlot:prepared.expiresAtSlot,...(prepared.action==='pay'?{lovelace:prepared.lovelace}:{}),
-      outputIndex:prepared.outputIndex,shop:prepared.shop,tier:prepared.tier,merchantName:prepared.shop?(prepared.action==='pay'||automatic?payListings:listings).find(x=>x.id===prepared.shop)?.name:undefined,
+      outputIndex:prepared.outputIndex,shop:prepared.shop,tier:prepared.tier,...(ordinaryExit?{owner:active.address}:{}),merchantName:prepared.shop?(prepared.action==='pay'||automatic?payListings:listings).find(x=>x.id===prepared.shop)?.name:undefined,
       ...(automatic?{vaultId:prepared.vaultId,recoveryReceipt:validRecovery(result.recoveryReceipt)}:{})};
     freshReceipt=tx.txHash;
     if(tx.action==='join')freshJoin=tx.txHash;
@@ -2072,6 +2087,14 @@ async function sign() {
     if (tx.action==='join') $('outpoint').value=tx.txHash+'#'+tx.outputIndex;
     quote=null;
     render();
+    if(ordinaryExit){
+      // Receipt is already durable. Invoke the wallet exactly once, but
+      // never hold the UI/receipt polling hostage to its submit response.
+      // Success or expiry comes only from the exact public chain receipt.
+      try{void Promise.resolve(active.api.submitTx(result.signedCbor)).catch(()=>{});}catch{}
+      if(session.current===active&&receipt===tx)void checkReceipt();
+      return;
+    }
     try { await active.api.submitTx(result.signedCbor); }
     catch { /* The request may have reached Preprod. Only a receipt or expiry clears the guard. */ }
     if(await recheck(active)) await checkReceipt();
@@ -2080,7 +2103,7 @@ async function sign() {
 async function checkReceipt({publicOnly=false}={}) {
   const active=session.current,tx=receipt,token=generation;
   if (!active||!tx||receiptChecking||receiptState!=='awaiting') return;
-  const typedStake=tx.kind==='stake-to-perk',owner=active.address;
+  const typedStake=tx.kind==='stake-to-perk',owner=active.address,ordinaryExit=tx.kind==null&&tx.action==='exit'&&!nativeIdentity();
   if(typedStake&&!nativeIdentity()||!typedStake&&nativeIdentity())return;
   const typedStatus=typedStake&&active.id===nativeWalletId&&active.api.nativeStpProductStatusEnabled===true&&typeof active.api.stpProductStatus==='function';
   if(typedStake&&!typedStatus&&!knownLocalNativeStp(active,tx))return;
@@ -2098,7 +2121,15 @@ async function checkReceipt({publicOnly=false}={}) {
      if(!result){result=await readKnownNativeStpReceipt(active,tx);publicEvidence=!!result;}
      if(!result)return;
     }else result=automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):await request('/api/demo-receipt/'+tx.txHash+query);
-    if(publicEvidence){if(token!==generation||session.current!==active||receipt!==tx||active.address!==owner||!knownLocalNativeStp(active,tx))return;}
+    if(ordinaryExit){
+     // Strict exact response, then use only the durable owner-bound local
+     // receipt or the original (now bounded) identity check for older records.
+     if(result?.network!=='preprod'||result.txHash!==tx.txHash||!(result.status==='included'&&Number.isSafeInteger(result.block)&&result.block>0||['awaiting-index','expired'].includes(result.status)&&!Object.hasOwn(result,'block')))return;
+     if(knownLocalOrdinaryExit(active,tx)){
+      if(token!==generation||session.current!==active||receipt!==tx||active.address!==owner)return;
+      publicEvidence=true;
+     }else if(!await ordinaryExitDeadline(()=>recheck(active,token))||receipt!==tx)return;
+    }else if(publicEvidence){if(token!==generation||session.current!==active||receipt!==tx||active.address!==owner||!knownLocalNativeStp(active,tx))return;}
     else if(!await recheck(active,token)||receipt!==tx)return;
     receiptState=typedStake?(publicEvidence?result.status:result.status==='confirmed'?'included':['expired-unconfirmed','absent-never-reserved'].includes(result.status)?'expired':'awaiting'):automatic?((result.confirmed===true&&(tx.action==='autopay-open'?result.openTxHash===tx.txHash:result.state==='cancelled'&&result.txHash===tx.txHash))?'included':tx.action==='autopay-open'&&result.state==='opening-expired'?'expired':'awaiting'):tx.action==='pay'&&result.status==='confirmed'?'included':['included','expired'].includes(result.status)?result.status:'awaiting';
     if(automatic&&receiptState==='awaiting'&&tx.expiresAtSlot){
