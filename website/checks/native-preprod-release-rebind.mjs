@@ -47,3 +47,68 @@ for(const bad of [{...quoted,ownerDigest:h('0')},{...quoted,phase:'reserved',res
 state={...structuredClone(initial),nativeProductIntents:[quoted]};spent=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);spent=false;fail=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);fail=false;
 state={...structuredClone(initial),nativeProductIntents:[quoted]};denyCAS=true;assert.equal((await call(body())).status,403);assert.deepEqual(state.nativeProductIntents,[quoted]);denyCAS=false;
 console.log('PASS expired unreserved STP quote preserved and finalized atomically with real terminal verifier; wrong owner/reserved/spent/outage/CAS loss unchanged.');
+
+// Consecutive rebind R1 -> R2 -> R3: retain historical terminal STP rows with
+// zero Koios calls, deny unknown historical release, reconcile multiple
+// expired quotes and an expired attempted STP row.
+const attempted={...quoted,nonce:h('2'),scopeDigest:h('3'),ticketDigest:h('4'),txHash:h('5'),requestDigest:h('6'),phase:'attempted',reservationId:h('7'),displayDigest:h('8'),challengeDigest:h('9'),consentDigest:h('a'),witnessDigest:h('b'),signedDigest:h('c'),journalDigest:h('d'),proof:null};
+const quoted2={...quoted,nonce:h('1'),scopeDigest:h('2'),ticketDigest:h('3'),txHash:h('4'),requestDigest:h('7')};
+const expiredTermProof={state:'expired-unconfirmed',txHash:h('1'),verified:true,observedAtSlot:9900,block:null,confirmedDepth:null,collateralSpent:false};
+const oldExpired={...attempted,nonce:h('9'),scopeDigest:h('8'),ticketDigest:h('7'),txHash:h('1'),requestDigest:h('2'),phase:'expired-unconfirmed',proof:expiredTermProof};
+const r2Pair=envp({...next,revision:3,issuedAt:now,expiresAt:now+100000});
+const r2Stp=envs({...nextStake,revision:3,issuedAt:now,expiresAt:now+100000,pair:stpPair(r2Pair.manifest)});
+function rebindBody(fromPair,fromStp,toPair,toStp,at){
+ const manifest={version:productRebindVersion,oldPairDigest:productReleaseFloor(fromPair).digest,oldStpDigest:stpReleaseFloor(fromStp).digest,newPairDigest:productReleaseFloor(toPair).digest,newStpDigest:stpReleaseFloor(toStp).digest,issuedAt:at,expiresAt:at+500000};
+ return {version:productRebindVersion,pair:toPair,stp:toStp,transition:{manifest,pairSignature:sign(null,productRebindBytes(manifest),pk.privateKey).toString('hex'),stpSignature:sign(null,productRebindBytes(manifest),sk.privateKey).toString('hex')}};
+}
+// Step 1: R1 -> R2 settles confirmed attempted + expired quoted + expired quoted2 + keeps expired-unconfirmed
+provider=async(url,opts)=>{
+ reads++;assert(url.startsWith('https://preprod.koios.rest/api/v1/'));const path=url.split('/').at(-1);
+ if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet',systemstart:1654041600}]);
+ if(path==='tip')return Response.json([{block_no:1000,abs_slot:10000,block_time:now/1000}]);
+ const input=JSON.parse(opts.body);
+ if(path==='tx_info'){
+  const ids=input._tx_hashes;
+  if(ids[0]===attempted.txHash)return Response.json([{tx_hash:attempted.txHash,block_height:990,absolute_slot:8900,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,inputs:[{tx_hash:h('f'),tx_index:0}],outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);
+  if([quoted.txHash,quoted2.txHash].includes(ids[0]))return Response.json([]);
+  assert.deepEqual(ids,[h('f')]);return Response.json([{tx_hash:h('f'),block_height:900,absolute_slot:8000,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);
+ }
+ if(path==='utxo_info'){assert.deepEqual(input._utxo_refs,quoted.refs.normalRefs);return Response.json([{tx_hash:h('f'),tx_index:0,is_spent:false}]);}
+ throw Error('unexpected request');
+};
+state={...structuredClone(initial),nativeProductIntents:[structuredClone(attempted),structuredClone(quoted),structuredClone(quoted2),structuredClone(oldExpired)]};
+reads=0;let res=await call(rebindBody(oldPair,oldStp,r2Pair,r2Stp,now));assert.equal(res.status,200);
+const r1Settled=await res.json();assert.equal(r1Settled.settledStp.length,1);assert.equal(r1Settled.settledStp[0].txHash,attempted.txHash);assert.equal(r1Settled.settledStp[0].proof.state,'confirmed');
+assert.deepEqual(state.nativeProductIntents.map(r=>r.phase),['confirmed','absent-never-reserved','absent-never-reserved','expired-unconfirmed']);
+// Step 2: R2 -> R3 after R2 expires preserves all R1 terminal rows with ZERO Koios reads
+const laterNow=now+200000;
+const callLater=x=>createProductReleaseParent({env,origin:productParent,store,operatorPublicKey,stpPublicKey,clock:()=>laterNow,fetcher:(...args)=>provider(...args)}).release(new Request(productParent+productReleasePath,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(x)}));
+env.VERCEL_DEPLOYMENT_ID='dpl_'+h('Q',20);env.VERCEL_GIT_COMMIT_SHA=h('d',40);
+const r3Pair=envp({...next,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000,parentDeploymentId:env.VERCEL_DEPLOYMENT_ID,parentCommitSha:env.VERCEL_GIT_COMMIT_SHA,signerDeploymentId:'dpl_'+h('V',20),signerSourceSha256:h('1')});
+const r3Stp=envs({...nextStake,revision:4,issuedAt:laterNow,expiresAt:laterNow+500000,pair:stpPair(r3Pair.manifest)});
+const r2ToR3=rebindBody(r2Pair,r2Stp,r3Pair,r3Stp,laterNow);
+const r2State=structuredClone(state);
+provider=async()=>{reads++;throw Error('unexpected Koios call for historical terminal rows');};
+reads=0;res=await callLater(r2ToR3);assert.equal(res.status,200);assert.equal(reads,0);
+assert.equal(state.nativePayProductReleaseFloor.revision,4);assert.equal(state.nativeStpProductReleaseFloor.revision,4);
+assert.deepEqual(state.nativeProductIntents,r2State.nativeProductIntents);
+assert.equal(state.nativePreprodReleaseRebindHistory.length,2);
+// Forged unknown release on a terminal row must still fail closed with 0 reads
+state={...structuredClone(r2State),nativeProductIntents:[{...r2State.nativeProductIntents[0],release:h('0')}]};
+reads=0;assert.equal((await callLater(r2ToR3)).status,403);assert.equal(reads,0);
+// Expired attempted row in oldStp settles to expired-unconfirmed
+const expiredAttempted={...attempted,release:r2Stp.manifest.release,txHash:h('3'),nonce:h('4'),scopeDigest:h('5'),requestDigest:h('6'),proof:null};
+state={...structuredClone(r2State),nativeProductIntents:[...r2State.nativeProductIntents,expiredAttempted]};
+provider=async(url,opts)=>{
+ reads++;assert(url.startsWith('https://preprod.koios.rest/api/v1/'));const path=url.split('/').at(-1);
+ if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet',systemstart:1654041600}]);
+ if(path==='tip')return Response.json([{block_no:1000,abs_slot:10000,block_time:laterNow/1000}]);
+ const input=JSON.parse(opts.body);
+ if(path==='tx_info'){const ids=input._tx_hashes;if(ids[0]===expiredAttempted.txHash)return Response.json([]);assert.deepEqual(ids,[h('f')]);return Response.json([{tx_hash:h('f'),block_height:900,absolute_slot:8000,valid_contract:true,plutus_contracts:[],native_scripts:[],collateral_inputs:[],collateral_output:null,outputs:[{tx_index:0,payment_addr:{bech32:'addr_test1fixture'}}]}]);}
+ if(path==='utxo_info'){assert.deepEqual(input._utxo_refs,expiredAttempted.refs.normalRefs);return Response.json([{tx_hash:h('f'),tx_index:0,is_spent:false}]);}
+ throw Error('unexpected request');
+};
+reads=0;res=await callLater(r2ToR3);assert.equal(res.status,200);
+const r2Settled=await res.json();assert.equal(r2Settled.settledStp.length,1);assert.equal(r2Settled.settledStp[0].txHash,expiredAttempted.txHash);assert.equal(r2Settled.settledStp[0].proof.state,'expired-unconfirmed');
+assert.equal(state.nativeProductIntents.at(-1).phase,'expired-unconfirmed');
+console.log('PASS consecutive R1->R2->R3 rebind preserves prior terminal rows with 0 Koios reads, denies unknown release, reconciles multiple quotes and expired attempted.');
