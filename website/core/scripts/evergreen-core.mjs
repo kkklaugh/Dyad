@@ -13,7 +13,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {createProtocolApi,protocolPath} from './protocol-api.mjs';
+import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -21,6 +21,21 @@ const path = '/api/v2/evergreen';
 const statuses = {'cache-control':'no-store','x-content-type-options':'nosniff'};
 const reply = (data,status=200) => Response.json({network,version,...data},{status,headers:statuses});
 const reject = (code,status=400) => reply({code},status);
+const merchantPurpose='protocol-v1-merchant';
+const merchantMessage=({origin,caller,nonce,expires,request})=>Buffer.from(JSON.stringify([
+  'Dyad merchant v1 (shared Stake/Pay visibility)',network,origin,caller,nonce,expires,request
+]));
+const contentHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function merchantProfile(shop){
+  if(!shop)return null;
+  const offers=shop.offers.map(o=>({id:o.id,lovelace:stakeLovelace(o),perks:o.perks,enabled:o.enabled!==false}));
+  const activationFee=shop.activationFee===true;
+  // The public commitment excludes credentials, disabled tiers and private Pay configuration.
+  const metadataHash=contentHash(['dyad-stp-v1',network,shop.id,shop.name,activationFee,
+    offers.filter(o=>o.enabled).map(o=>[o.id,o.lovelace,o.perks])]);
+  return {merchantId:shop.id,name:shop.name,public:shop.public,revision:contentHash(shop),
+    registrySource:'dyad-catalog',onChainRegistry:false,activationFee,offers,metadataHash};
+}
 const maxOffers = 48;
 const maxBody = 230000;
 const challengeTTL = 90000;
@@ -412,9 +427,14 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(handoffReadOnly(input,url.origin)&&!['positions','status'].includes(action))return reject('native-handoff-read-only',403);
       return autopay(action,input,url.origin);
     }
-    if(protocolPath.test(url.pathname))return protocolApi(req);
+    const merchant=merchantAction.test(url.pathname);
+    if(merchant){
+      const checked=protocolPrecheck(req);
+      if(checked.response)return checked.response;
+      if(productReadIdentity)return reject('proof',403);
+    }else if(protocolPath.test(url.pathname))return protocolApi(req);
     if(partnerPath.test(url.pathname))return partnerApi(req);
-    const action = url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
+    const action = merchant ? url.pathname.split('/').at(-1) : url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
     if (req.method==='GET'&&action==='native-terms') {
       if(typeof nativeTermsAccess!=='function'||!nativeTermsAccess(req,url.origin)||(!walletConfig?.uiEnabled&&!(nativeProductConfig?.stpOnly===true&&productTermsGuard))||(productTermsGuard&&!await productTermsGuard()))return reject('native-terms-disabled',403);
       try{
@@ -429,14 +449,35 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         return reply({tiers,listings:state.shops.filter(listed).map(shop=>publicShop(shop))});
       } catch { return reject('directory-unavailable',503); }
     }
-    if (req.method !== 'POST' || req.headers.get('origin') !== url.origin) return reject('origin',403);
+    if (req.method !== 'POST' || !merchant && req.headers.get('origin') !== url.origin) return reject('origin',403);
     let input;
-    try { input = await jsonBody(req); } catch { return reject('bad-request'); }
+    try { input = await jsonBody(req,merchant?20000:maxBody); } catch { return reject('bad-request'); }
     try {
       if(handoffReadOnly(input,url.origin)&&!['pay-positions','pay-status','pay-access-check','positions','position','public-profile','merchant-revenue','access-check','pay-portfolio-revoke'].includes(action))return reject('native-handoff-read-only',403);
       if (payAction.test(action)) return await pay.handle(action,input,url.origin);
       if (action === 'challenge') {
         const {operation,address} = input;
+        if(merchant){
+          const configure=operation==='configure',register=operation==='register';
+          const edit=configure||operation==='publish'||operation==='unlist';
+          const keys=['operation','address',...(register?['name']:[]),...(edit?['merchantId','revision']:[]),...(configure?['offers']:[])];
+          const owner=walletIdentity(address);
+          if(!owner||(!register&&!edit&&operation!=='profile')||Object.keys(input).some(k=>!keys.includes(k))||
+             register&&(!shopName(input.name)||shopName(input.name)!==input.name)||
+             edit&&(input.merchantId!==shopId(owner)||typeof input.revision!=='string'||!hash32.test(input.revision)))
+            return reject('bad-request');
+          if(configure){
+            const offers=normalizeOffers(input.offers);
+            if(!offers?.length||!offers.some(o=>o.enabled!==false)||input.offers.some(o=>
+              typeof o.lovelace!=='string'||o.perks!==o.perks.normalize('NFC').trim()||
+              Object.keys(o).some(k=>!['id','perks','lovelace','enabled'].includes(k))))return reject('bad-request');
+          }
+          const claim={origin:url.origin,caller:req.headers.get('origin'),nonce:randomBytes(16).toString('base64url'),
+            expires:clock()+challengeTTL,request:input};
+          const text=merchantMessage(claim);
+          if(text.length>3000)return reject('perks-too-long');
+          return reply({apiVersion:'1',challenge:seal(merchantPurpose,claim),nonce:claim.nonce,expires:claim.expires,message:text.toString('hex')});
+        }
         if(productReadIdentity&&(operation!=='pay-portfolio'||!nativeProduct||typeof address!=='string'||addressDigest(address)!==nativeProduct.ownerDigest||Object.keys(input).length!==2||!await nativeProductConfig.check('status')))return reject('proof',403);
         if (!['register','publish','unlist','profile','access','pay-access','pay-portfolio'].includes(operation) || !walletIdentity(address)) return reject('bad-request');
         const name = operation==='register' || operation==='publish' ? shopName(input.name) : undefined;
@@ -456,9 +497,14 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         return reply({challenge:seal(productReadIdentity?'native-product-read-challenge':'challenge',claim),message:text.toString('hex')});
       }
       if (action === 'prove') {
-        const claim = open(productReadIdentity?'native-product-read-challenge':'challenge',input.challenge,url.origin);
+        const claim = open(merchant?merchantPurpose:productReadIdentity?'native-product-read-challenge':'challenge',input.challenge,url.origin);
         if(productReadIdentity&&(claim?.operation!=='pay-portfolio'||!nativeProduct||addressDigest(claim.address)!==nativeProduct.ownerDigest||!await nativeProductConfig.check('status')))return reject('proof',403);
-        if (!claim || await verifyProof(input.signature,claim.address,message(claim))!==true) return reject('proof',403);
+        if(merchant){
+          if(!claim||claim.caller!==req.headers.get('origin')||Object.keys(input).some(k=>!['challenge','signature'].includes(k))||
+             await verifyProof(input.signature,claim.request.address,merchantMessage(claim))!==true)return reject('proof',403);
+          const {operation,address,name,offers}=claim.request;
+          Object.assign(claim,{operation,address,name,offers:offers&&normalizeOffers(offers)});
+        }else if (!claim || await verifyProof(input.signature,claim.address,message(claim))!==true) return reject('proof',403);
         const owner = walletIdentity(claim.address);
         if (claim.operation === 'pay-portfolio') {
           if(productReadIdentity)return consume(claim,async(_shops,state)=>{
@@ -507,7 +553,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         const id = shopId(owner);
         if(claim.operation==='register'){
           if(!await chain.verifyMerchant(owner))return reject('merchant-proof',409);
-        }else if(claim.operation==='publish'){
+        }else if(claim.operation==='publish'||claim.operation==='configure'){
           // Registration (or legacy first publication) already cryptographically bound both
           // payment and stake credentials. A publish still requires the registered wallet's
           // signed challenge AND a current on-chain registered/delegated stake credential.
@@ -516,7 +562,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           const current=state.shops.find(shop=>shop.id===id);
           if(!current)return reject('merchant-unregistered',409);
           if(walletIdentity(current.address).stake!==owner.stake)return reject('merchant-wallet',409);
-          if(current.name!==claim.name)return reject('merchant-name-locked',409);
+          if(!merchant&&current.name!==claim.name)return reject('merchant-name-locked',409);
           let delegated;
           try{delegated=await chain.registered(owner.stake);}
           catch{
@@ -525,27 +571,38 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           }
           if(!delegated)return reject('stake-registration',409);
         }
-        return consume(claim,shops=>{
+        const profileReply=shop=>merchant
+          ? reply({apiVersion:'1',profile:merchantProfile(shop)})
+          : reply({profile:shop?{...publicShop(shop,true),public:shop.public}:null});
+        return await consume(claim,shops=>{
           const current = shops.find(s=>s.id===id);
+          if(merchant&&claim.request.revision&&(!current||contentHash(current)!==claim.request.revision))return {error:'changed'};
           if ((current && walletIdentity(current.address).stake!==owner.stake) ||
               shops.some(s=>s.id!==id && walletIdentity(s.address).stake===owner.stake)) return {error:'merchant-wallet'};
-          if (claim.operation==='profile') return {reply:reply({profile:current ? {...publicShop(current,true),public:current.public} : null})};
+          if (claim.operation==='profile') return {reply:profileReply(current)};
           // Existing records (including pre-upgrade published shops) are already registered.
           // No operation in this API may change the canonical name without a future verified fee flow.
           if (claim.operation==='register' && current) return {error:'already-registered'};
           if (claim.operation==='publish' && !current) return {error:'merchant-unregistered'};
-          if (claim.operation==='publish' && claim.name!==current.name) return {error:'merchant-name-locked'};
+          if (merchant && claim.operation==='publish' && !current.offers.some(o=>o.enabled!==false))return {error:'no-offers'};
+          if (!merchant && claim.operation==='publish' && claim.name!==current.name) return {error:'merchant-name-locked'};
           if (!current && claim.operation==='unlist') return {error:'not-found'};
           const nextOffers=claim.offers??current?.offers??[];
-          const record = claim.operation==='register'
-            ? {id,address:claim.address,name:claim.name,offers:[],hadStake:false,public:false}
-            : claim.operation==='publish'
-              ? {...current,offers:nextOffers,hadStake:observesStake(current)||nextOffers.some(o=>o.enabled!==false),
-                payOffers:claim.payOffers??current.payOffers??[],
-                activationFee:claim.activationFee??current.activationFee??false,public:true}
-              : {...current,public:false};
+          let record;
+          if(claim.operation==='register'){
+            record={id,address:claim.address,name:claim.name,offers:[],hadStake:false,public:false};
+          }else if(claim.operation==='configure'||claim.operation==='publish'){
+            record={...current,offers:nextOffers,hadStake:observesStake(current)||nextOffers.some(o=>o.enabled!==false)};
+            if(claim.operation==='publish'){
+              if(!merchant){
+                record.payOffers=claim.payOffers??current.payOffers??[];
+                record.activationFee=claim.activationFee??current.activationFee??false;
+              }
+              record.public=true;
+            }
+          }else record={...current,public:false};
           return {shops:[...shops.filter(s=>s.id!==id),record],
-            reply:reply({profile:{...publicShop(record,true),public:record.public}})};
+            reply:profileReply(record)};
         });
       }
       if(action==='access-check'){

@@ -1,6 +1,7 @@
 // Public, read-only STP protocol v1. Registry data and ledger facts are distinct.
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
 import {hash32,merchantId,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
+export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;
 export const protocolPath=/^\/api\/protocol\/v1(?:\/|$)/;
 const poolPattern=/^pool1[0-9a-z]{51}$/;
 const base={network:'preprod',apiVersion:'1',scheme:'dyad-evergreen-v1'};
@@ -17,6 +18,17 @@ const projectMerchant=(shop,poolId)=>({
 });
 export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
+  const action=merchantAction.exec(path)?.[1];
+  if(action){
+    if(url.search)return {response:respond({code:'invalid-query'},400)};
+    if(req.method==='OPTIONS')return {response:new Response(null,{status:204,headers:{...preflightHeaders,'access-control-allow-methods':'POST, OPTIONS'}})};
+    if(req.method!=='POST')return {response:respond({code:'method-not-allowed'},405)};
+    const caller=req.headers.get('origin');
+    if(url.protocol!=='https:'||req.headers.has('authorization')||
+       caller!==null&&(!URL.canParse(caller)||new URL(caller).origin!==caller||!caller.startsWith('https://')))
+      return {response:respond({code:'origin'},403)};
+    return {action};
+  }
   if(req.method==='OPTIONS')return {response:new Response(null,{status:204,headers:preflightHeaders})};
   if(req.method!=='GET')return {response:respond({code:'method-not-allowed'},405)};
   if(url.search)return {response:respond({code:'invalid-query'},400)};
@@ -32,6 +44,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
   return async req=>{
     const checked=protocolPrecheck(req);
     if(checked.response)return checked.response;
+    if(checked.action)return respond({code:'method-not-allowed'},405);
     const {list,detail,position}=checked;
     const observedAt=()=>new Date(clock()).toISOString();
     try{

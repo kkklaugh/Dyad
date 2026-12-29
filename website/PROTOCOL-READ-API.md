@@ -2,6 +2,8 @@
 
 This is the public fact/query interface. The existing [partner membership API](PARTNER-MEMBERSHIP-API.md) remains the separately authenticated entitlement interface. These endpoints never register a merchant, sign or submit a transaction, consume a nonce or change a wallet.
 
+For wallet-signed registration, private profiles, tier changes and listing controls, see the [merchant API](MERCHANT-PROTOCOL.md).
+
 ## Base URL and calls
 
 `https://stake-to-perk-preprod.vercel.app/api/protocol/v1`
