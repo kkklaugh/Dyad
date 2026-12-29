@@ -1,5 +1,7 @@
 # Stake to Perk · Dyad stake subscription
 
+[Preprod API guide and daily changelog](website/API-GUIDE.md) · Public reads, merchant setup and partner access checks.
+
 A **finite creator subscription built on separate Cardano payment and stake
 credentials**. Members support creator delegation/rewards while retaining
 their own ability to spend their principal. This project implements the Dyad
