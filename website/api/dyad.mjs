@@ -1,3 +1,4 @@
+import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {firstChargeRoute} from '../core/scripts/native-pay-first-charge.mjs';
 import {productPath,productParent} from '../core/scripts/native-pay-product-rail.mjs';
 import {productReleaseRoute,productReleaseStage} from '../core/scripts/native-pay-product-release-parent.mjs';
@@ -37,7 +38,7 @@ export default {async fetch(req){
  if(manual&&(url.origin!==nativeManualParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-manual-denied'},{status:403});
  if(product&&(url.origin!==productParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403});
  if(probe&&(url.origin!==probeOrigin||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>k==='origin'||k==='cookie'||k==='referer'||k.startsWith('sec-fetch-'))))return Response.json({error:'Untrusted origin'},{status:403});
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;

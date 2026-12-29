@@ -72,6 +72,13 @@ try{
   assert.equal((await proof(c,attacker)).status,403);
   assert.equal((await proof(c,member,'other')).status,403);
   assert.equal((await proof(c,member,'member_01',otherKey)).status,403);
+  const write=store.write;
+  store.write=async()=>{throw Error('fixture outage');};
+  const outage=await proof(c);
+  assert.equal(outage.status,503);
+  assert.equal(outage.headers.get('cache-control'),'no-store, private');
+  assert.deepEqual(await outage.json(),{network:'preprod',apiVersion:'1',code:'chain-or-directory-unavailable',eligible:false});
+  store.write=write;
   const approvals=await Promise.all([proof(c),proof(c)]);
   assert.deepEqual(approvals.map(r=>r.status).sort(),[200,409]);
   const replay=approvals.find(r=>r.status===409);

@@ -12,6 +12,7 @@ const accessTTL = 30_000;
 const headers = {'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const reply = (body,status=200) => Response.json({network,apiVersion:'1',...body},{status,headers});
 const reject = (code,status=400) => reply({code,eligible:false},status);
+export const partnerServerOnly = () => reject('server-only',403);
 const digest = value => createHash('sha256').update(value).digest();
 const equal = (a,b) => a.length===b.length && timingSafeEqual(a,b);
 
@@ -60,7 +61,7 @@ export function partnerPrecheck(req,config){
   if(!config.length)return {response:reject('partner-unavailable',503)};
   const url=new URL(req.url),action=partnerPath.exec(url.pathname)?.[1];
   if(!action||req.method!=='POST')return {response:reject('method',405)};
-  if(url.protocol!=='https:'||req.headers.has('origin'))return {response:reject('server-only',403)};
+  if(url.protocol!=='https:'||req.headers.has('origin'))return {response:partnerServerOnly()};
   const partner=authenticate(req,config);
   if(!partner)return {response:reject('unauthorized',401)};
   return {url,action,partner};
@@ -137,7 +138,7 @@ export function createPartnerApi({config=[],secret,read,consume,verifyProof,chai
         // resulting session is bound to the partner, subject, merchant & origin.
         const sessionClaim={...c,expires:clock()+sessionTTL};
         const value=await status(p,shop,sessionClaim);
-        return consume(c,shops=>{
+        return await consume(c,shops=>{
           if(!unchanged(shops.find(s=>s.id===shop.id),shop))return {error:'changed'};
           return {reply:reply({...value,session:seal('session',sessionClaim),sessionExpiresAt:new Date(sessionClaim.expires).toISOString()})};
         },reject);

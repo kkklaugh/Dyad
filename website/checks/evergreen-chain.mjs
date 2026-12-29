@@ -94,6 +94,19 @@ for (const tier of tiers) {
   proof.outputs=[{...out,payment_addr:{bech32:hybrid}}];
   transactions.set(quote.txHash,proof);
   const observed=await chain.observe(owner,member);
+  if(tier.id==='sPlus'){
+    const reader=evergreenChain((url,opts)=>url.endsWith('/utxo_info')?Response.json([out]):provider(url,opts),()=>now*1000);
+    const position=()=>reader.publicPosition(quote.txHash,quote.outputIndex);
+    assert.equal((await position()).snapshotEpoch,10);
+    for(const variant of [{assets_minted:[{quantity:'1'}]},
+      {inputs:[{...proof.inputs[0],stake_addr:stake}]},
+      {inputs:[{...proof.inputs[0],payment_addr:{bech32:hybrid}}]}]){
+      transactions.set(quote.txHash,{...proof,...variant});
+      assert.equal(await position(),null);
+      assert.equal((await chain.observe(owner,member)).positions.length,0);
+    }
+    transactions.set(quote.txHash,proof);
+  }
   assert.equal(observed.activeEpoch,10);
   assert.equal(observed.positions.length,1);
   assert.equal(observed.positions[0].tier,tier.id);

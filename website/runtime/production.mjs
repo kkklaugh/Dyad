@@ -1,3 +1,4 @@
+import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {realGate} from "../server/member-gate.mjs";
 import google from '../server/google-api.cjs';
 import app from '../dist/index.js';
@@ -20,7 +21,7 @@ export default {async fetch(req){
  const product=[productPath,productReleasePath].includes(url.pathname);
  if(product&&(!productReleaseRoute(url,req.method,process.env)||url.origin!==productParent||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403,headers:{'cache-control':'no-store'}});
  const partner=/^\/api\/partner\/v1\/(?:challenge|verify|check)$/.test(url.pathname);
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;

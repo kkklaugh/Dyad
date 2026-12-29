@@ -105,6 +105,14 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     return found;
   }
   function parsePosition(tx,outputIndex,member,expected) {
+    const p=parseOwnedOutput(tx,outputIndex,member,expected);
+    if(!p||tx.assets_minted?.length)return null;
+    const reward=stakeAddress(p.owner.stake);
+    if(tx.inputs.some(r=>r.stake_addr===reward||stakeAt(r.payment_addr?.bech32)===p.owner.stake))return null;
+    return p;
+  }
+  // Exit still needs to recognize historical outputs excluded from membership.
+  function parseOwnedOutput(tx,outputIndex,member,expected) {
     const mark = tx?.metadata?.['674']?.msg;
     const lovelace = stakeMarkerAmount(mark);
     if (!lovelace || !hash28.test(mark[2]) || !hash28.test(mark[3]) || tx.valid_contract===false ||
@@ -353,8 +361,6 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!payment)return null;
       const p=parsePosition(tx,outputIndex,{payment,stake:null});
       if(!p)return null;
-      const reward=stakeAddress(p.owner.stake);
-      if(tx.assets_minted?.length||tx.inputs.some(r=>r.stake_addr===reward||stakeAt(r.payment_addr?.bech32)===p.owner.stake))return null;
       if(before.height<p.block)throw Error('chain changed');
       const [rows,currentPool]=await Promise.all([
         query('utxo_info',{_utxo_refs:[reference(hash,outputIndex)],_extended:false}),
@@ -517,7 +523,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     },
     async exit(wallet,hash,outputIndex,nativeProduct=false) {
       const tx = (await txInfo([hash])).get(hash);
-      const position = parsePosition(tx,outputIndex,walletIdentity(wallet.changeAddress));
+      const position = parseOwnedOutput(tx,outputIndex,walletIdentity(wallet.changeAddress));
       if (!position) throw Object.assign(Error('exit'),{code:'exit-output'});
       return buildEvergreenExit({...chain,tip},wallet,position.owner.stake,{txHash:hash,outputIndex},nativeProduct===true?240:120);
     },

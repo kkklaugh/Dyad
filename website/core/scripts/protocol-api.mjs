@@ -6,7 +6,7 @@ const poolPattern=/^pool1[0-9a-z]{51}$/;
 const base={network:'preprod',apiVersion:'1',scheme:'dyad-evergreen-v1'};
 const headers={'cache-control':'no-store','access-control-allow-origin':'*','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const preflightHeaders={'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS','access-control-allow-headers':'Content-Type, Accept','access-control-max-age':'600','cache-control':'public, max-age=600','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
-const respond=(data,status=200,cache=false)=>Response.json({...base,...data},{status,headers:{...headers,...(cache?{'cache-control':'public, max-age=10, s-maxage=10'}:{})}});
+const respond=(data,status=200,cache=false)=>Response.json({...base,...data},{status,headers:{...headers,...(cache?{'cache-control':'public, max-age=5, s-maxage=5'}:{})}});
 const listed=s=>s.public===true&&s.offers.some(o=>o.enabled!==false);
 const owner=s=>walletIdentity(s.address);
 const projectMerchant=(shop,poolId)=>({
@@ -51,7 +51,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
           : null;
         return respond({observedAt:observedAt(),position:{
           txHash,outputIndex,merchantId:match?.id??null,merchantBinding:match?'dyad-catalog':'unlisted-or-unknown',
-          offerId:matchedOffer,declaredOfferId:tier,meetsCurrentOffer:matchedOffer!==null,
+          offerId:tier,declaredOfferId:tier,currentOfferId:matchedOffer,meetsCurrentOffer:matchedOffer!==null,
           principalLovelace:lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,confirmations,
           status:!live?'spent':confirmations<2?'pending':'unspent',poolId,snapshotEpoch,snapshotPoolId,rewardStatus,
           evidenceSource:'cardano-ledger',ownershipVerified:false

@@ -110,7 +110,7 @@ Values are illustrative, not actual chain facts. Lovelace is a decimal string
 active-distribution evidence), `"activation-paid"` (positive activation fee paid
 on-chain), `"instant-waived"` (instant access while `activationFee` is disabled
 or waived below the ledger minimum UTxO), and `null` when not eligible.
-Instant access and earned rewards are separate. For one-shot or high-value
+The snapshot epoch identifies the active Set epoch, distinct from the earlier capture boundary. Count each outpoint once per active epoch. Instant access and earned rewards are separate. For one-shot or high-value
 perks, do **not** unlock on `"instant-waived"`, because a member could exit
 before the epoch snapshot at zero cost. Inspect `accessBasis`, `snapshotEpoch`,
 and `activationPaid` rather than assuming the reward has already arrived. The
@@ -119,7 +119,7 @@ or duplicated balance.
 
 | result | backend action |
 |---|---|
-| active + eligible=true + unexpired validUntil | grant configured perk (for one-shot/high-value perks, also require `accessBasis !== 'instant-waived'`) |
+| active + eligible=true + unexpired validUntil | grant configured perk (for one-shot/high-value perks, allow only `snapshot` or `activation-paid`, denying missing and unknown values) |
 | pending | show confirmation/snapshot pending; do not grant |
 | inactive | return subscription/renewal offer; do not grant |
 | wrong_pool | suspend; show delegation mismatch |
@@ -160,7 +160,7 @@ const canUnlock = result.eligible === true &&
   result.subject === authenticatedUser.opaqueId &&
   Date.parse(result.validUntil) > Date.now() &&
   // For one-shot/high-value perks, reject flash-stakeable waived instant access:
-  result.accessBasis !== 'instant-waived';
+  ['snapshot', 'activation-paid'].includes(result.accessBasis);
 if (!canUnlock) {
   // Deny protected content. Offer an appropriate next step.
 }
