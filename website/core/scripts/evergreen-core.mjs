@@ -13,6 +13,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
+import {createProtocolApi,protocolPath} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -323,6 +324,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   });
   const pay=createPay({chain,read,write,retryDelay,clock,mac,seal,open,reply,reject,allowsPayPortfolio,allowsReadPortfolio,autopayAccounting,recurringOnly:Boolean(autopayChain||walletChain)&&!allowLegacyManualForMigrationFixture});
   const partnerApi=createPartnerApi({config:partnerConfig,secret,read,consume,verifyProof,chain,clock});
+  const protocolApi=createProtocolApi({read,chain,clock});
   const autopay=autopayChain&&createAutopayApi({autopay:autopayChain,accounting:legacyAccounting,externalBlocks:async(state,shop,member)=>nativeProductBlocks(state,walletAccounting.ownerKey(member))||await walletAccounting.blocksLegacy(state,shop,member),manualBlocks,read,write,retryDelay,clock,seal,open,mac,
     reply,reject,allowsPayPortfolio,allowsReadPortfolio,enrollmentAllowed:async terms=>(!walletConfig?.uiEnabled||walletConfig?.finiteOwnerOnly===true)&&await enrollmentAllowed(terms),keeperNamespace});
 
@@ -410,6 +412,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(handoffReadOnly(input,url.origin)&&!['positions','status'].includes(action))return reject('native-handoff-read-only',403);
       return autopay(action,input,url.origin);
     }
+    if(protocolPath.test(url.pathname))return protocolApi(req);
     if(partnerPath.test(url.pathname))return partnerApi(req);
     const action = url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
     if (req.method==='GET'&&action==='native-terms') {

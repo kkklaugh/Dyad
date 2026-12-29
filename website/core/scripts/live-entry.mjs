@@ -13,6 +13,7 @@ import {walletPreparationPath} from './wallet-preparation-api.mjs';
 import {payWalletPath} from './pay-wallet-api.mjs';
 import {autopayPath} from './autopay-api.mjs';
 import {partnerPath} from './partner-api.mjs';
+import {protocolPath} from './protocol-api.mjs';
 
 import {portfolio} from './portfolio.mjs';
 import {volume,remember,confirm} from './volume.mjs';
@@ -38,7 +39,7 @@ export default {async fetch(req,env,ctx){
  if(url.pathname===walletStakeDirectoryPath)return createWalletStakeDirectory()(req);
  if(url.pathname===parentChainReadPath)return createParentChainRead()(req);
  if(nativeHandoffRoute.test(url.pathname)||nativeEvergreenRoute.test(url.pathname))return evergreen(req);
- if(walletPreparationPath.test(url.pathname)||payWalletPath.test(url.pathname)||partnerPath.test(url.pathname)||autopayPath.test(url.pathname))return evergreen(req);
+ if(protocolPath.test(url.pathname)||walletPreparationPath.test(url.pathname)||payWalletPath.test(url.pathname)||partnerPath.test(url.pathname)||autopayPath.test(url.pathname))return evergreen(req);
  
  if (/^\/api\/v2\/evergreen(?:\/(?:challenge|prove|position|positions|quote|assemble|access-check|merchant-revenue|public-profile|pay-(?:quote|assemble|confirm|status|positions|access-check|portfolio-revoke)))?$/.test(url.pathname)) return evergreen(req);
  if (/^\/api\/v2\/directory(?:\/(?:challenge|update|offer))?$/.test(url.pathname)) return sharedDirectory(req);

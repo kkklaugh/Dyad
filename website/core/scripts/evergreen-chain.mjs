@@ -313,6 +313,51 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   }
   return {
     tip,delegatedPool,registered,verifyMerchant,
+    // Batch only public merchant reward accounts (caller filters catalog).
+    async publicMerchantPools(owners){
+      if(!owners.length)return new Map();
+      const requested=new Map(owners.map(o=>[stakeAddress(o.stake),o.stake]));
+      const rows=await query('account_info',{_stake_addresses:[...requested.keys()]});
+      const pools=new Map();
+      for(const row of rows){
+        const stake=requested.get(row.stake_address);
+        if(!stake||pools.has(stake))throw Error('account');
+        pools.set(stake,row.status==='registered'&&pool.test(row.delegated_pool)?row.delegated_pool:null);
+      }
+      return pools;
+    },
+    async publicPosition(hash,outputIndex){
+      const [before,txs]=await Promise.all([tip(),txInfo([hash])]);
+      const tx=txs.get(hash);
+      if(!tx)return null;
+      // The output's payment key must match the spending keys in the original
+      // transaction; parsePosition verifies the metadata and hybrid address.
+      // This proves a ledger position, not control of that member's wallet.
+      const payment=paymentAt(tx.inputs?.[0]?.payment_addr?.bech32);
+      if(!payment)return null;
+      const p=parsePosition(tx,outputIndex,{payment,stake:null});
+      if(!p)return null;
+      if(before.height<p.block)throw Error('chain changed');
+      const [rows,currentPool]=await Promise.all([
+        query('utxo_info',{_utxo_refs:[reference(hash,outputIndex)],_extended:false}),
+        delegatedPool(p.owner.stake)
+      ]);
+      if(rows.length!==1||rows[0]?.tx_hash!==hash||rows[0]?.tx_index!==outputIndex||typeof rows[0]?.is_spent!=='boolean')throw Error('utxo');
+      const live=!rows[0].is_spent,confirmations=before.height-p.block;
+      let snapshotEpoch=null,snapshotPoolId=null,rewardStatus=live?'pending':'spent';
+      if(live&&confirmations>=2&&p.epoch<before.epoch-1){
+        const distribution=await snapshot(p.owner,[p],before);
+        if(distribution.activeEpoch===before.epoch&&p.confirmed!==false&&decimal.test(distribution.activeStake??'')&&
+            BigInt(distribution.activeStake)>=BigInt(p.lovelace)&&distribution.activePool===currentPool&&currentPool){
+          snapshotEpoch=distribution.activeEpoch;snapshotPoolId=distribution.activePool;rewardStatus='snapshot-verified';
+        }else rewardStatus='unverified';
+      }
+      const after=await tip();
+      if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
+      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,lovelace:p.lovelace,creationEpoch:p.epoch,
+        confirmedBlock:p.block,observedTipBlock:before.height,currentEpoch:before.epoch,confirmations,live,
+        poolId:currentPool,snapshotEpoch,snapshotPoolId,rewardStatus};
+    },
     async merchantRevenue(owner){
       const key=owner.payment+':'+owner.stake,now=clock();
       const cached=revenueCache.get(key);

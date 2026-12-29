@@ -14,6 +14,7 @@ node checks/archive.mjs
 node checks/hosted-sign-data.mjs
 
 node checks/partner-api.mjs
+node checks/protocol-api.mjs
 node checks/evergreen-pay.mjs
 node checks/native-handoff-parent.mjs
 node checks/native-public-read-ledger.mjs
