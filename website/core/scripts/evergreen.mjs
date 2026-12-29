@@ -26,8 +26,8 @@ import {payWalletPath} from './pay-wallet-api.mjs';
 import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
-import {parsePartnerConfig,partnerPath} from './partner-api.mjs';
-import {protocolPath} from './protocol-api.mjs';
+import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
+import {protocolPath,protocolPrecheck} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
 import {verifyWalletProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
 import {privateStore} from './shared-directory.mjs';
@@ -90,6 +90,17 @@ export async function evergreen(req) {
   const id=preview ? storeId(env.DYAD_EVERGREEN_PREVIEW_STORE_ID) : productionId;
   const other=[env.BLOB_STORE_ID,env.DYAD_GATE_PUBLIC_STORE_ID,env.DYAD_GATE_PREVIEW_STORE_ID].map(storeId);
   if (preview) other.push(productionId);
+  const requestPath=new URL(req.url).pathname;
+  const isProtocol=protocolPath.test(requestPath);
+  if(isProtocol){const early=protocolPrecheck(req);if(early.response)return early.response;}
+  const isPartner=partnerPath.test(requestPath);
+  let partnerConfig=[];
+  if(isPartner){
+    try{partnerConfig=parsePartnerConfig(v3Preview?env.DYAD_PARTNER_PAY_WALLET_V3_PREVIEW_CONFIG:feePreview?env.DYAD_PARTNER_MEMBER_FEE_PREVIEW_CONFIG:normalPreview?env.DYAD_PARTNER_NORMAL_PREVIEW_CONFIG:preview?env.DYAD_PARTNER_PREVIEW_CONFIG:env.DYAD_PARTNER_CONFIG);}
+    catch{return unavailable();}
+    const early=partnerPrecheck(req,partnerConfig);
+    if(early.response)return early.response;
+  }
   try {
     const oidc = productionId && id && !other.includes(id) && await getVercelOidcToken();
     // The first signed write can create the path with allowOverwrite:false.
@@ -102,11 +113,10 @@ export async function evergreen(req) {
     // These routes perform their own validated fresh read immediately;
     // don't bill a second identical bootstrap GET. Other branches retain
     // the old migration marker admission, including static terms/challenges.
-    const requestPath=new URL(req.url).pathname;
     const readsOwnCatalog=requestPath===productPath||requestPath===productReleasePath||
-      requestPath===productTermsPath||req.method==='GET'&&(requestPath==='/api/v2/evergreen'||protocolPath.test(requestPath));
+      requestPath===productTermsPath||isProtocol||isPartner||
+      req.method==='GET'&&requestPath==='/api/v2/evergreen';
     if(scope.migrated&&!readsOwnCatalog)await store.read();
-    const partnerConfig=partnerPath.test(new URL(req.url).pathname)?parsePartnerConfig(v3Preview?env.DYAD_PARTNER_PAY_WALLET_V3_PREVIEW_CONFIG:feePreview?env.DYAD_PARTNER_MEMBER_FEE_PREVIEW_CONFIG:normalPreview?env.DYAD_PARTNER_NORMAL_PREVIEW_CONFIG:preview?env.DYAD_PARTNER_PREVIEW_CONFIG:env.DYAD_PARTNER_CONFIG):[];
     const secret=Buffer.from(key,'hex');
     const chain=evergreenChain(fetch,Date.now,secret);
     // The short clock can only be selected in the isolated Preview environment.

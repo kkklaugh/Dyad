@@ -90,6 +90,7 @@ only with its own partner backend.
   "eligible": true,
   "tier": "sPro",
   "eligibleLovelace": "50000000",
+  "accessBasis": "snapshot",
   "observedAt": "<UTC ISO timestamp>",
   "currentEpoch": 123,
   "poolId": "<observed pool ID>",
@@ -105,16 +106,20 @@ only with its own partner backend.
 }
 ```
 Values are illustrative, not actual chain facts. Lovelace is a decimal string
-(1 ADA = 1,000,000 lovelace). Snapshot epoch is null for access that does not
-yet have verified active-distribution evidence. Instant access and earned
-rewards are separate. For an eligible position, inspect snapshotEpoch and
-activationPaid rather than assuming the reward has already arrived. The
+(1 ADA = 1,000,000 lovelace). `accessBasis` distinguishes `"snapshot"` (verified
+active-distribution evidence), `"activation-paid"` (positive activation fee paid
+on-chain), `"instant-waived"` (instant access while `activationFee` is disabled
+or waived below the ledger minimum UTxO), and `null` when not eligible.
+The snapshot epoch identifies the active Set epoch, distinct from the earlier capture boundary. Count each outpoint once per active epoch. Instant access and earned rewards are separate. For one-shot or high-value
+perks, do **not** unlock on `"instant-waived"`, because a member could exit
+before the epoch snapshot at zero cost. Inspect `accessBasis`, `snapshotEpoch`,
+and `activationPaid` rather than assuming the reward has already arrived. The
 API supplies a single highest-qualified verified position, not a combined
 or duplicated balance.
 
 | result | backend action |
 |---|---|
-| active + eligible=true + unexpired validUntil | grant configured perk |
+| active + eligible=true + unexpired validUntil | grant configured perk (for one-shot/high-value perks, allow only `snapshot` or `activation-paid`, denying missing and unknown values) |
 | pending | show confirmation/snapshot pending; do not grant |
 | inactive | return subscription/renewal offer; do not grant |
 | wrong_pool | suspend; show delegation mismatch |
@@ -153,7 +158,9 @@ const result = await dyad('check', {
 const canUnlock = result.eligible === true &&
   result.status === 'active' &&
   result.subject === authenticatedUser.opaqueId &&
-  Date.parse(result.validUntil) > Date.now();
+  Date.parse(result.validUntil) > Date.now() &&
+  // For one-shot/high-value perks, reject flash-stakeable waived instant access:
+  ['snapshot', 'activation-paid'].includes(result.accessBasis);
 if (!canUnlock) {
   // Deny protected content. Offer an appropriate next step.
 }
@@ -173,10 +180,16 @@ separate end-to-end testnet acceptance before the API treats them as eligible.
 
 Tests: `node website/checks/partner-api.mjs` uses real Ed25519/COSE message
 signatures and a deterministic catalog/ledger fixture for replay, cross-partner,
-cross-subject, cross-origin, snapshot, pool mismatch, exit, outage and expiry.
+cross-subject, cross-origin, snapshot, `accessBasis`, zero-catalog-read prechecks,
+pool mismatch, exit, outage and expiry.
 For an initial small pilot, verification consumes a nonce in the existing V2
-catalog compare-and-swap state (bounded to 80 live nonces). Before scaling, use
-a dedicated per-partner nonce/rate-limit store; do not increase shared catalog
-traffic without load testing. A live authorized wallet proof and partner-specific configured deployment must
+catalog compare-and-swap state (bounded to 80 live nonces). The 15-minute
+`session` token is stateless and bound to the partner config fingerprint:
+there is no per-user revocation list, so rotating the partner `keyHash` in
+`DYAD_PARTNER_CONFIG` invalidates active partner sessions immediately. If a
+session leaks from a partner backend without rotation, exposure is bounded to
+its remaining lifetime (up to 15 minutes). Before scaling, use a dedicated
+per-partner nonce/rate-limit store; do not increase shared catalog traffic
+without load testing. A live authorized wallet proof and partner-specific configured deployment must
 be tested before claiming real partner end-to-end acceptance. No production
 merchant data or balance has been modified.

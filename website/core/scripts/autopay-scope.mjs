@@ -102,7 +102,8 @@ export function canOpenWithHeartbeat(heartbeat,scope,terms,now=Date.now(),keeper
 }
 export function freezeReadOnlyRequest(req){
  const path=new URL(req.url).pathname;
- if(req.method==='GET')return path==='/api/v2/evergreen'||path==='/api/v2/evergreen/';
+ if(req.method==='OPTIONS')return /^\/api\/protocol\/v1(?:\/|$)/.test(path);
+ if(req.method==='GET')return path==='/api/v2/evergreen'||path==='/api/v2/evergreen/'||/^\/api\/protocol\/v1(?:\/|$)/.test(path);
  // Positional reads, existing access checks and revenue queries need no write.
  return req.method==='POST'&&/^\/api\/v2\/evergreen\/(?:position|positions|access-check|merchant-revenue|public-profile)$/.test(path);
 }

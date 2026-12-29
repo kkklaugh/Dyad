@@ -1,3 +1,4 @@
+import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {firstChargeRoute} from '../core/scripts/native-pay-first-charge.mjs';
 import {productPath,productParent} from '../core/scripts/native-pay-product-rail.mjs';
 import {productReleaseRoute,productReleaseStage} from '../core/scripts/native-pay-product-release-parent.mjs';
@@ -14,11 +15,13 @@ export default {async fetch(req){
  const url=new URL(req.url);
  if(process.env.VERCEL_ENV!=='preview')return new Response(null,{status:503});
  const allowed=[process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL].filter(Boolean);
- const path=url.searchParams.get('__dyad_path');
+ const rawPaths=url.searchParams.getAll('__dyad_path');
  if(url.pathname==='/api/dyad'){
+  if(rawPaths.length>1)return new Response(null,{status:400});
+  const path=rawPaths[0];
   if(!path||!/^\/[a-zA-Z0-9./_-]*$/.test(path)||path.includes('//')||path.includes('..'))return new Response(null,{status:404});
   url.pathname=path;
- }
+ }else if(rawPaths.length){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
  const manualMode=nativeManualDeploymentScope(process.env);
  // Detached direct route is explicitly paused until actual reviewed
@@ -35,7 +38,7 @@ export default {async fetch(req){
  if(manual&&(url.origin!==nativeManualParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-manual-denied'},{status:403});
  if(product&&(url.origin!==productParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403});
  if(probe&&(url.origin!==probeOrigin||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>k==='origin'||k==='cookie'||k==='referer'||k.startsWith('sec-fetch-'))))return Response.json({error:'Untrusted origin'},{status:403});
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;

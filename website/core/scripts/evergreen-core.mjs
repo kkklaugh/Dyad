@@ -125,23 +125,23 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   };
   const listed=shop=>shop.public && [...shop.offers,...(shop.payOffers??[])].some(o=>o.enabled!==false);
   const retryDelay=attempt=>new Promise(resolve=>setTimeout(resolve,Math.min(1400,120*2**attempt)+Math.floor(Math.random()*80)));
-  async function consume(claim,update) {
+  async function consume(claim,update,onReject=reject) {
     for (let attempt=0;attempt<6;attempt++) {
       if(attempt)await retryDelay(attempt-1);
       let record;
       try{record=await read(true);}catch(error){if(error?.code==='catalog-conflict')continue;throw error;}
-      if (clock() >= claim.expires) return reject('expired',409);
+      if (clock() >= claim.expires) return onReject('expired',409);
       const consumed = record.state.consumed.filter(([,expires])=>expires>clock());
-      if (consumed.some(([nonce])=>nonce===claim.nonce)) return reject('used',409);
-      if(consumed.length>=80){console.warn('[evergreen] catalog nonce rate limit');return reject('directory-rate-limit',429);}
+      if (consumed.some(([nonce])=>nonce===claim.nonce)) return onReject('used',409);
+      if(consumed.length>=80){console.warn('[evergreen] catalog nonce rate limit');return onReject('directory-rate-limit',429);}
       const result = await update(record.state.shops,record.state);
-      if (result.error) return reject(result.error,result.status??409);
+      if (result.error) return onReject(result.error,result.status??409);
       const shops = result.shops ?? record.state.shops;
-      if (shops.length > maxOffers) return reject('directory-full',409);
+      if (shops.length > maxOffers) return onReject('directory-full',409);
       if (await write(record.version,{...record.state,version,shops,...(result.paySessions ? {paySessions:result.paySessions} : {}),...(result.nativeReadSessions?{nativeReadSessions:result.nativeReadSessions}:{}),consumed:[...consumed,[claim.nonce,claim.expires]]})) return result.reply;
     }
     console.warn('[evergreen] catalog compare-and-swap retries exhausted');
-    return reject('busy',409);
+    return onReject('busy',409);
   }
 
   const joinKey=(shop,member)=>mac('join-reservation',shop+':'+member.payment).toString('hex');

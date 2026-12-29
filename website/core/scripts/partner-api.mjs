@@ -12,6 +12,7 @@ const accessTTL = 30_000;
 const headers = {'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const reply = (body,status=200) => Response.json({network,apiVersion:'1',...body},{status,headers});
 const reject = (code,status=400) => reply({code,eligible:false},status);
+export const partnerServerOnly = () => reject('server-only',403);
 const digest = value => createHash('sha256').update(value).digest();
 const equal = (a,b) => a.length===b.length && timingSafeEqual(a,b);
 
@@ -56,6 +57,15 @@ const message = c => Buffer.from(['Dyad Partner Membership v1','Network: preprod
 const fingerprint = p => digest(JSON.stringify([p.id,p.shop,p.pool,p.keyHash])).toString('hex');
 const unchanged = (a,b) => JSON.stringify(a)===JSON.stringify(b);
 
+export function partnerPrecheck(req,config){
+  if(!config.length)return {response:reject('partner-unavailable',503)};
+  const url=new URL(req.url),action=partnerPath.exec(url.pathname)?.[1];
+  if(!action||req.method!=='POST')return {response:reject('method',405)};
+  if(url.protocol!=='https:'||req.headers.has('origin'))return {response:partnerServerOnly()};
+  const partner=authenticate(req,config);
+  if(!partner)return {response:reject('unauthorized',401)};
+  return {url,action,partner};
+}
 export function createPartnerApi({config=[],secret,read,consume,verifyProof,chain,clock=Date.now}){
   const mac=(purpose,payload)=>createHmac('sha256',secret).update('dyad-partner-v1:'+purpose+':').update(payload).digest();
   const seal=(purpose,claim)=>{
@@ -76,12 +86,12 @@ export function createPartnerApi({config=[],secret,read,consume,verifyProof,chai
   async function status(p,shop,c){
     const owner=walletIdentity(shop.address),member=walletIdentity(c.address);
     const details={partnerId:p.id,merchantId:p.shop,subject:c.subject};
-    if(isSelf(member,owner))return {...details,status:'inactive',eligible:false,tier:null,eligibleLovelace:'0',validUntil:null,reason:'same-role'};
+    if(isSelf(member,owner))return {...details,status:'inactive',eligible:false,tier:null,eligibleLovelace:'0',accessBasis:null,validUntil:null,reason:'same-role'};
     // Never infer membership merely from a public address or a historical receipt.
     const evidence=await chain.observe(owner,member);
     const currentPool=await chain.delegatedPool(owner.stake);
     const common={...details,observedAt:new Date(clock()).toISOString(),currentEpoch:evidence.currentEpoch??null,poolId:currentPool};
-    const denied=(state,reason)=>({...common,status:state,eligible:false,tier:null,eligibleLovelace:'0',validUntil:null,reason});
+    const denied=(state,reason)=>({...common,status:state,eligible:false,tier:null,eligibleLovelace:'0',accessBasis:null,validUntil:null,reason});
     if(!currentPool)return denied('inactive','not-delegated');
     if(p.pool&&currentPool!==p.pool)return denied('wrong_pool','pool-changed');
     if(evidence.currentPool&&evidence.currentPool!==currentPool)throw Error('pool changed during check');
@@ -96,18 +106,18 @@ export function createPartnerApi({config=[],secret,read,consume,verifyProof,chai
     // V2 recognizes a single exact position; do not double count multiple or spent outputs.
     const pos=qualifying.sort((a,b)=>BigInt(a.lovelace)>BigInt(b.lovelace)?-1:BigInt(a.lovelace)<BigInt(b.lovelace)?1:0)[0];
     if(!pos||!getTier(value.tier))throw Error('position');
-    return {...common,status:'active',eligible:true,tier:value.tier,eligibleLovelace:pos.lovelace,
+    const snapshotEpoch=evaluateEligibility({offers:shop.offers,...matching,positions:[pos]}).state==='eligible'?matching.activeEpoch:null;
+    const activationPaid=pos.activationLovelace??null;
+    const accessBasis=snapshotEpoch!==null?'snapshot':(activationPaid!==null&&BigInt(activationPaid)>0n?'activation-paid':'instant-waived');
+    return {...common,status:'active',eligible:true,tier:value.tier,eligibleLovelace:pos.lovelace,accessBasis,
       validUntil:new Date(Math.min(clock()+accessTTL,c.expires)).toISOString(),
       evidence:{txHash:pos.txHash,outputIndex:pos.outputIndex,confirmedBlock:pos.block??null,
-        snapshotEpoch:evaluateEligibility({offers:shop.offers,...matching,positions:[pos]}).state==='eligible'?matching.activeEpoch:null,activationPaid:pos.activationLovelace??null},reason:null};
+        snapshotEpoch,activationPaid},reason:null};
   }
   return async req=>{
-    if(!config.length)return reject('partner-unavailable',503);
-    const url=new URL(req.url),action=partnerPath.exec(url.pathname)?.[1];
-    if(!action||req.method!=='POST')return reject('method',405);
-    if(url.protocol!=='https:'||req.headers.has('origin'))return reject('server-only',403);
-    const p=authenticate(req,config);
-    if(!p)return reject('unauthorized',401);
+    const checked=partnerPrecheck(req,config);
+    if(checked.response)return checked.response;
+    const {url,action,partner:p}=checked;
     let input;
     try{input=await body(req);}catch{return reject('bad-request');}
     try{
@@ -128,10 +138,10 @@ export function createPartnerApi({config=[],secret,read,consume,verifyProof,chai
         // resulting session is bound to the partner, subject, merchant & origin.
         const sessionClaim={...c,expires:clock()+sessionTTL};
         const value=await status(p,shop,sessionClaim);
-        return consume(c,shops=>{
+        return await consume(c,shops=>{
           if(!unchanged(shops.find(s=>s.id===shop.id),shop))return {error:'changed'};
           return {reply:reply({...value,session:seal('session',sessionClaim),sessionExpiresAt:new Date(sessionClaim.expires).toISOString()})};
-        });
+        },reject);
       }
       const value=await status(p,shop,c);
       if(!unchanged(await findShop(p),shop))return reject('changed',409);

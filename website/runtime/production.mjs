@@ -1,3 +1,4 @@
+import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {realGate} from "../server/member-gate.mjs";
 import google from '../server/google-api.cjs';
 import app from '../dist/index.js';
@@ -9,16 +10,18 @@ export default {async fetch(req){
  const allowed=['VERCEL_URL','VERCEL_BRANCH_URL','VERCEL_PROJECT_PRODUCTION_URL'].map(k=>process.env[k]).filter(Boolean);
  if(process.env.VERCEL_ENV==='preview')allowed.push(google.googlePreviewHost);
  if(process.env.VERCEL_ENV==='production')allowed.push('stake-to-perk-preprod.vercel.app');
- const path=url.searchParams.get('__dyad_path');
+ const rawPaths=url.searchParams.getAll('__dyad_path');
  if(url.pathname==='/api/dyad'){
+  if(rawPaths.length>1)return new Response(null,{status:400});
+  const path=rawPaths[0];
   if(!path||!/^\/[a-zA-Z0-9./_-]*$/.test(path)||path.includes('//')||path.includes('..'))return new Response(null,{status:404});
   url.pathname=path;
- }
+ }else if(rawPaths.length){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
  const product=[productPath,productReleasePath].includes(url.pathname);
  if(product&&(!productReleaseRoute(url,req.method,process.env)||url.origin!==productParent||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403,headers:{'cache-control':'no-store'}});
  const partner=/^\/api\/partner\/v1\/(?:challenge|verify|check)$/.test(url.pathname);
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&((partner||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;
