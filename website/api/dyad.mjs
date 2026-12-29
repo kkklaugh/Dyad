@@ -14,11 +14,13 @@ export default {async fetch(req){
  const url=new URL(req.url);
  if(process.env.VERCEL_ENV!=='preview')return new Response(null,{status:503});
  const allowed=[process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL].filter(Boolean);
- const path=url.searchParams.get('__dyad_path');
+ const rawPaths=url.searchParams.getAll('__dyad_path');
  if(url.pathname==='/api/dyad'){
+  if(rawPaths.length>1)return new Response(null,{status:400});
+  const path=rawPaths[0];
   if(!path||!/^\/[a-zA-Z0-9./_-]*$/.test(path)||path.includes('//')||path.includes('..'))return new Response(null,{status:404});
   url.pathname=path;
- }
+ }else if(rawPaths.length){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
  const manualMode=nativeManualDeploymentScope(process.env);
  // Detached direct route is explicitly paused until actual reviewed

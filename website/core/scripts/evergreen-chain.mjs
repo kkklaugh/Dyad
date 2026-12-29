@@ -11,6 +11,7 @@ const base = 'https://preprod.koios.rest/api/v1/';
 // Shared per fetch provider across warm serverless calls, with bounded entries.
 const poolRateCaches=new WeakMap();
 const merchantRevenueCaches=new WeakMap();
+const merchantPoolCaches=new WeakMap();
 const marker = (owner,tier) => [version,network,owner.payment,owner.stake,tier];
 const pool = /^pool1[0-9a-z]{51}$/;
 const reference = (hash,txIndex) => hash+'#'+txIndex;
@@ -21,6 +22,11 @@ const paymentAt = address => {
   try { const decoded=deserializeAddress(address); return decoded.scriptHash ? null : decoded.pubKeyHash; }
   catch { return null; }
 };
+const stakeAt = address => {
+  if (typeof address!=='string' || !address.startsWith('addr_test1')) return null;
+  try { return deserializeAddress(address).stakeCredentialHash || null; }
+  catch { return null; }
+};
 
 export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   const authenticate=(mark,member)=>secret?createHmac('sha256',secret).update(JSON.stringify(['instant-v1',member.payment,...mark])).digest('hex'):null;
@@ -29,6 +35,8 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   poolRateCaches.set(fetcher,rateCache);
   const revenueCache=merchantRevenueCaches.get(fetcher)??new Map();
   merchantRevenueCaches.set(fetcher,revenueCache);
+  const poolCache=merchantPoolCaches.get(fetcher)??new Map();
+  merchantPoolCaches.set(fetcher,poolCache);
   async function query(path,body) {
     const res = await fetcher(base+path,{method:body?'POST':'GET',cache:'no-store',
       headers:{accept:'application/json',...(body?{'content-type':'application/json'}:{})},
@@ -153,7 +161,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     return grouped;
   }
   async function positionsAt(owner,member){return (await positionsMany([owner],member)).get(owner.payment);}
-  async function snapshot(owner,positions,head) {
+  async function snapshot(owner,positions,head,knownPool) {
     // The current active distribution is the set snapshot; its boundary was one epoch before.
     const boundaryEpoch = head.epoch-1;
     if (boundaryEpoch<0 || !positions.some(p=>p.epoch<boundaryEpoch)) return {};
@@ -162,7 +170,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       query('account_history',{_stake_addresses:[reward],_epoch_no:head.epoch}),
       query('epoch_info?_epoch_no='+boundaryEpoch),
       query('blocks?epoch_no=eq.'+head.epoch+'&order=block_height.asc&limit=1'),
-      delegatedPool(owner.stake)
+      knownPool===undefined?delegatedPool(owner.stake):knownPool
     ]);
     const [account] = active;
     if (!currentPool || active.length!==1 || account?.stake_address!==reward ||
@@ -317,14 +325,22 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     async publicMerchantPools(owners){
       if(!owners.length)return new Map();
       const requested=new Map(owners.map(o=>[stakeAddress(o.stake),o.stake]));
-      const rows=await query('account_info',{_stake_addresses:[...requested.keys()]});
-      const pools=new Map();
-      for(const row of rows){
-        const stake=requested.get(row.stake_address);
-        if(!stake||pools.has(stake))throw Error('account');
-        pools.set(stake,row.status==='registered'&&pool.test(row.delegated_pool)?row.delegated_pool:null);
-      }
-      return pools;
+      const key=[...requested.keys()].sort().join(','),now=clock();
+      const cached=poolCache.get(key);
+      if(cached&&cached.until>now)return cached.result;
+      const result=(async()=>{
+        const rows=await query('account_info',{_stake_addresses:[...requested.keys()]});
+        const pools=new Map();
+        for(const row of rows){
+          const stake=requested.get(row.stake_address);
+          if(!stake||pools.has(stake))throw Error('account');
+          pools.set(stake,row.status==='registered'&&pool.test(row.delegated_pool)?row.delegated_pool:null);
+        }
+        return pools;
+      })();
+      if(poolCache.size>=32)poolCache.delete(poolCache.keys().next().value);
+      poolCache.set(key,{until:now+5000,result});
+      try{return await result;}catch(e){if(poolCache.get(key)?.result===result)poolCache.delete(key);throw e;}
     },
     async publicPosition(hash,outputIndex){
       const [before,txs]=await Promise.all([tip(),txInfo([hash])]);
@@ -337,6 +353,8 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!payment)return null;
       const p=parsePosition(tx,outputIndex,{payment,stake:null});
       if(!p)return null;
+      const reward=stakeAddress(p.owner.stake);
+      if(tx.assets_minted?.length||tx.inputs.some(r=>r.stake_addr===reward||stakeAt(r.payment_addr?.bech32)===p.owner.stake))return null;
       if(before.height<p.block)throw Error('chain changed');
       const [rows,currentPool]=await Promise.all([
         query('utxo_info',{_utxo_refs:[reference(hash,outputIndex)],_extended:false}),
@@ -346,7 +364,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       const live=!rows[0].is_spent,confirmations=before.height-p.block;
       let snapshotEpoch=null,snapshotPoolId=null,rewardStatus=live?'pending':'spent';
       if(live&&confirmations>=2&&p.epoch<before.epoch-1){
-        const distribution=await snapshot(p.owner,[p],before);
+        const distribution=currentPool?await snapshot(p.owner,[p],before,currentPool):{};
         if(distribution.activeEpoch===before.epoch&&p.confirmed!==false&&decimal.test(distribution.activeStake??'')&&
             BigInt(distribution.activeStake)>=BigInt(p.lovelace)&&distribution.activePool===currentPool&&currentPool){
           snapshotEpoch=distribution.activeEpoch;snapshotPoolId=distribution.activePool;rewardStatus='snapshot-verified';
