@@ -6,6 +6,9 @@ export const protocolPath=/^\/api\/protocol\/v1(?:\/|$)/;
 const poolPattern=/^pool1[0-9a-z]{51}$/;
 const base={network:'preprod',apiVersion:'1',scheme:'dyad-evergreen-v1'};
 const headers={'cache-control':'no-store','access-control-allow-origin':'*','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
+export const merchantReject=(code,status=400)=>Response.json({...base,code},{
+  status,headers:{...headers,'cache-control':'no-store, private'}
+});
 const preflightHeaders={'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS','access-control-allow-headers':'Content-Type, Accept','access-control-max-age':'600','cache-control':'public, max-age=600','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const respond=(data,status=200,cache=false)=>Response.json({...base,...data},{status,headers:{...headers,...(cache?{'cache-control':'public, max-age=5, s-maxage=5'}:{})}});
 const listed=s=>s.public===true&&s.offers.some(o=>o.enabled!==false);
@@ -20,13 +23,14 @@ export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
   const action=merchantAction.exec(path)?.[1];
   if(action){
-    if(url.search)return {response:respond({code:'invalid-query'},400)};
+    if(req.headers.has('authorization'))return {response:merchantReject('authorization',403)};
+    if(url.search)return {response:merchantReject('invalid-query')};
     if(req.method==='OPTIONS')return {response:new Response(null,{status:204,headers:{...preflightHeaders,'access-control-allow-methods':'POST, OPTIONS'}})};
-    if(req.method!=='POST')return {response:respond({code:'method-not-allowed'},405)};
+    if(req.method!=='POST')return {response:merchantReject('method-not-allowed',405)};
     const caller=req.headers.get('origin');
-    if(url.protocol!=='https:'||req.headers.has('authorization')||
+    if(url.protocol!=='https:'||
        caller!==null&&(!URL.canParse(caller)||new URL(caller).origin!==caller||!caller.startsWith('https://')))
-      return {response:respond({code:'origin'},403)};
+      return {response:merchantReject('origin',403)};
     return {action};
   }
   if(req.method==='OPTIONS')return {response:new Response(null,{status:204,headers:preflightHeaders})};

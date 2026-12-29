@@ -13,7 +13,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction} from './protocol-api.mjs';
+import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -343,8 +343,11 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   const autopay=autopayChain&&createAutopayApi({autopay:autopayChain,accounting:legacyAccounting,externalBlocks:async(state,shop,member)=>nativeProductBlocks(state,walletAccounting.ownerKey(member))||await walletAccounting.blocksLegacy(state,shop,member),manualBlocks,read,write,retryDelay,clock,seal,open,mac,
     reply,reject,allowsPayPortfolio,allowsReadPortfolio,enrollmentAllowed:async terms=>(!walletConfig?.uiEnabled||walletConfig?.finiteOwnerOnly===true)&&await enrollmentAllowed(terms),keeperNamespace});
 
+  const legacyReject=reject;
   return async function evergreen(req) {
     const url = new URL(req.url);
+    const merchant=merchantAction.test(url.pathname);
+    const reject=merchant?merchantReject:legacyReject;
     if(url.pathname===productPath)return productEndpoint?productEndpoint(req):reject('native-pay-product-paused',404);
     if(url.pathname!==nativeManualPath&&productIsolation(url,req.method,nativeProduct))return reject('native-pay-product-isolation',503);
     if(url.pathname===nativeManualPath)return manualEndpoint?manualEndpoint(req):reject('native-manual-paused',503);
@@ -427,7 +430,6 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(handoffReadOnly(input,url.origin)&&!['positions','status'].includes(action))return reject('native-handoff-read-only',403);
       return autopay(action,input,url.origin);
     }
-    const merchant=merchantAction.test(url.pathname);
     if(merchant){
       const checked=protocolPrecheck(req);
       if(checked.response)return checked.response;
@@ -464,7 +466,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           const owner=walletIdentity(address);
           if(!owner||(!register&&!edit&&operation!=='profile')||Object.keys(input).some(k=>!keys.includes(k))||
              register&&(!shopName(input.name)||shopName(input.name)!==input.name)||
-             edit&&(input.merchantId!==shopId(owner)||typeof input.revision!=='string'||!hash32.test(input.revision)))
+             edit&&(typeof input.merchantId!=='string'||!merchantId.test(input.merchantId)||typeof input.revision!=='string'||!hash32.test(input.revision)))
             return reject('bad-request');
           if(configure){
             const offers=normalizeOffers(input.offers);
@@ -551,6 +553,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           });
         }
         const id = shopId(owner);
+        // Compare the private credential mapping only after the wallet proof succeeds.
+        if(merchant&&claim.request.merchantId!==undefined&&claim.request.merchantId!==id)return reject('proof',403);
         if(claim.operation==='register'){
           if(!await chain.verifyMerchant(owner))return reject('merchant-proof',409);
         }else if(claim.operation==='publish'||claim.operation==='configure'){
@@ -562,6 +566,10 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           const current=state.shops.find(shop=>shop.id===id);
           if(!current)return reject('merchant-unregistered',409);
           if(walletIdentity(current.address).stake!==owner.stake)return reject('merchant-wallet',409);
+          // Skip provider calls on known conflicts. The CAS callback rechecks the revision.
+          if(merchant&&state.consumed.some(([nonce])=>nonce===claim.nonce))return reject('used',409);
+          if(merchant&&contentHash(current)!==claim.request.revision)return reject('changed',409);
+          if(merchant&&claim.operation==='publish'&&!current.offers.some(o=>o.enabled!==false))return reject('no-offers',409);
           if(!merchant&&current.name!==claim.name)return reject('merchant-name-locked',409);
           let delegated;
           try{delegated=await chain.registered(owner.stake);}
@@ -603,7 +611,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           }else record={...current,public:false};
           return {shops:[...shops.filter(s=>s.id!==id),record],
             reply:profileReply(record)};
-        });
+        },reject);
       }
       if(action==='access-check'){
         const claim=open('access',input.accessPass,url.origin);

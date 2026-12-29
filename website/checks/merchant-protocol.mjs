@@ -16,7 +16,7 @@ registerHooks({resolve(s,ctx,next){
   if(s==='./wallet-stake-directory.mjs')return moduleURL('export const walletStakeDirectoryPath=null,createWalletStakeDirectory=null');
   if(['./native-pay-product-parent.mjs','./native-stp-product-parent.mjs','./native-manual-owner.mjs','./native-product-snapshot.mjs','./native-handoff-snapshot.mjs'].includes(s))return moduleURL('export const createNativeProductParent=null,createNativeStpProductParent=null,createNativeManualOwnerApi=null,createNativeHandoffSnapshot=null');
   if(s==='./native-manual-quote-reads.mjs')return moduleURL('export const createNativeManualQuoteReads=null,probeNativeManualQuoteReadiness=null');
-  if(s==='@vercel/oidc')return moduleURL('export const getVercelOidcToken=()=>true');
+  if(s==='@vercel/oidc')return moduleURL('export const getVercelOidcToken=()=>++globalThis.oidcCalls');
   if(s==='./shared-directory.mjs')return moduleURL('export const sharedDirectory=null,privateStore=()=>globalThis.fixtureStore');
   if(s==='./evergreen-chain.mjs')return moduleURL('export const evergreenChain=()=>globalThis.fixtureChain');
   if(['./autopay-chain.mjs','./pay-wallet-chain.mjs','./wallet-preparation-runtime.mjs','./native-stp-product-runtime.mjs'].includes(s))
@@ -54,7 +54,9 @@ for(const production of [true,false]){
     state=checkEvergreenState(structuredClone(next));version++;return true;
   }};
   const owner=makeWallet(),attacker=makeWallet();
-  globalThis.fixtureChain={verifyMerchant:o=>proof&&o.stake===owner.address.slice(58),registered:()=>delegated,publicMerchantPools:()=>new Map()};
+  globalThis.oidcCalls=0;
+  let poolReads=0;
+  globalThis.fixtureChain={verifyMerchant:o=>proof&&o.stake===owner.address.slice(58),registered:()=>{poolReads++;return delegated;},publicMerchantPools:()=>new Map()};
   async function send(path,init={},origin=caller){
     const url=new URL(path,base);
     url.searchParams.append('__dyad_path',url.pathname);
@@ -65,24 +67,41 @@ for(const production of [true,false]){
     assert.equal(init.credentials,'omit');
     const pre=await send(url,{method:'OPTIONS',headers:{'access-control-request-method':'POST','access-control-request-headers':'content-type'}});
     assert.equal(pre.status,204);
+    assert.equal(pre.headers.get('cache-control'),'public, max-age=600');
+    assert.equal(pre.headers.get('referrer-policy'),'no-referrer');
     assert.match(pre.headers.get('access-control-allow-methods'),/POST/);
     assert.match(pre.headers.get('access-control-allow-headers'),/content-type/i);
     const res=await send(url,init);
     assert.equal(res.headers.get('access-control-allow-origin'),'*');
-    assert.match(res.headers.get('cache-control'),/no-store/);
+    assert.equal(res.headers.get('cache-control'),'no-store, private');
+    assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+    assert.equal((await res.clone().json()).apiVersion,'1');
     if(url.endsWith('/prove'))last=JSON.parse(init.body);
     return res;
   };
   const wallet={getNetworkId:async()=>0,getChangeAddress:async()=>owner.address,signData:async(a,m)=>owner.sign(m,a)};
   const run=(operation,params={})=>merchantOperation(wallet,{operation,...params},base);
+  async function checkError(res,status,code){
+    assert.equal(res.status,status);
+    assert.equal(res.headers.get('access-control-allow-origin'),'*');
+    assert.equal(res.headers.get('cache-control'),'no-store, private');
+    assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+    const body=await res.json();
+    assert.equal(body.apiVersion,'1');assert.equal(body.network,'preprod');assert.equal(body.code,code);
+  }
+  for(const action of ['challenge','prove']){
+    await checkError(await send(prefix+action,{method:'POST',headers:{authorization:'Bearer fixture','content-type':'application/json'},
+      body:JSON.stringify({operation:'profile',address:owner.address})}),403,'authorization');
+  }
+  assert.equal((await post('challenge',{operation:'profile',address:owner.address})).status,200);
+  assert.equal(globalThis.oidcCalls,0);
   const name='Fixture Café';
   await assert.rejects(run('register',{name}),/merchant-proof/);
   proof=true;
   const reg=await run('register',{name});
   assert.equal(reg.public,false);
   const replay=await post('prove',last);
-  assert.equal(replay.status,409);
-  assert.equal((await replay.json()).code,'used');
+  await checkError(replay,409,'used');
   assert.equal((await post('prove',last,'https://other.example')).status,403);
   assert.deepEqual(await run('profile'),reg);
   const concurrent=await (await post('challenge',{operation:'profile',address:owner.address})).json();
@@ -93,7 +112,13 @@ for(const production of [true,false]){
   const offers=['sPlus','sPro','sUltra'].map((id,i)=>({id,lovelace:String((i+1)*12000001),perks:id+' 會員'}));
   const detail='/api/protocol/v1/merchants/'+reg.merchantId;
   const edit={operation:'configure',address:owner.address,...ref(reg),offers};
-  for(const invalid of [{address:attacker.address},{name:'Rename'},{offers:[{...offers[0],lovelace:12000001}]}])
+  const foreign=await post('challenge',{...edit,address:attacker.address});
+  assert.equal(foreign.status,200);
+  const other=await foreign.json();
+  await checkError(await post('prove',{challenge:other.challenge,signature:attacker.sign(other.message)}),403,'proof');
+  await assert.rejects(run('publish',ref(reg)),/no-offers/);
+  assert.equal(poolReads,0);
+  for(const invalid of [{merchantId:'invalid'},{merchantId:[reg.merchantId]},{name:'Rename'},{offers:[{...offers[0],lovelace:12000001}]}])
     assert.equal((await post('challenge',{...edit,...invalid})).status,400);
   const expired=await (await post('challenge',edit)).json();
   const realNow=Date.now;
@@ -122,9 +147,12 @@ for(const production of [true,false]){
   assert.equal((await send(detail+'?ignored=1')).status,400);
   assert.equal((await send(detail+'?__dyad_path='+detail)).status,400);
   const draft=await run('configure',{...ref(reg),offers});
+  await checkError(await post('prove',last),409,'used');
   assert.equal(draft.public,false);
   assert.equal((await send(detail)).status,404);
+  const beforeStale=poolReads;
   const stale=await post('prove',signed);
+  assert.equal(poolReads,beforeStale);
   assert.equal(stale.status,409);
   assert.equal((await stale.json()).code,'changed');
   delegated=false;
@@ -149,7 +177,7 @@ for(const production of [true,false]){
   if(production){
     process.env.DYAD_AUTOPAY_RELEASE_MODE='freeze';
     delete process.env.DYAD_AUTOPAY_ENABLED;delete process.env.DYAD_AUTOPAY_CATALOG_NAMESPACE;
-    assert.equal((await post('challenge',edit)).status,503);
+    await checkError(await post('challenge',edit),503,'maintenance');
     assert.equal((await post('prove',signed)).status,503);
   }
   console.log(process.env.VERCEL_ENV,'merchant gateway lifecycle passed');

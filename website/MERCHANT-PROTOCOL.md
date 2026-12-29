@@ -68,7 +68,11 @@ Use HTTPS at `https://stake-to-perk-preprod.vercel.app/api/protocol/v1`.
 Send JSON with Content-Type application/json, no query, cookies, authorization
 header or Dyad path parameter. Browser preflight allows POST and Content-Type.
 The server accepts HTTPS browser origins or server requests without Origin.
-Keep the same API origin and caller origin for both steps. Servers can relay
+Keep the same API origin and caller origin for both steps.
+An Authorization header on either endpoint returns 403. A challenge only
+validates the merchant ID format. The server checks the ID against the
+wallet after verifying the signature. Merchant errors include `network`,
+`apiVersion` and `code`. Servers can relay
 both calls but must leave signing to the merchant wallet.
 
 1. POST `/merchant/challenge` with the exact operation above plus `address`.
