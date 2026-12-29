@@ -26,7 +26,7 @@ const merchantMessage=({origin,caller,nonce,expires,request})=>Buffer.from(JSON.
   'Dyad merchant v1 (shared Stake/Pay visibility)',network,origin,caller,nonce,expires,request
 ]));
 const contentHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function merchantProfile(shop){
+function merchantProfile(shop,includePay=false){
   if(!shop)return null;
   const offers=shop.offers.map(o=>({id:o.id,lovelace:stakeLovelace(o),perks:o.perks,enabled:o.enabled!==false}));
   const activationFee=shop.activationFee===true;
@@ -34,7 +34,8 @@ function merchantProfile(shop){
   const metadataHash=contentHash(['dyad-stp-v1',network,shop.id,shop.name,activationFee,
     offers.filter(o=>o.enabled).map(o=>[o.id,o.lovelace,o.perks])]);
   return {merchantId:shop.id,name:shop.name,public:shop.public,revision:contentHash(shop),
-    registrySource:'dyad-catalog',onChainRegistry:false,activationFee,offers,metadataHash};
+    registrySource:'dyad-catalog',onChainRegistry:false,activationFee,offers,metadataHash,
+    ...(includePay?{payOffers:(shop.payOffers??[]).map(({id,lovelace,perks,enabled})=>({id,lovelace,perks,enabled:enabled!==false}))}:{})};
 }
 const maxOffers = 48;
 const maxBody = 230000;
@@ -462,13 +463,19 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         if(merchant){
           const configure=operation==='configure',register=operation==='register';
           const edit=configure||operation==='publish'||operation==='unlist';
-          const keys=['operation','address',...(register?['name']:[]),...(edit?['merchantId','revision']:[]),...(configure?['offers']:[])];
+          const publish=operation==='publish';
+          const keys=['operation','address',...(register?['name']:[]),...(edit?['merchantId','revision']:[]),
+            ...(configure||publish?['offers','activationFee']:[]),...(operation==='unlist'?['scope']:[]),
+            ...(operation==='profile'?['includePay']:[])];
           const owner=walletIdentity(address);
           if(!owner||(!register&&!edit&&operation!=='profile')||Object.keys(input).some(k=>!keys.includes(k))||
+             input.activationFee!==undefined&&typeof input.activationFee!=='boolean'||
+             input.includePay!==undefined&&typeof input.includePay!=='boolean'||
+             input.scope!==undefined&&input.scope!=='stake'||
              register&&(!shopName(input.name)||shopName(input.name)!==input.name)||
              edit&&(typeof input.merchantId!=='string'||!merchantId.test(input.merchantId)||typeof input.revision!=='string'||!hash32.test(input.revision)))
             return reject('bad-request');
-          if(configure){
+          if(configure||publish&&input.offers!==undefined){
             const offers=normalizeOffers(input.offers);
             if(!offers?.length||!offers.some(o=>o.enabled!==false)||input.offers.some(o=>
               typeof o.lovelace!=='string'||o.perks!==o.perks.normalize('NFC').trim()||
@@ -504,8 +511,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         if(merchant){
           if(!claim||claim.caller!==req.headers.get('origin')||Object.keys(input).some(k=>!['challenge','signature'].includes(k))||
              await verifyProof(input.signature,claim.request.address,merchantMessage(claim))!==true)return reject('proof',403);
-          const {operation,address,name,offers}=claim.request;
-          Object.assign(claim,{operation,address,name,offers:offers&&normalizeOffers(offers)});
+          const {operation,address,name,offers,activationFee}=claim.request;
+          Object.assign(claim,{operation,address,name,activationFee,offers:offers&&normalizeOffers(offers)});
         }else if (!claim || await verifyProof(input.signature,claim.address,message(claim))!==true) return reject('proof',403);
         const owner = walletIdentity(claim.address);
         if (claim.operation === 'pay-portfolio') {
@@ -569,7 +576,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           // Skip provider calls on known conflicts. The CAS callback rechecks the revision.
           if(merchant&&state.consumed.some(([nonce])=>nonce===claim.nonce))return reject('used',409);
           if(merchant&&contentHash(current)!==claim.request.revision)return reject('changed',409);
-          if(merchant&&claim.operation==='publish'&&!current.offers.some(o=>o.enabled!==false))return reject('no-offers',409);
+          if(merchant&&claim.operation==='publish'&&!(claim.offers??current.offers).some(o=>o.enabled!==false))return reject('no-offers',409);
           if(!merchant&&current.name!==claim.name)return reject('merchant-name-locked',409);
           let delegated;
           try{delegated=await chain.registered(owner.stake);}
@@ -580,8 +587,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           if(!delegated)return reject('stake-registration',409);
         }
         const profileReply=shop=>merchant
-          ? reply({apiVersion:'1',profile:merchantProfile(shop)})
-          : reply({profile:shop?{...publicShop(shop,true),public:shop.public}:null});
+          ? reply({apiVersion:'1',profile:merchantProfile(shop,claim.request.includePay===true)})
+          : reply({profile:shop?{...publicShop(shop,true),public:shop.public,revision:contentHash(shop)}:null});
         return await consume(claim,shops=>{
           const current = shops.find(s=>s.id===id);
           if(merchant&&claim.request.revision&&(!current||contentHash(current)!==claim.request.revision))return {error:'changed'};
@@ -592,7 +599,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           // No operation in this API may change the canonical name without a future verified fee flow.
           if (claim.operation==='register' && current) return {error:'already-registered'};
           if (claim.operation==='publish' && !current) return {error:'merchant-unregistered'};
-          if (merchant && claim.operation==='publish' && !current.offers.some(o=>o.enabled!==false))return {error:'no-offers'};
+          if (merchant && claim.operation==='publish' && !(claim.offers??current.offers).some(o=>o.enabled!==false))return {error:'no-offers'};
           if (!merchant && claim.operation==='publish' && claim.name!==current.name) return {error:'merchant-name-locked'};
           if (!current && claim.operation==='unlist') return {error:'not-found'};
           const nextOffers=claim.offers??current?.offers??[];
@@ -601,6 +608,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
             record={id,address:claim.address,name:claim.name,offers:[],hadStake:false,public:false};
           }else if(claim.operation==='configure'||claim.operation==='publish'){
             record={...current,offers:nextOffers,hadStake:observesStake(current)||nextOffers.some(o=>o.enabled!==false)};
+            if(merchant&&claim.activationFee!==undefined)record.activationFee=claim.activationFee;
             if(claim.operation==='publish'){
               if(!merchant){
                 record.payOffers=claim.payOffers??current.payOffers??[];
@@ -608,6 +616,10 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
               }
               record.public=true;
             }
+          }else if(merchant&&claim.request.scope==='stake'){
+            // Keep Pay visibility and the merchant's saved amounts and descriptions.
+            record={...current,public:current.public&&Boolean(current.payOffers?.some(o=>o.enabled!==false)),
+              offers:current.offers.map(o=>({...o,enabled:false}))};
           }else record={...current,public:false};
           return {shops:[...shops.filter(s=>s.id!==id),record],
             reply:profileReply(record)};

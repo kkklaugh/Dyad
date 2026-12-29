@@ -58,9 +58,28 @@ without leading zeros. Perks must be trimmed NFC text, up to 200 code points,
 nonempty when enabled. Render as text. Names follow the existing catalog
 rules (NFC, trimmed, single spaces, up to 40 characters, no rename).
 Configuration and publication recheck current delegation. Publication requires
-an enabled Stake tier. **Publish and unlist change shared Stake and Pay
-visibility**, preserving Pay terms and activation fee settings. Unlisting
-does not exit positions. A subsequent publish restores the listing.
+an enabled Stake tier. Neither operation changes Pay terms.
+
+### Using the same controls as the official site
+
+The existing Stake form at `/v2/merchant` uses the same two endpoints.
+Each optional field below is part of the signed request.
+
+- `publish` can include `offers` to replace the Stake list and publish in one
+  approval. Omit the list to publish the saved tiers. Publishing makes any
+  enabled Pay tiers visible too.
+- `configure` and `publish` accept a boolean `activationFee`. Omit the field
+  to keep the current setting. For example, use
+  `{operation:'publish', ...ref(p), offers, activationFee:true}`.
+- Plain `unlist` hides the entire shop and retains tier settings. The site's
+  **Unlist this product** in Stake mode uses `{operation:'unlist', ...ref(p), scope:'stake'}`.
+  This disables saved Stake tiers, keeps their amounts and descriptions, and
+  leaves visible Pay offers up. Re-enable tiers explicitly to relist.
+- Signed `profile` with `includePay:true` also returns the owner's Pay tier
+  settings for the shared editor. This grants no Pay write permissions.
+  Pay edits stay on V2. Load settings again if the revision is missing or stale.
+
+Unlisting does not exit positions.
 
 ## HTTP contract
 

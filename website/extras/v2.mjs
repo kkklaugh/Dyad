@@ -1,3 +1,4 @@
+import {merchantOperation} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
 import {bindWalletDirectory} from '/v2.wallet-directory.mjs';
@@ -207,6 +208,7 @@ const copy = {
   stakeHelp:['上架前須在 Preprod 註冊並委託。若過去的委託使用其他付款憑證，可從目前錢包重新委託以核對歸屬。','Register and delegate on Preprod before listing. If your old delegation used another payment credential, delegate again from this account to verify ownership.'],
   stakeSetup:['註冊並委託','Register and delegate'],
   delegate:['委託或重新驗證','Delegate or verify again'],
+  reloadMerchant:['請先按「載入商家設定」取得最新版本，再編輯 Stake 方案。','Load merchant settings to get the latest revision before editing Stake plans.'],
   loadProfile:['載入商家設定','Load merchant settings'],
   publish:['簽名並公開上架','Sign and publish publicly'],
   unlist:['簽名並下架','Sign and unlist'],
@@ -379,6 +381,7 @@ const copy = {
 };
 
 const API='/api/v2/evergreen',AUTO='/api/v2/autopay';
+const merchantDirectory='/api/protocol/v1/merchants';
 const nativeStpEstimatePath=API+'/native-handoff-stp-preview';
 const publicPreprod=location.origin==='https://stake-to-perk-preprod.vercel.app';
 const isAutoAction=action=>action==='autopay-open'||action==='autopay-cancel';
@@ -664,6 +667,7 @@ async function request(path,body) {
     ...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
   const result=await response.json();
   if (!response.ok) throw Object.assign(Error('request'),{code:result.code,...(result.code==='wallet-collateral'?{failureTicket:result.failureTicket,requiredOrdinary:result.requiredOrdinary}:{})});
+  if(path.startsWith(merchantDirectory)&&(result.network!=='preprod'||result.apiVersion!=='1'))throw Error('version');
   if (path.startsWith(API) && (result.network!=='preprod'||result.version!==version)) throw Error('version');
   return result;
 }
@@ -815,11 +819,13 @@ function render() {
     $('register-stake').hidden=Boolean(profile&&merchantChain?.delegated);
     $('register-stake').disabled=!session.current || locked||profileLoading||(!merchantChain&&creatorState==='checking')||nativeIdentity();
     $('load-profile').disabled=!session.current || locked||profileLoading||nativeIdentity();
-    $('activation-fee').disabled=!profile||locked||profileLoading||nativeIdentity();
-    renderMerchantMode(locked||nativeIdentity());
-    $('publish-tiers').disabled=!profile||(merchantMode==='stake'&&!merchantChain?.delegated) || locked||profileLoading||nativeIdentity();
+    const needsProfile=profile&&!profile.revision&&merchantMode==='stake';
+    if(needsProfile)$('merchant-name-hint').textContent=t('reloadMerchant');
+    $('activation-fee').disabled=!profile||needsProfile||locked||profileLoading||nativeIdentity();
+    renderMerchantMode(locked||needsProfile||nativeIdentity());
+    $('publish-tiers').disabled=!profile||needsProfile||(merchantMode==='stake'&&!merchantChain?.delegated) || locked||profileLoading||nativeIdentity();
     $('unlist-tiers').textContent=t('unlistMode');
-    $('unlist-tiers').disabled=!(merchantMode==='pay'?profile?.payOffers:profile?.offers)?.some(o=>o.enabled!==false) || locked||profileLoading||nativeIdentity();
+    $('unlist-tiers').disabled=needsProfile||!(merchantMode==='pay'?profile?.payOffers:profile?.offers)?.some(o=>o.enabled!==false) || locked||profileLoading||nativeIdentity();
     for (const el of document.querySelectorAll('[data-tier-copy]')) el.textContent=t('perks');
   }
   {
@@ -1000,6 +1006,11 @@ function setView(next,{push=true}={}){
     }
   }
 }
+function stakeListing(m){
+  if(!merchantId.test(m?.merchantId)||!Array.isArray(m.offers))throw Error('merchant');
+  return {id:m.merchantId,name:m.name,activationFee:m.activationFeeEnabled,
+    offers:m.offers.map(o=>({id:o.offerId,lovelace:o.minimumLovelace,perks:o.perks,enabled:true}))};
+}
 async function syncPublicProfile(active){
   if(typedFallback)return;
   const token=generation;
@@ -1007,12 +1018,22 @@ async function syncPublicProfile(active){
   profileLoading=true;render();
   try{
     const wallet=await session.snapshot({identityOnly:true});
+    // Only V2 can discover the connected wallet's published ID and Pay settings without a prompt.
     const result=await request(API+'/public-profile',{wallet});
+    const visible=result.profile;
+    const detail=visible?.offers.length
+      ? await request(merchantDirectory+'/'+visible.id).then(r=>stakeListing(r.merchant)).catch(()=>null)
+      : null;
     if(await recheck(active,token)){
       if(result.profile){
         const mergeDrafts=(items,old)=>[...items,...(old??[]).filter(o=>o.enabled===false&&!items.some(x=>x.id===o.id))];
         const saved=profile?.id===result.profile.id?profile:null;
-        applyProfile({...result.profile,offers:mergeDrafts(result.profile.offers??[],saved?.offers),payOffers:mergeDrafts(result.profile.payOffers??[],saved?.payOffers)},true);
+        if(detail&&detail.id!==visible.id)return;
+        // If the Stake detail failed, keep the Pay editor available but require a signed refresh for Stake.
+        const missing=visible.offers.length&&!detail;
+        applyProfile({id:visible.id,name:detail?.name??visible.name,public:true,revision:missing?null:saved?.revision,
+          activationFee:detail?.activationFee??visible.activationFee,offers:mergeDrafts(detail?.offers??[],saved?.offers),
+          payOffers:mergeDrafts(visible.payOffers??[],saved?.payOffers)},true);
       }
       else if(profile?.public)applyProfile({...profile,public:false},true);
     }
@@ -1599,15 +1620,20 @@ async function readDirectory(foreground=false,showWait=foreground) {
   if(foreground||!listings.length)directoryState='checking';
   render();
   try {
-    const result=await request(API);
-    if (!Array.isArray(result.listings)) throw Error();
-    listings=result.listings;
-    await Promise.all([readAutopayTerms().catch(()=>{}),v3Wallet.readTerms()]);
+    // Keep either catalog usable if the other provider is unavailable.
+    await Promise.all([
+      request(merchantDirectory).then(({merchants})=>{
+        listings=merchants.map(stakeListing);
+        directoryState='ready';
+      }).catch(()=>{directoryState='directoryError';}).finally(render),
+      request(API).then(result=>{
+        payListings=result.listings.filter(x=>x.payOffers?.length).map(x=>({...x,offers:x.payOffers}));
+        payDirectoryState='ready';lastPayDirectoryCheck=lastDirectoryCheck;
+      }).catch(()=>{payDirectoryState='directoryError';}).finally(render),
+      readAutopayTerms().catch(()=>{}),v3Wallet.readTerms().catch(()=>{})
+    ]);
     if(view==='catalog'&&marketMode==='pay')void v3Wallet.read();
-    payListings=listings.filter(x=>Array.isArray(x.payOffers)&&x.payOffers.length).map(x=>({...x,offers:x.payOffers}));
-    listings=listings.filter(x=>Array.isArray(x.offers)&&x.offers.length);
-    directoryState=payDirectoryState='ready';lastPayDirectoryCheck=lastDirectoryCheck;
-  } catch { directoryState=payDirectoryState='directoryError'; }
+  }
   finally{directoryRequest=false;if(wait)finishWait(wait);render();}
 }
 async function readPosition(foreground=false,showWait=foreground) {
@@ -1796,8 +1822,53 @@ async function run(task,{showWait=true,initialFeedback=''}={}) {
     if(session.current===active) { busy=false; render(); }
   }
 }
+async function proveMerchant(active,operation,params){
+  const identity=await session.snapshot({identityOnly:true});
+  const wallet={
+    getNetworkId:async()=>identity.networkId,getChangeAddress:async()=>identity.changeAddress,
+    async signData(address,message){
+      if(!await recheck(active))throw Error('wallet changed');
+      let signature;
+      try{signature=await active.api.signData(address,message);}
+      catch(error){throw Object.assign(Error('wallet message signature'),{code:error?.code===3?'sign-cancelled':'sign-failed'});}
+      if(!await recheck(active))throw Error('wallet changed');
+      return signature;
+    }
+  };
+  let input;
+  if(operation==='register')input={operation,name:params.name.normalize('NFC').trim().replace(/ +/g,' ')};
+  else if(operation==='profile')input={operation,includePay:true};
+  else{
+    if(!profile?.revision){feedback='reloadMerchant';return;}
+    const ref={merchantId:profile.id,revision:profile.revision};
+    const offers=params.offers.map(o=>({...o,perks:o.perks.normalize('NFC')}));
+    input=offers.some(o=>o.enabled!==false)
+      ? {operation:profile.public?'configure':'publish',...ref,offers,activationFee:params.activationFee}
+      : {operation:'unlist',...ref,scope:'stake'};
+  }
+  let result;
+  try{result=await merchantOperation(wallet,input,location.origin);}
+  catch(error){
+    if(error.code==='changed'&&await recheck(active)){
+      applyProfile({...profile,revision:null},true);feedback='reloadMerchant';return;
+    }
+    throw error;
+  }
+  if(!await recheck(active))return;
+  const savedPay=profile?.id===result?.merchantId?profile?.payOffers:[];
+  applyProfile(result?{...result,id:result.merchantId,payOffers:result.payOffers??savedPay??[]}:null,true);
+  const listed=result?.public&&(result.offers.some(o=>o.enabled)||operation==='profile'&&result.payOffers?.some(o=>o.enabled));
+  feedback=!result?'noProfile':operation==='register'?'merchantRegistered':listed?'listed':'unlisted';
+  if(operation!=='profile'){
+    successNotice=input.operation==='unlist'?'unlist':operation;
+    if(operation!=='register')void readDirectory();
+  }
+}
 async function prove(operation,params={},mode='stake') {
   if(!requireTransactionWallet())return;
+  if(mode==='stake'&&['register','profile','publish'].includes(operation))
+    return run(active=>proveMerchant(active,operation,params));
+  // Pay edits and membership proofs retain their own V2 contracts.
   const endpoint=API;
   return run(async active=>{
     const {changeAddress:address}=await session.snapshot({identityOnly:true});
@@ -1828,7 +1899,7 @@ async function prove(operation,params={},mode='stake') {
           const pay=mode==='pay',field=pay?'payOffers':'offers';
           const active=items=>JSON.stringify((items??[]).filter(x=>x.enabled!==false).map(item=>({id:item.id,perks:item.perks.normalize('NFC').trim(),amount:offerAmount(item,mode)})).sort((a,b)=>a.id.localeCompare(b.id)));
           if(listed?.name===params.name&&(pay||Boolean(listed.activationFee)===Boolean(params.activationFee))&&active(listed[field])===active(params[field]))
-            result={profile:{...profile,...listed,[field]:params[field],public:true}};
+            result={profile:{...profile,...listed,[field]:params[field],public:true,revision:null}};
         }catch{}
       }
       if(!result)throw error;

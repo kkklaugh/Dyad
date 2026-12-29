@@ -59,7 +59,8 @@ which is `null` for an unregistered wallet.
    `sUltra`). Example tier: `{"id":"sPlus","lovelace":"10000000","perks":"Monthly pass"}`.
 3. Use `publish` to list, then GET the public detail. Later `configure`
    changes take effect immediately on a listed shop. Use `unlist` to hide it.
-   Visibility applies to both Stake and Pay. The catalog is off-chain
+   Plain unlist hides both Stake and Pay. Use `scope: "stake"` to disable only
+   Stake tiers. The catalog is off-chain
    (`onChainRegistry: false`). These calls submit no transactions.
 
 On 400 correct the input. On 403 check wallet, origin and expiry. On 409
@@ -85,6 +86,18 @@ errors or missing evidence. HTTP 200 alone does not grant membership.
 - [`439501f`](https://github.com/kkklaugh/Dyad/commit/439501f12636be544f99f2ec0cfd30b749b759b4) · Deployed merchant challenge/prove and the SDK flow above. Merchant ID matching follows signature verification. Existing GET routes and the catalog remain compatible.
 - **Live Preprod** · All three public GET routes passed. The catalog returned five shops. Stake and Pay checks returned 200. External-origin preflight returned 204. An ephemeral key signed a CIP-8 profile request, returning 200 with `profile: null`. Replaying that proof returned 409.
 - **Local fixtures only** · Registration, configuration, publication, readback, update and unlisting passed through both gateway wrappers. No qualifying live merchant record was created or edited in these checks.
+
+**Official site integration · [candidate changes from 99f0a9f](https://github.com/kkklaugh/Dyad/compare/99f0a9f...feat/official-merchant-v1)**
+
+- On `/v2`, browse Stake offers from Protocol v1. On `/v2/merchant`, connect
+  a Preprod CIP-30 wallet, register or **Load merchant settings**, then edit
+  and sign. The [same SDK operations](MERCHANT-PROTOCOL.md#using-the-same-controls-as-the-official-site)
+  cover publishing with offers, updating activation fees and Stake-only unlisting.
+- The site retains V2 for wallet-to-shop discovery, Pay edits and transactions.
+  No new endpoints. Signed changes require the current revision.
+- Local verification used Chromium with a simulated wallet and API, plus
+  separate CIP-8 gateway fixtures for both rewrite modes and Pay coexistence.
+  This entry records no live merchant changes or deployment.
 
 ### Maintaining this guide
 

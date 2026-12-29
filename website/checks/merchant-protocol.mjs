@@ -174,6 +174,38 @@ for(const production of [true,false]){
   assert.equal(hidden.public,false);
   assert.equal((await send(detail)).status,404);
   assert.deepEqual(await run('profile'),hidden);
+  // The official form publishes terms and the activation setting in one approval.
+  const publish={operation:'publish',address:owner.address,...ref(hidden),offers,activationFee:true};
+  for(const invalid of [{activationFee:'true'},{scope:'stake'},{payOffers:[]},{offers:[]}]){
+    assert.equal((await post('challenge',{...publish,...invalid})).status,400);
+  }
+  const approval=await (await post('challenge',publish)).json();
+  const proofBody={challenge:approval.challenge,signature:owner.sign(approval.message)};
+  await checkError(await post('prove',{...proofBody,activationFee:false}),403,'proof');
+  const republished=await run('publish',{...ref(hidden),offers,activationFee:true});
+  assert.equal((await read()).activationFeeEnabled,true);
+  const edited=await run('configure',{...ref(republished),offers,activationFee:false});
+  assert.equal(edited.activationFee,false);
+  // Existing Pay forms use the same wallet via V2. Preserve the signed revision between modes.
+  const v2=async(action,data)=>send('/api/v2/evergreen/'+action,{method:'POST',
+    headers:{'content-type':'application/json'},body:JSON.stringify(data)},base);
+  const payOffers=[{id:'sPlus',lovelace:'3400000',perks:'Pay fixture',enabled:true}];
+  const payChallenge=await (await v2('challenge',{operation:'publish',address:owner.address,name,payOffers})).json();
+  const payResult=await (await v2('prove',{challenge:payChallenge.challenge,signature:owner.sign(payChallenge.message)})).json();
+  const combined=await run('profile',{includePay:true});
+  assert.equal(combined.revision,payResult.profile.revision);
+  assert.deepEqual(combined.payOffers,payOffers);
+  assert.equal((await run('profile')).payOffers,undefined);
+  assert.equal((await post('challenge',{operation:'unlist',address:owner.address,...ref(combined),scope:'pay'})).status,400);
+  const stakeOnly=await run('unlist',{...ref(combined),scope:'stake'});
+  assert.equal(stakeOnly.public,true);
+  assert.ok(stakeOnly.offers.every(o=>!o.enabled));
+  assert.deepEqual(stakeOnly.offers.map(o=>o.lovelace),offers.map(o=>o.lovelace));
+  assert.equal((await send(detail)).status,404);
+  const retained=(await (await send('/api/v2/evergreen')).json()).listings[0];
+  assert.equal(retained.payOffers[0].lovelace,payOffers[0].lovelace);
+  assert.equal(retained.offers.length,0);
+  assert.deepEqual((await run('profile',{includePay:true})).payOffers,payOffers);
   if(production){
     process.env.DYAD_AUTOPAY_RELEASE_MODE='freeze';
     delete process.env.DYAD_AUTOPAY_ENABLED;delete process.env.DYAD_AUTOPAY_CATALOG_NAMESPACE;

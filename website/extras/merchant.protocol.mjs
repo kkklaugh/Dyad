@@ -7,11 +7,11 @@ export async function merchantOperation(wallet, request, base='https://stake-to-
   if(api.protocol!=='https:')throw Error('HTTPS required');
   async function post(action,body){
     const res=await fetch(api.origin+'/api/protocol/v1/merchant/'+action,{
-      method:'POST',credentials:'omit',redirect:'error',headers:{'content-type':'application/json'},body
+      method:'POST',signal:AbortSignal.timeout(action==='prove'?55000:24000),credentials:'omit',redirect:'error',headers:{'content-type':'application/json'},body
     });
     const data=await res.json();
-    if(!res.ok)throw Object.assign(Error(data.code||'merchant-api'),{status:res.status});
-    if(data.network!=='preprod')throw Error('Wrong network');
+    if(!res.ok)throw Object.assign(Error(data.code||'merchant-api'),{status:res.status,code:data.code});
+    if(data.network!=='preprod'||data.apiVersion!=='1')throw Error('Wrong network');
     return data;
   }
   const body=JSON.stringify({...request,address});
