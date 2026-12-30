@@ -104,7 +104,7 @@ const copy = {
   stakeRequote:['更新預覽','Update preview'],
   stakeMinimum:['質押金額 · 最低 ','Stake amount · Minimum '],
   stakeAmountHelp:['增加本金不會升級方案。','Extra principal does not upgrade your offer.'],
-  'invalid-principal':['請輸入最多 6 位小數的金額，上限 1,000,000 tADA。','Enter up to 6 decimals, maximum 1,000,000 tADA.'],
+  'invalid-principal':['請輸入 2–1,000,000 tADA，最多 6 位小數。','Enter 2–1,000,000 tADA with up to 6 decimals.'],
   'below-minimum':['金額低於方案門檻。','Amount below the offer minimum.'],
   stakeOrder:['已啟用的質押檔位金額須依 sPlus、sPro、sUltra 遞增。','Enabled stake prices must increase from sPlus to sPro to sUltra.'],
   perksRequired:['請填寫已啟用檔位的會員福利。','Describe the perks for each enabled tier.'],
@@ -654,11 +654,11 @@ function tAda(lovelace) {
   return `${n/1000000n}${n%1000000n?'.'+(n%1000000n).toString().padStart(6,'0').replace(/0+$/,''):''} tADA`;
 }
 // Parse exact decimal ADA without binary floating point.
-function amountToLovelace(value){
+function amountToLovelace(value,floor=2000000n){
   if(!/^\d{1,12}(?:\.\d{1,6})?$/.test(value.trim()))return null;
   const [whole,fraction='']=value.trim().split('.');
   const amount=BigInt(whole)*1000000n+BigInt(fraction.padEnd(6,'0'));
-  return amount>=2000000n&&amount<=1000000000000n?amount.toString():null;
+  return amount>=floor&&amount<=1000000000000n?amount.toString():null;
 }
 function amountInput(lovelace){
   if(!/^\d+$/.test(String(lovelace??'')))return '';
@@ -2140,7 +2140,7 @@ async function prepare(input) {
 }
 function stakeDraft(q){
   if(q?.action!=='join'||q.nativeStpPreview)return null;
-  const principal=amountToLovelace($('stake-amount').value);
+  const principal=amountToLovelace($('stake-amount').value,0n);
   const error=principal===null?'invalid-principal':BigInt(principal)<BigInt(q.minimumLovelace)?'below-minimum':null;
   return {principal,error,changed:principal!==q.principalLovelace};
 }

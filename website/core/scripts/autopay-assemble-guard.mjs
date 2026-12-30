@@ -1,3 +1,4 @@
+import {decimal,hash32,stakeMarkerAmount} from './evergreen-policy.mjs';
 import {Serialization} from "@cardano-sdk/core";
 
 // A browser must not submit a server-assembled transaction whose signed
@@ -139,7 +140,8 @@ export function assertSubscriptionPreview(q,wallet){
  const check=ok=>{if(!ok)throw Error('Subscription transaction differs from preview');};
  const addr=wallet.changeAddress.toLowerCase(),payment=addr.slice(2,58);
  const ref=i=>i.transactionId()+'#'+i.index();
- const principal=BigInt(q.principalLovelace),fee=BigInt(q.feeLovelace);
+ const coin=value=>{check(typeof value==='string'&&decimal.test(value));return BigInt(value);};
+ const principal=coin(q.principalLovelace),fee=coin(q.feeLovelace);
  const inputs=body.inputs().values(),outputs=body.outputs();
  check(tx.getId()===q.txHash&&body.fee()===fee&&Number(body.ttl())===q.expiresAtSlot&&q.paymentHash===payment);
  check(!body.mint()?.size&&!body.withdrawals()?.size&&!body.certs()?.size()&&!body.collateral()?.size()&&
@@ -162,9 +164,13 @@ export function assertSubscriptionPreview(q,wallet){
  const mark=tx.toCore().auxiliaryData?.blob?.get(674n)?.get('msg');
  check(mark?.[0]==='dyad-evergreen-v1'&&mark[1]==='preprod'&&mark[4]===q.offerId);
  check(typeof mark[2]==='string'&&typeof mark[3]==='string'&&/^[a-f0-9]{56}$/.test(mark[2])&&/^[a-f0-9]{56}$/.test(mark[3])&&mark[2]!==payment&&mark[3]!==addr.slice(58));
- const minimum=BigInt(q.minimumLovelace);
- check(principal>=minimum);
- if(principal>minimum)check(mark.length===12&&mark[5]==='instant-v3'&&mark[9]===q.principalLovelace&&mark[10]===q.minimumLovelace);
+ const minimum=coin(q.minimumLovelace),activationFee=coin(q.activationLovelace);
+ check(principal>=minimum&&mark[8]===q.activationLovelace);
+ // Use the ledger reader's amount rules, including v1's implicit tier amount.
+ check(stakeMarkerAmount(mark,true)===q.principalLovelace);
+ check(typeof mark.at(-1)==='string'&&hash32.test(mark.at(-1)));
+ if(principal>minimum)check(mark.length===12&&mark[5]==='instant-v3'&&mark[10]===q.minimumLovelace);
+ else check((mark.length===10&&mark[5]==='instant-v1')||(mark.length===11&&mark[5]==='instant-v2'));
  const position=outputs[q.outputIndex];
  check(position&&position.address().toBytes()==='00'+payment+mark[3]&&position.address().toBech32()===q.hybridAddress&&position.amount().coin()===principal);
  let activation=0n,recipients=0;
@@ -175,5 +181,5 @@ export function assertSubscriptionPreview(q,wallet){
    recipients++;
    activation+=o.amount().coin();
  }
- check(total===fee&&activation===BigInt(q.activationLovelace)&&recipients===(activation===0n?0:1));
+ check(total===fee&&activation===activationFee&&recipients===(activation===0n?0:1));
 }

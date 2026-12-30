@@ -132,6 +132,20 @@ for(const production of [true,false]){
   const b=await join(B,live,'12345678');
   assert.equal(b.minimumLovelace,'10000000');
   assert.equal(b.principalLovelace,'12345678');
+  // Exercise the browser guard with altered label 674 fields on real builder CBOR.
+  function altered(q,edit){
+    const core=decode(q).toCore();
+    edit(core.auxiliaryData.blob.get(674n).get('msg'));
+    const tx=Serialization.Transaction.fromCore(core);
+    return {...q,unsignedCbor:tx.toCbor(),txHash:tx.getId()};
+  }
+  const refused=q=>assert.throws(()=>assertSubscriptionPreview(q,wallet(live)),/differs from preview/);
+  for(const field of ['principalLovelace','minimumLovelace','activationLovelace','feeLovelace'])
+    refused({...fixed,[field]:'0'+fixed[field]});
+  refused(altered(fixed,m=>{m[5]='instant-v3';m.splice(9,0,fixed.principalLovelace,fixed.minimumLovelace);}));
+  refused(altered(fixed,m=>{m[5]='instant-v2';m.splice(9,0,'10000001');}));
+  for(const [index,value] of [[5,'instant-v2'],[8,'1'],[9,'12345679'],[10,'9999999'],[11,'X'.repeat(64)]])
+    refused(altered(b,m=>{m[index]=value;}));
   const withDatum=cbor.decodeFirstSync(encode(change));
   withDatum[1].push(Buffer.alloc(32));
   assert.throws(()=>assertSubscriptionPreview(b,{...wallet([]),utxos:[cbor.encode(withDatum).toString('hex')]}),/differs from preview/);
