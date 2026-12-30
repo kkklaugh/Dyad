@@ -26,8 +26,16 @@ function matchOptionalKid(a,b,expectedAddress) {
   return a === undefined ? b === undefined : equal(a,b);
 }
 export function verifyWalletProof(proof, address, message) {
+  try { return verifyCredential(proof,address,message,paymentCredential(address)); }
+  catch { return false; }
+}
+// Separate entry point so payment-only callers still reject reward addresses.
+export function verifyStakeProof(proof,address,message) {
+  return typeof address==='string' && /^e0[a-f0-9]{56}$/.test(address) &&
+    verifyCredential(proof,address,message,address.slice(2));
+}
+function verifyCredential(proof,address,message,credential) {
   try {
-    const payment = paymentCredential(address);
     let sign1 = decode(hex(proof.signature, 4096));
     if (sign1 instanceof cbor.Tagged && sign1.tag === 18) sign1 = sign1.value;
     const key = decode(hex(proof.key, 1024));
@@ -43,7 +51,7 @@ export function verifyWalletProof(proof, address, message) {
         (unprotected.has('hashed') && unprotected.get('hashed') !== false)) return false;
     if (key.has(-4) || key.get(1) !== 1 || key.get(3) !== -8 || key.get(-1) !== 6) return false;
     const raw = key.get(-2);
-    if (!Buffer.isBuffer(raw) || raw.length !== 32 || !equal(Buffer.from(blake2b(raw,{dkLen:28})), Buffer.from(payment,'hex'))) return false;
+    if (!Buffer.isBuffer(raw) || raw.length !== 32 || !equal(Buffer.from(blake2b(raw,{dkLen:28})), Buffer.from(credential,'hex'))) return false;
     const publicKey = createPublicKey({format:'der',type:'spki',key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),raw])});
     return verify(null,cbor.encode(['Signature1',header,Buffer.alloc(0),message]),publicKey,signature);
   } catch { return false; }

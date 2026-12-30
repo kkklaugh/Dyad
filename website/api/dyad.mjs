@@ -1,4 +1,4 @@
-import {merchantAction,subscriptionAction,merchantReject} from '../core/scripts/protocol-api.mjs';
+import {merchantAction,evidenceAction,subscriptionAction,merchantReject} from '../core/scripts/protocol-api.mjs';
 import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {firstChargeRoute} from '../core/scripts/native-pay-first-charge.mjs';
 import {productPath,productParent} from '../core/scripts/native-pay-product-rail.mjs';
@@ -24,7 +24,7 @@ export default {async fetch(req){
   url.pathname=path;
  }else if(rawPaths.length>1||(rawPaths.length===1&&rawPaths[0]!==url.pathname)){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
- const protocolPost=merchantAction.test(url.pathname)||subscriptionAction.test(url.pathname);
+ const protocolPost=merchantAction.test(url.pathname)||evidenceAction.test(url.pathname)||subscriptionAction.test(url.pathname);
  if(protocolPost&&req.headers.has('authorization'))return merchantReject('authorization',403);
  const manualMode=nativeManualDeploymentScope(process.env);
  // Detached direct route is explicitly paused until actual reviewed

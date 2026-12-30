@@ -210,6 +210,57 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       ? {startMs,endMs,observedMs}:null;
     return {activeEpoch:head.epoch,activeStake:entry.active_stake,rewardWindow,activePool:entry.pool_id,currentPool};
   }
+  // Exact selected outpoints only. Never add an entire stake account to the
+  // same UTxOs that contributed to it. Account history is a consistency cap.
+  async function membershipEvidence(member,refs){
+    const head=await tip();
+    const keys=refs.map(r=>reference(r.txHash,r.outputIndex));
+    const [txs,rows]=await Promise.all([txInfo([...new Set(refs.map(r=>r.txHash))]),
+      query('utxo_info',{_utxo_refs:keys,_extended:false})]);
+    const spent=new Map();
+    for(const row of rows){
+      const key=reference(row.tx_hash,row.tx_index);
+      if(!keys.includes(key)||spent.has(key)||typeof row.is_spent!=='boolean')throw Error('utxo');
+      spent.set(key,row.is_spent);
+    }
+    const groups=new Map(),baseAddress=hybridAddress(member.payment,member.stake);
+    const positions=refs.map(({txHash,outputIndex},i)=>{
+      const tx=txs.get(txHash),out=tx?.outputs?.find(o=>o.tx_index===outputIndex);
+      const unknown={txHash,outputIndex,status:'unknown'};
+      if(!spent.has(keys[i])||!out||out.tx_hash!==txHash||tx.block_height>head.height||
+         tx.epoch_no>head.epoch||tx.valid_contract===false||!plain(out)||typeof out.value!=='string'||
+         !decimal.test(out.value)||out.value==='0')return unknown;
+      const direct=out.payment_addr?.bech32===baseAddress;
+      const p=direct?{epoch:tx.epoch_no,createdAt:tx.tx_timestamp}:parsePosition(tx,outputIndex,member);
+      const mark=tx.metadata?.['674']?.msg;
+      // Ordinary change can share a transaction with an assigned output.
+      if(!p||direct&&mark?.[0]===version&&mark[3]===member.stake)return unknown;
+      // Payment-only enterprise funding cannot bind an assignment to this stake key.
+      if(!direct&&(!tx.inputs.some(r=>r.payment_addr?.bech32===baseAddress)||
+          tx.inputs.some(r=>r.payment_addr?.bech32!==baseAddress&&stakeAt(r.payment_addr?.bech32))))return unknown;
+      const stake=direct?member.stake:p.owner.stake;
+      const row={...unknown,kind:direct?'direct':'assigned',owner:p.owner,offerId:p.tier,
+        principalLovelace:out.value,stakeCredential:stake,creationEpoch:p.epoch,confirmedBlock:tx.block_height,
+        snapshotEpoch:null,snapshotPoolId:null};
+      if(spent.get(keys[i]))row.status='exited';
+      else if(head.height-tx.block_height<2||p.epoch>=head.epoch-1)row.status='pending';
+      else{
+        if(!groups.has(stake))groups.set(stake,[]);
+        groups.get(stake).push({p,row});
+      }
+      return row;
+    });
+    await Promise.all([...groups].map(async([stake,items])=>{
+      const dist=await snapshot({stake},items.map(x=>x.p),head);
+      const sum=items.reduce((n,x)=>n+BigInt(x.row.principalLovelace),0n);
+      if(!dist.rewardWindow||dist.activeEpoch!==head.epoch||dist.currentPool!==dist.activePool||
+         BigInt(dist.activeStake)<sum||items.some(x=>x.p.confirmed===false))return;
+      for(const {row} of items)Object.assign(row,{status:'active',snapshotEpoch:head.epoch,snapshotPoolId:dist.activePool});
+    }));
+    const after=await tip();
+    if(after.epoch!==head.epoch||after.height<head.height)throw Error('chain changed');
+    return {epoch:head.epoch,observedTipBlock:head.height,positions};
+  }
   async function observeFrom(owner,member,before,positions) {
     for(const p of positions)p.transactionConfirmed=p.confirmed=before.height-p.block>=2;
     let distribution;
@@ -335,7 +386,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       stakeStatus:account.status==='registered'?(currentPool?'delegated':'registered'):'unregistered'};
   }
   return {
-    tip,stakeSlot,delegatedPool,registered,verifyMerchant,
+    membershipEvidence,tip,stakeSlot,delegatedPool,registered,verifyMerchant,
     // Batch only public merchant reward accounts (caller filters catalog).
     async publicMerchantPools(owners){
       if(!owners.length)return new Map();

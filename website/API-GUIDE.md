@@ -7,6 +7,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
 | Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
+| Inspect selected active stake (candidate) | Holder of payment and stake keys | [Two-level evidence](#two-level-evidence-candidate) |
 | Decide whether to unlock a perk | Provisioned partner backend | [Membership guide](PARTNER-MEMBERSHIP-API.md) |
 
 ## First request
@@ -70,7 +71,7 @@ replayed edit. On 429 or 503 wait and recheck state before signing again.
 
 ### Stake subscriptions
 
-Fixed and custom principal quotes are deployed on Preprod. Live custom settlement remains unverified. Serve the built `public/v2.subscription.mjs` and
+Fixed and custom principal quotes are deployed on Preprod. A custom join and exit were included at `41b498c`. Serve the built `public/v2.subscription.mjs` and
 `public/autopay-assemble-guard.mjs` together in the same directory on your HTTPS site.
 Copy both files from the same website build after `bootstrap.sh`. The raw
 `core/scripts/autopay-assemble-guard.mjs` imports `@cardano-sdk/core`
@@ -193,11 +194,90 @@ Keep the returned session on the server. Send `subject` and `session` to
 only `snapshot` or `activation-paid` as `accessBasis`. Deny new access on
 errors or missing evidence. HTTP 200 alone does not grant membership.
 
+## Two-level evidence (candidate)
+
+[JSON Schema](membership-evidence.schema.json) · [Browser SDK](extras/v2.evidence.mjs) · [Local fixture](checks/membership-evidence.mjs)
+
+This is a selected-outpoint observation for one Preprod base address, one
+requested pool and one listed merchant. It provides no access token or
+membership decision. Partner v1 remains server-only. Public position GET
+still returns `ownershipVerified: false`.
+
+Serve the SDK with the calling app. Supply the HTTPS origin of a build
+containing this candidate. Use an enabled CIP-30 wallet that supports
+`signData` for both the base address and its reward address. The wallet
+must control two distinct keys. Neither signature is a transaction.
+
+```js
+import {membershipEvidence} from './v2.evidence.mjs';
+
+const result = await membershipEvidence(wallet, {
+  address: await wallet.getChangeAddress(), // hex 00 + payment hash + stake hash
+  poolId: merchant.poolId, merchantId: merchant.merchantId,
+  outpoints: [directRef, assignedRef] // each {txHash, outputIndex}
+}, apiOrigin);
+if (result.status !== 'verified') throw Error('Incomplete evidence');
+console.log(result.epoch, result.totals);
+```
+
+1. POST JSON to `/api/protocol/v1/evidence/challenge` with the four
+   fields above and `network: "preprod"`. Supply 1–12 references. The
+   server keeps the first occurrence of each hash and index. Amounts,
+   types and claimed owners are not accepted as outpoint fields.
+2. Verify the returned hex `message` before signing. It encodes compact
+   UTF-8 JSON `["membership-evidence-v1",claim]` with ordered fields
+   `origin, caller, network, address, poolId, merchantId, outpoints, nonce, expires`.
+   Origin is the API origin, caller is the HTTPS Origin header or null.
+   References use txHash then outputIndex. Expiry is Unix ms, 90 seconds
+   from issue. Sign the same bytes at the base and `e0 + stake hash` addresses.
+3. POST `{challenge,paymentProof,stakeProof}` to
+   `/api/protocol/v1/evidence/verify` with the same caller origin. Each
+   proof is a CIP-8 COSE key and signature in hex. Successful verification
+   consumes the nonce once. Keep proofs and credential hashes private.
+   Responses are no-store. Do not trust forwarded browser JSON for
+   authorization. A relying backend must obtain its own response directly
+   and bind the expected subject, nonce, pool and merchant to its session.
+
+Successful example, totals only, in decimal Lovelace strings:
+
+```json
+{"directLovelace":"5000000000","assignedLovelace":"5000000000",
+ "level1Lovelace":"10000000000","level2Lovelace":"5000000000"}
+```
+
+- `direct` is a plain ADA output to the proved base address. `assigned`
+  is a validated hybrid position with the same payment key, funding linked
+  to the proved base address and a listed catalog merchant's stake key.
+  Pure enterprise funding lacks this link. No whole-account balance is
+  added. This excludes rewards, other addresses and omitted outputs.
+- `active` requires an unspent outpoint with at least two blocks of depth,
+  created before the start of epoch E−1, where E is the current active
+  Set epoch. The adapter checks that the current pool matches that Set,
+  its epoch window covers the observation and the account's active stake
+  covers all selected mature outputs for that stake credential. This is
+  an inference from indexed ledger history, not a reward payout proof.
+- `level1Lovelace` sums active direct and assigned outputs in the requested
+  pool at E. `level2Lovelace` is the assigned subset for the requested
+  merchant. Never add the two levels, whole-account history or results of
+  overlapping requests. Another listed merchant can contribute only to
+  level 1. Other pools contribute to neither. No tier upgrades are inferred.
+- `pending` means immature or insufficient depth. `exited` means spent.
+  Both are excluded even if activation was paid or waived. A verified
+  total of zero applies only to the selected set. `ownershipVerified`
+  refers to the two signed credentials, never an unknown reference.
+- Unresolved references, missing or inconsistent snapshot evidence,
+  ambiguous catalog matches or unverifiable ownership yield `unknown`
+  with `totals: null`. Transport failures return 503. Reject errors and
+  unknown states. Other errors include malformed input (400), proof or
+  caller mismatch (403), replay or unlisted target (409), capacity (429).
+
 ## Daily changelog
 
 ### 2026-12-30
 
-- [STP slot fix candidate](https://github.com/kkklaugh/Dyad/compare/83a03ae...fix/stp-preprod-slot) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature. Local gateway and CBOR fixtures only.
+- [Evidence candidate](https://github.com/kkklaugh/Dyad/compare/41b498c...feat/membership-evidence) · [Challenge, verification and SDK](#two-level-evidence-candidate). Local CIP-8 and simulated provider fixtures only. Partner v1 and public GET contracts unchanged.
+- [Deployed 41b498c](https://github.com/kkklaugh/Dyad/commit/41b498c50bb3d772ef2ae403d9415a04c1b54e97) · JIM sPlus, minimum 10 tADA, principal 12,345,678 Lovelace. Join `5209146b007ca5d77b69785222a89173f414ee3727df5190c75f3b87c021e566#0` in block 5591662 cost 181,957. Exit `70e048801fef211025dc3fe38e3570548d3d9c0a984317ff917fe16fe4bcd1ac` in block 5591668 spent only that output, cost 165,545 and returned 12,180,133 Lovelace. Both receipts reached `included` in epoch 334. Bob's 10 tADA remained unspent. No active snapshot or reward acceptance was tested.
+- [STP slot fix](https://github.com/kkklaugh/Dyad/compare/83a03ae...41b498c) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature.
 - [Deployed 83a03ae](https://github.com/kkklaugh/Dyad/commit/83a03aec58c8c5ee984a0c5e32d6a41bf43008f9) · The 12.345678 tADA join was rejected outside its validity interval (expiry slot 142949555). Receipt reached `expired`. No inclusion, fee or exit.
 - [Custom principal implementation](https://github.com/kkklaugh/Dyad/compare/d19ddc1...feat/member-stake-amount) · [Usage](#member-selected-principal) and [portability inventory](PROTOCOL-PORTABILITY.md). Local CBOR and gateway fixtures covered 12.345678 tADA, exact exit, stale prices, insufficient funds and tier isolation. Chromium used a simulated wallet and API.
 - [Deployed d19ddc1](https://github.com/kkklaugh/Dyad/commit/d19ddc137f6ea68e5cbdc53e0cf01b91aac0921e) · Real Preprod, fixed minimum, external SDK and an isolated test signer. All three receipts reached `included`. The second join used only the first join's change at index 1. The exit spent only the second position, returning 9,834,455 Lovelace. Bob remained unspent at verification. This confirms isolation, with Ouro Pass active membership still unverified.

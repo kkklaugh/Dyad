@@ -27,9 +27,9 @@ import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
-import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
+import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
-import {verifyWalletProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
+import {verifyWalletProof,verifyStakeProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
 import {privateStore} from './shared-directory.mjs';
 import {checkEvergreenState,createEvergreen,emptyEvergreen} from './evergreen-core.mjs';
 import {evergreenChain} from './evergreen-chain.mjs';
@@ -70,7 +70,7 @@ export async function evergreen(req) {
   const v3Preview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-pay-wallet-v3';
   const feePreview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-member-fee';
   const {origin,protocol,pathname:requestPath}=new URL(req.url);
-  const protocolAction=merchantAction.exec(requestPath)?.[1]??subscriptionAction.exec(requestPath)?.[1];
+  const protocolAction=merchantAction.exec(requestPath)?.[1]??evidenceAction.exec(requestPath)?.[1]??subscriptionAction.exec(requestPath)?.[1];
   const unavailable=(code='directory-unavailable')=>protocolAction?merchantReject(code,503):
     Response.json({code},{status:503,headers:{'cache-control':'no-store'}});
   const scope=evergreenAutopayScope(env,origin);if(!scope.allowed)return unavailable();
@@ -256,7 +256,7 @@ export async function evergreen(req) {
     }:undefined;
     const productTermsGuard=new URL(req.url).pathname===productTermsPath?await productRelease?.terms(req,releaseAccess):null;
     const nativeTermsAccess=stageTermsAccess??(productTermsGuard?nativeTermsPublicAccess(termsOpts):undefined);
-    return createEvergreen({store,partnerConfig,nativeProductConfig,firstChargeRuntime,firstChargePin:firstChargeOperatorPin,productReadIdentity:false,productTermsGuard,nativeManualConfig,nativeHandoffConfig,nativeTermsAccess,nativeStakeQuoteAllowed:nativeStakeQuoteScope(env,origin,walletConfig),secret,verifyProof:verifyWalletProof,chain,autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace:scope.namespace,enrollmentAllowed,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha:walletConfig?env.VERCEL_GIT_COMMIT_SHA:undefined,preparationRuntime:walletConfig?.mode==='preview'?createWalletPreparationRuntime(fetch):undefined})(req);
+    return createEvergreen({store,partnerConfig,nativeProductConfig,firstChargeRuntime,firstChargePin:firstChargeOperatorPin,productReadIdentity:false,productTermsGuard,nativeManualConfig,nativeHandoffConfig,nativeTermsAccess,nativeStakeQuoteAllowed:nativeStakeQuoteScope(env,origin,walletConfig),secret,verifyProof:verifyWalletProof,verifyStakeProof,chain,autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace:scope.namespace,enrollmentAllowed,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha:walletConfig?env.VERCEL_GIT_COMMIT_SHA:undefined,preparationRuntime:walletConfig?.mode==='preview'?createWalletPreparationRuntime(fetch):undefined})(req);
   } catch { return unavailable(); }
 }
 

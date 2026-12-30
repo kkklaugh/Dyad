@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Membership evidence v1, successful exchange",
+  "oneOf": [
+    {"$ref":"#/$defs/request"}, {"$ref":"#/$defs/challenge"},
+    {"$ref":"#/$defs/verify"}, {"$ref":"#/$defs/evidence"}
+  ],
+  "$defs": {
+    "amount":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+    "credential":{"type":"string","pattern":"^[0-9a-f]{56}$"},
+    "pool":{"type":"string","pattern":"^pool1[0-9a-z]{51}$"},
+    "merchant":{"type":"string","pattern":"^[0-9a-f]{32}$"},
+    "nonce":{"type":"string","pattern":"^[A-Za-z0-9_-]{22}$"},
+    "outpoint":{
+      "type":"object","required":["txHash","outputIndex"],
+      "properties":{"txHash":{"type":"string","pattern":"^[0-9a-f]{64}$"},"outputIndex":{"type":"integer","minimum":0,"maximum":65535}}
+    },
+    "request":{
+      "type":"object","additionalProperties":false,
+      "required":["network","address","poolId","merchantId","outpoints"],
+      "properties":{
+        "network":{"const":"preprod"},"address":{"type":"string","pattern":"^00[0-9a-f]{112}$"},
+        "poolId":{"$ref":"#/$defs/pool"},"merchantId":{"$ref":"#/$defs/merchant"},
+        "outpoints":{"type":"array","minItems":1,"maxItems":12,"items":{"$ref":"#/$defs/outpoint","unevaluatedProperties":false}}
+      }
+    },
+    "challenge":{
+      "type":"object","required":["network","apiVersion","challenge","message","expires","nonce"],
+      "properties":{"network":{"const":"preprod"},"apiVersion":{"const":"1"},"challenge":{"type":"string"},
+        "message":{"type":"string","pattern":"^([a-f0-9]{2})+$"},"expires":{"type":"integer"},"nonce":{"$ref":"#/$defs/nonce"}}
+    },
+    "proof":{"type":"object","required":["key","signature"],"properties":{"key":{"type":"string"},"signature":{"type":"string"}}},
+    "verify":{
+      "type":"object","additionalProperties":false,"required":["challenge","paymentProof","stakeProof"],
+      "properties":{"challenge":{"type":"string"},"paymentProof":{"$ref":"#/$defs/proof"},"stakeProof":{"$ref":"#/$defs/proof"}}
+    },
+    "position":{
+      "$ref":"#/$defs/outpoint","required":["status"],
+      "properties":{
+        "kind":{"enum":["direct","assigned"]},"status":{"enum":["active","pending","exited","unknown"]},
+        "principalLovelace":{"$ref":"#/$defs/amount"},"merchantId":{"$ref":"#/$defs/merchant"},
+        "stakeCredential":{"$ref":"#/$defs/credential"},"creationEpoch":{"type":"integer"},"confirmedBlock":{"type":"integer"},
+        "snapshotEpoch":{"type":["integer","null"]},"snapshotPoolId":{"anyOf":[{"$ref":"#/$defs/pool"},{"type":"null"}]}
+      },
+      "allOf":[
+        {"if":{"properties":{"status":{"enum":["active","pending","exited"]}}},"then":{"required":["kind","principalLovelace","stakeCredential","creationEpoch","confirmedBlock","snapshotEpoch","snapshotPoolId"]}},
+        {"if":{"properties":{"status":{"const":"active"}}},"then":{"properties":{"snapshotEpoch":{"type":"integer"},"snapshotPoolId":{"$ref":"#/$defs/pool"}}}}
+      ]
+    },
+    "totals":{
+      "type":"object","required":["directLovelace","assignedLovelace","level1Lovelace","level2Lovelace"],
+      "properties":{"directLovelace":{"$ref":"#/$defs/amount"},"assignedLovelace":{"$ref":"#/$defs/amount"},
+        "level1Lovelace":{"$ref":"#/$defs/amount"},"level2Lovelace":{"$ref":"#/$defs/amount"}}
+    },
+    "evidence":{
+      "type":"object","required":["network","apiVersion","scope","nonce","subject","ownershipVerified","poolId","merchantId","epoch","observedTipBlock","positions","status","totals"],
+      "properties":{
+        "network":{"const":"preprod"},"apiVersion":{"const":"1"},"scope":{"const":"selected-outpoints"},
+        "nonce":{"$ref":"#/$defs/nonce"},"ownershipVerified":{"const":true},
+        "subject":{"type":"object","required":["payment","stake"],"properties":{"payment":{"$ref":"#/$defs/credential"},"stake":{"$ref":"#/$defs/credential"}}},
+        "poolId":{"$ref":"#/$defs/pool"},"merchantId":{"$ref":"#/$defs/merchant"},"epoch":{"type":"integer"},
+        "observedTipBlock":{"type":"integer"},"positions":{"type":"array","minItems":1,"maxItems":12,"items":{"$ref":"#/$defs/position"}}
+      },
+      "oneOf":[
+        {"properties":{"status":{"const":"verified"},"totals":{"$ref":"#/$defs/totals"}}},
+        {"properties":{"status":{"const":"unknown"},"totals":{"type":"null"}}}
+      ]
+    }
+  }
+}

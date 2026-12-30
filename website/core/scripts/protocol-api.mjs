@@ -2,6 +2,7 @@
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
 import {hash32,merchantId,meetsStakeOffer,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
 export const subscriptionAction=/^\/api\/protocol\/v1\/subscriptions\/(quote|assemble)$/;
+export const evidenceAction=/^\/api\/protocol\/v1\/evidence\/(challenge|verify)$/;
 export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;
 export const protocolPath=/^\/api\/protocol\/v1(?:\/|$)/;
 const poolPattern=/^pool1[0-9a-z]{51}$/;
@@ -22,7 +23,7 @@ const projectMerchant=(shop,poolId)=>({
 });
 export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
-  const action=merchantAction.exec(path)?.[1]??subscriptionAction.exec(path)?.[1];
+  const action=merchantAction.exec(path)?.[1]??evidenceAction.exec(path)?.[1]??subscriptionAction.exec(path)?.[1];
   if(action){
     if(req.headers.has('authorization'))return {response:merchantReject('authorization',403)};
     if(url.search)return {response:merchantReject('invalid-query')};

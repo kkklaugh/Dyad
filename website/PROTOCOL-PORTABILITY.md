@@ -35,14 +35,29 @@ version status and Preprod evidence.
    Independent implementations need an agreed trust model for that step.
 3. Preserve separate checks for wallet control, catalog association, pool
    delegation, active Set epoch and access basis. Neither a public receipt
-   nor an active snapshot proves an actual reward payment. Do not combine
-   outpoints or count one twice within an epoch.
+   nor an active snapshot proves an actual reward payment. Keep exact
+   outpoints distinct and count each only once per subject and epoch.
 4. Extract only reviewed functions. The unsigned worker also builds the
    frozen wallet runtime. Preserve its checksum and keep Stake funding
    filtering in the Evergreen caller. Keep native signing, Pay and Yield
    outside this migration.
 5. Compare independent implementations with the same public vectors and
    failure cases before switching any adapter. Fixed-minimum isolation was
-   verified on Preprod at `d19ddc1`. Custom principal has local coverage only.
+   verified on Preprod at `d19ddc1`. Custom principal and exact exit passed at `41b498c`.
    Ouro Pass active-member acceptance, shared-repository extraction,
-   multi-position aggregation and an on-chain registry remain pending.
+   live multi-position snapshot verification and an on-chain registry remain pending.
+
+## Two-level evidence candidate
+
+- **spec/** · [Wire schema](membership-evidence.schema.json) and [signing order, example and state definitions](API-GUIDE.md#two-level-evidence-candidate). This is a proposal for joint review.
+- **core/** · `core/scripts/membership-evidence.mjs` uses only JavaScript and BigInt. Pass a single validated subject/network observation. No transport, catalog or hosting dependency. Deduplicate before checking account coverage and summing.
+- **contracts/** · Direct outputs and assigned metadata 674 use the existing payment and stake credentials. No new on-chain code. The active account amount is a bound on selected outputs, never a second source of principal.
+- **sdk/** and **tests/** · `extras/v2.evidence.mjs` accepts a wallet and API origin. `checks/membership-evidence.mjs` exercises it through the gateway with local keys, mock storage and a simulated provider. Use the worker build described in `checks/subscription-protocol.mjs` first.
+- **adapters/** · `evergreen-chain.mjs` still owns Koios, hybrid parsing and snapshot checks. `evidence-api.mjs` binds signed requests to catalog rows. `evergreen-core.mjs` supplies nonce CAS and challenge sealing. Parent CIP-8 verification lives in `gate/dyad-preprod-gate/api/wallet-proof.mjs`. Keep gateway rewrites, CORS, freeze policy and Blob configuration in the hosting layer.
+
+Joint decisions remain open on provider trust, finality, wallet address
+discovery, historical or enterprise-only assignments, cross-request deduplication
+and the rules that turn evidence into membership. A pair of signatures
+shows joint control for this request, without proving a common derivation
+path or identifying a person. No portable signed attestation or Ouro Pass
+integration is implied.

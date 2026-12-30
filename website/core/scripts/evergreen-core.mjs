@@ -1,3 +1,4 @@
+import {evidenceApi} from './evidence-api.mjs';
 import {createStpLegacyFence} from './native-stp-legacy-fence.mjs';
 import {validFirstChargeState,firstChargeRoute} from './native-pay-first-charge.mjs';
 import {validProductReleaseCatalog} from './native-pay-product-release-parent.mjs';
@@ -13,7 +14,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
+import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility,validTierLovelace, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -95,7 +96,7 @@ export function checkEvergreenState(state) {
   return state;
 }
 
-export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,partnerConfig=[],autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace,enrollmentAllowed=()=>true,allowLegacyManualForMigrationFixture=false,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha,preparationRuntime,nativeTermsAccess,nativeStakeQuoteAllowed=false,nativeHandoffConfig,nativeManualConfig,nativeProductConfig,productReadIdentity=false,productTermsGuard,firstChargeRuntime,firstChargePin}) {
+export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain,clock=Date.now,partnerConfig=[],autopayFactory,legacyAutopayFactory,keeperAccess,keeperNamespace,enrollmentAllowed=()=>true,allowLegacyManualForMigrationFixture=false,walletFactory,walletConfig,walletKeeperAccess,walletDeploymentSha,preparationRuntime,nativeTermsAccess,nativeStakeQuoteAllowed=false,nativeHandoffConfig,nativeManualConfig,nativeProductConfig,productReadIdentity=false,productTermsGuard,firstChargeRuntime,firstChargePin}) {
   const mac = (purpose,data) => createHmac('sha256',secret).update(version+':'+purpose+':').update(data).digest();
   const shopId = identity => mac('shop',identity.payment).toString('hex').slice(0,32);
   const seal = (purpose,payload) => {
@@ -349,7 +350,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   return async function evergreen(req) {
     const url = new URL(req.url);
     const merchant=merchantAction.test(url.pathname);
-    const subscription=subscriptionAction.test(url.pathname),protocolPost=merchant||subscription;
+    const subscription=subscriptionAction.test(url.pathname),evidence=evidenceAction.test(url.pathname),protocolPost=merchant||subscription||evidence;
     const reject=protocolPost?merchantReject:legacyReject;
     if(url.pathname===productPath)return productEndpoint?productEndpoint(req):reject('native-pay-product-paused',404);
     if(url.pathname!==nativeManualPath&&productIsolation(url,req.method,nativeProduct))return reject('native-pay-product-isolation',503);
@@ -459,6 +460,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
     try { input = await jsonBody(req,merchant?20000:maxBody); } catch { return reject('bad-request'); }
     try {
       if(handoffReadOnly(input,url.origin)&&!['pay-positions','pay-status','pay-access-check','positions','position','public-profile','merchant-revenue','access-check','pay-portfolio-revoke'].includes(action))return reject('native-handoff-read-only',403);
+      if(evidence)return await evidenceApi(action,input,{origin:url.origin,caller:req.headers.get('origin'),
+        clock,seal,open,consume,verifyProof,verifyStakeProof,chain});
       if (payAction.test(action)) return await pay.handle(action,input,url.origin);
       if (action === 'challenge') {
         const {operation,address} = input;
