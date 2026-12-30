@@ -27,8 +27,13 @@ version status and Preprod evidence.
 1. Agree on evidence and version semantics before moving files. Keep
    `minimumLovelace`, actual principal, activation payment and network fee
    distinct. Encode Lovelace as integer strings. Preserve historical markers.
-2. For candidate above-minimum joins, the metadata message is
+2. For legacy above-minimum joins, the metadata message is
    `[scheme, network, merchantPayment, merchantStake, offerId, "instant-v3", epoch, deadline, activationLovelace, principalLovelace, minimumLovelace, mac]`.
+   Candidate `instant-v4` uses the same field order with an opaque offer ID
+   or a retained legacy ID. Bind even the minimum purchase to that ID.
+   Port `customerStakeAmount` and marker fixtures with the Stake adapter.
+   Keep mutable names and descriptions in catalog projections. The frozen
+   native parser remains separate. A chain registry is future work.
    Match the hybrid output to the member payment credential and merchant
    stake credential. Check the exact hash, index, value and unspent status.
    The issuer MAC supports instant access and depends on the current service.

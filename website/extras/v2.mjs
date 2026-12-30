@@ -1,5 +1,5 @@
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '/v2.subscription.mjs';
-import {merchantOperation} from '/merchant.protocol.mjs';
+import {merchantOperation,newStakeOfferId} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
 import {bindWalletDirectory} from '/v2.wallet-directory.mjs';
@@ -18,7 +18,7 @@ import {mergeWitness} from '/parity/merge-witness.mjs';
 import {assertAssembledPreview,assertAutopayQuoteRisk,assertPinnedAutopayTerms,assertAutopayWalletIntent} from '/autopay-assemble-guard.mjs';
 import {memberFeeScheme,memberFeeTerms,memberFeeRecord,memberFeeBudget,validMemberFeeOpenQuote,validMemberFeeCancelQuote,memberFeePosition} from '/v2.member-fee.mjs';
 import {displayWalletAddress} from '/wallet-address.mjs';
-import {getTier,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
+import {getTier,opaqueOffer,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
   navWallet:['錢包','Wallet'],mobileWallet:['錢包','Wallet'],backSettings:['返回設定','Back to Settings'],walletMerchantSettingNote:['管理方案與商家收益。','Manage plans and merchant revenue.'],walletAccountDetails:['帳戶資訊','Account details'],walletPageIntro:['查看錢包資產、支付與個人委託。','Your wallet, payments and personal delegation.'],walletPageConnected:['已連接','Connected'],walletPageBalanceNote:['不含訂閱質押與 Pay 資金。','Excludes staked principal and Pay funds.'],walletPageEmptyTitle:['連接錢包','Connect wallet'],walletPageEmptyNote:['登入後查看餘額、收款地址及個人委託。','Sign in to view your balance, receiving address and personal delegation.'],walletDelegation:['委託與治理','Staking & governance'],walletDelegationNote:['個人錢包的委託與 Stake to Perk 會員部位分開。','Personal wallet delegation is separate from Stake to Perk membership positions.'],walletStakeAddress:['質押地址','Stake address'],walletPoolTitle:['質押池','Stake pool'],walletPoolNote:['探索已註冊的 Cardano 質押池。','Explore registered Cardano stake pools.'],walletCurrentPool:['目前委託','Current pool'],walletPoolBrowse:['瀏覽質押池','Explore pools'],walletDrepTitle:['治理代表','Governance DRep'],walletDrepNote:['探索已註冊的 Cardano 治理代表。','Explore registered Cardano DReps.'],walletCurrentDrep:['目前代表','Current DRep'],walletDrepBrowse:['瀏覽 DRep','Explore DReps'],walletDelegationLimit:['目前僅供查閱，尚未開放委託。','Read-only; delegation not yet available.'],walletDelegationNotChecked:['尚未核對個人委託','Delegation not checked'],walletDelegationConnect:['連接錢包後可確認目前委託。','Connect a wallet to check current delegation.'],walletDelegationVerified:['已核對委託','Delegation verified'],walletDelegationUnsupported:['此錢包地址類型目前無法核對個人委託。','Personal delegation checks are not available for this address type.'],walletStakeUnregistered:['尚未註冊質押憑證','Stake key not registered'],walletNotDelegated:['尚未委託','Not delegated'],walletDrepAbstain:['永遠棄權','Always abstain'],walletDrepNoConfidence:['不信任票','Always no confidence'],walletDirectorySearch:['搜尋','Search'],walletDirectoryPrev:['上一頁','Previous'],walletDirectoryNext:['下一頁','Next'],walletDirectoryPage:['第','Page'],walletDirectorySelected:['選擇目標 · 未委託','Selected · not delegated'],walletDirectoryCopy:['複製 ID','Copy ID'],walletDelegateUnavailable:['委託（尚未開放）','Delegate · not available'],walletDirectoryUnavailable:['查詢暫時無法完成，請重新搜尋或更新。','Could not verify directory data. Search or refresh again.'],walletDirectoryInvalid:['請輸入英數文字（最多 58 字元）。','Enter letters or digits, up to 58 characters.'],walletDirectoryEmpty:['沒有符合的已註冊項目。','No matching registered results.'],walletPoolSearchNote:['搜尋質押池代號或 Pool ID 前綴。這是已註冊池名錄，並非報酬保證。','Search ticker or pool ID prefix. Registration is not a reward guarantee.'],walletDrepSearchNote:['搜尋 DRep ID 前綴。名錄僅供查閱。','Search a DRep ID prefix. Directory is for reference only.'],walletPoolSearchPlaceholder:['Ticker 或 pool1…','Ticker or pool1…'],walletDrepSearchPlaceholder:['drep1…','drep1…'],walletSmartTitle:['Pay 智慧錢包','Pay Smart Wallet'],walletSmartUnavailable:['目前無法讀取，請稍後更新。','Unavailable. Refresh later.'],
@@ -97,16 +97,22 @@ const copy = {
   modeStakeTitle:['質押換會員','Stake membership'],modeStakeBody:['質押本金仍由你掌控，收益轉讓給商家。','Keep control of your principal and share staking rewards.'],
   modeYieldTitle:['收益換會員','Yield membership'],modeYieldBody:['規劃中，尚未開放。','In development, not available yet.'],
   modePayUnit:['每 30 天','Per 30 days'],modeStakeUnit:['質押本金','Stake principal'],modeYieldUnit:['即將推出','Coming later'],
-  customStakeHelp:['自訂各檔位質押本金及福利，可分別啟用。會員不設到期日。','Set each tier’s stake principal and perks. Membership has no expiry.'],
+  customStakeHelp:['新增方案並設定最低質押額，會員可自行提高本金。取消勾選即可停用，既有部位仍可退出。','Add plans and set minimum stakes. Members may stake more. Uncheck a plan to disable it. Existing positions can still exit.'],
   customPayHelp:['自訂各檔位每 30 天費用及福利，可分別啟用。每次付款需要簽名。','Set a price and perks for each 30-day membership. Each payment requires approval.'],
-  stakeAmountLabel:['質押本金','Stake principal'],payAmountLabel:['每期費用','Price per term'],
+  stakeAmountLabel:['最低質押本金','Minimum stake'],payAmountLabel:['每期費用','Price per term'],
   amountInvalid:['請輸入 2 至 1,000,000 tADA，最多六位小數。','Enter 2 to 1,000,000 tADA, with up to six decimal places.'],
   stakeRequote:['更新預覽','Update preview'],
   stakeMinimum:['質押金額 · 最低 ','Stake amount · Minimum '],
   stakeAmountHelp:['增加本金不會升級方案。','Extra principal does not upgrade your offer.'],
   'invalid-principal':['請輸入 2–1,000,000 tADA，最多 6 位小數。','Enter 2–1,000,000 tADA with up to 6 decimals.'],
   'below-minimum':['金額低於方案門檻。','Amount below the offer minimum.'],
-  stakeOrder:['已啟用的質押檔位金額須依 sPlus、sPro、sUltra 遞增。','Enabled stake prices must increase from sPlus to sPro to sUltra.'],
+  addPlan:['＋ 新增方案','+ Add plan'],
+  planName:['方案名稱','Plan name'],
+  planEnabled:['啟用方案','Enable plan'],
+  planDescription:['簡介（選填）','Description (optional)'],
+  planRequired:['請填寫方案名稱。','Enter a plan name.'],
+  planWallet:['此方案請使用支援 CIP-30 的外部錢包。','Use an external CIP-30 wallet for this plan.'],
+  planSize:['方案資料過長，請縮短名稱或簡介。','Plan details are too long. Shorten names or descriptions.'],
   perksRequired:['請填寫已啟用檔位的會員福利。','Describe the perks for each enabled tier.'],
   unlistMode:['下架此類方案','Unlist this product'],
   'price-changed':['商家已調整金額。請重新開啟方案確認。','The merchant changed the price. Reopen the offer to review it.'],
@@ -192,8 +198,8 @@ const copy = {
   revenueEstimateNote:['只估算目前仍持有且已核對生效的部位，本期非實際入帳。','Estimate for verified active positions still held; not a credited reward.'],
   merchantSettings:['商家錢包','Merchant wallet'],
   portalIntro:['商家只需選擇開放的檔位與各檔福利。','Choose which tiers to offer and describe their perks.'],
-  managePlans:['三檔會員設定','Membership tiers'],
-  planHelp:['固定測試門檻，無開始日、期數或到期日。公開後會顯示在 V2 目錄。','Fixed test amounts, with no start date, term count or expiry. Publishing adds the offer to the V2 directory.'],
+  managePlans:['會員方案設定','Membership plans'],
+  planHelp:['公開後會顯示於商家目錄。','Published plans appear in the directory.'],
   merchantName:['商家名稱','Merchant name'],
   backHome:['返回首頁','Back to home'],
   registerMerchant:['簽名完成商家註冊','Sign to register merchant'],
@@ -422,7 +428,7 @@ const nativeIdentity=()=>session.current?.id===nativePublicWalletId||session.cur
 const payEligible=position=>position.state==='eligible'&&Number(position.expiresAt)>Date.now();
 let payListings=[],payMemberships=[],payDirectoryState='checking',payMemberState='noWallet',payPositionRequest=0,lastPayDirectoryCheck=0,lastPayPositionCheck=0;
 const marketModeTabs=['pay','stake','yield'];
-let directoryRenderKey='',pendingChoice=null,selectedTier=getTier(link.searchParams.get('tier'))?.id??null;
+let directoryRenderKey='',pendingChoice=null,selectedTier=opaqueOffer(link.searchParams.get('tier'))?link.searchParams.get('tier'):getTier(link.searchParams.get('tier'))?.id??null;
 let freshJoin=null,freshReceipt=null,successNotice=null,waitDismissed=false,foregroundJobs=new Set();
 let islandPhase='',islandKind='',islandKey='',islandTimer=null,islandNoticeOwner=null,manualWaitOpen=false;
 let profileLoading=false;
@@ -587,7 +593,7 @@ function safeReceipt(tx){
   if(isAutoAction(tx.action)&&hash32.test(tx.vaultId??''))record.vaultId=tx.vaultId;
   const recovery=validRecovery(tx.recoveryReceipt);if(recovery)record.recoveryReceipt=recovery;
   if(merchantId.test(tx.shop??''))record.shop=tx.shop;
-  if(getTier(tx.tier))record.tier=tx.tier;
+  if(getTier(tx.tier)||opaqueOffer(tx.tier))record.tier=tx.tier;
   if(tx.action==='pay'&&/^\d+$/.test(tx.lovelace??''))record.lovelace=tx.lovelace;
   if(Number.isSafeInteger(tx.outputIndex)&&tx.outputIndex>=0)record.outputIndex=tx.outputIndex;
   if(Number.isSafeInteger(tx.expiresAtSlot)&&tx.expiresAtSlot>=0)record.expiresAtSlot=tx.expiresAtSlot;
@@ -764,7 +770,12 @@ function render() {
     const nativePreview=quote.nativeStpPreview===true,estimate=nativePreview&&nativeEstimateReady(quote)?quote.estimate:null,automatic=isAutoAction(quote.action),opening=quote.action==='autopay-open';
     $('review-heading').textContent=t(nativePreview?(quote.action==='join'?'nativeStpJoinPreview':'nativeStpExitPreview'):automatic?(opening?'payAutoReview':'payAutoCancelReview'):quote.action==='pay'?'payJoinHeading':quote.action==='join'?'joinHeading':quote.action==='exit'?'exitHeading':'stakeHeading');
     const shopName=(quote.action==='pay'||automatic?payListings:listings).find(x=>x.id===quote.shop)?.name||membershipGroups.find(x=>x.shop===quote.shop)?.merchantName||profile?.name;
-    const context=[shopName,quote.tier].filter(Boolean).join(' · ');
+    const plan=quote.action==='join'||quote.action==='exit'
+      ? listings.find(x=>x.id===quote.shop)?.offers.find(o=>o.id===quote.tier)?.name
+        ??membershipGroups.find(x=>x.shop===quote.shop)?.positions.find(p=>p.tier===quote.tier)?.offerName
+        ??(opaqueOffer(quote.tier)?null:quote.tier)
+      :quote.tier;
+    const context=[shopName,plan].filter(Boolean).join(' · ');
     $('review-context-row').hidden=!context;
     $('review-context').textContent=context;
     const reviewAmount=nativePreview?(estimate?.principalLovelace??quote.principalLovelace):automatic?(opening?quote.depositLovelace:quote.refundLovelace):quote.action==='pay'?quote.lovelace:quote.principalLovelace;
@@ -1017,7 +1028,7 @@ function setView(next,{push=true}={}){
 function stakeListing(m){
   if(!merchantId.test(m?.merchantId)||!Array.isArray(m.offers))throw Error('merchant');
   return {id:m.merchantId,name:m.name,activationFee:m.activationFeeEnabled,
-    offers:m.offers.map(o=>({id:o.offerId,lovelace:o.minimumLovelace,perks:o.perks,enabled:true}))};
+    offers:m.offers.map(o=>({id:o.offerId,name:o.name,lovelace:o.minimumLovelace,perks:o.perks,enabled:true}))};
 }
 async function syncPublicProfile(active){
   if(typedFallback)return;
@@ -1055,6 +1066,8 @@ function renderMerchantMode(locked){
   control.setAttribute('aria-label',language?'Subscription mode':'訂閱方式');
   for(const b of control.querySelectorAll('[data-merchant-mode]'))b.setAttribute('aria-pressed',String(b.dataset.merchantMode===merchantMode));
   $('plan-mode-help').textContent=t(pay?'customPayHelp':'customStakeHelp');
+  $('add-plan').hidden=pay;
+  $('add-plan').disabled=!profile||locked||profileLoading;
   $('tier-fields').hidden=pay;$('pay-tier-fields').hidden=!pay;
   $('activation-fee').closest('label').hidden=pay;
   if(pay)$('activation-help').hidden=true;
@@ -1098,8 +1111,9 @@ function renderCatalogue() {
     row.ontoggle=()=>{if(row.open)openShops.add(marketMode+':'+entry.id);else openShops.delete(marketMode+':'+entry.id)};
     const grid=make('div');grid.className='directory-plan-grid';
     for (const perk of entry.offers) {
-      const tier=getTier(perk.id),amountValue=offerAmount(perk,marketMode);
+      const tier=!pay&&opaqueOffer(perk.id)?perk:getTier(perk.id),amountValue=offerAmount(perk,marketMode);
       if (!tier||!amountValue) continue;
+      const title=pay?tier.id:perk.name||tier.id;
       const card=button(null,()=>choose(entry.id,tier.id,pay?'pay':'stake'));
       card.className='directory-plan-tile';
       const auto=pay?autopayPositions.find(g=>g.shop===entry.id&&autoLive(g)):null;
@@ -1108,11 +1122,11 @@ function renderCatalogue() {
       card.dataset.selected=String(Boolean(current)||entry.id===shop&&tier.id===selectedTier);
       card.dataset.subscribed=String(Boolean(current));
       card.dataset.unavailable=String(Boolean(!pay&&membership&&!current));
-      card.setAttribute('aria-label',entry.name+' · '+tier.id+' · '+tAda(amountValue)+' · '+t(pay&&current?'payRenew':!pay&&membership?'already-subscribed':'join'));
+      card.setAttribute('aria-label',entry.name+' · '+title+' · '+tAda(amountValue)+' · '+t(pay&&current?'payRenew':!pay&&membership?'already-subscribed':'join'));
       const amount=make('span',tAda(amountValue));amount.className='directory-plan-amount';
       if(pay){const period=make('small',autopayConfig?' · '+payPeriodLabel(autopayConfig.periodMs):language?' / 30 days':' / 30 天');period.className='plan-period';amount.append(period);}
       const perks=make('span',perk.perks);perks.className='directory-plan-meta';
-      const heading=make('span',tier.id);heading.className='tier-card-title';
+      const heading=make('span',title);heading.className='tier-card-title';
       const arrow=make('span','↗');arrow.className='tier-card-arrow';arrow.setAttribute('aria-hidden','true');
       card.append(heading,amount,perks,arrow);
       if(current){const status=make('span',t(pay?(auto?autopayLabel(auto):autopayConfig?'payActive':'payRenew'):'subscribed'));status.className='tier-card-subscribed';card.append(status);}
@@ -1167,7 +1181,7 @@ function renderSubscriptionOverview(){
     const row=make('div');row.className='subscription-event';
     const mark=make('span',p.reason==='eligible'?'✓':'·');mark.className='event-mark';mark.setAttribute('aria-hidden','true');
     const details=make('div');details.className='event-copy';
-    details.append(make('h4',group.merchantName+' · '+p.tier),
+    details.append(make('h4',group.merchantName+' · '+(p.offerName??(opaqueOffer(p.tier)?tAda(p.lovelace):p.tier))),
       make('p',t(p.reason==='eligible'?'eventVerified':p.reason==='notAvailable'?'eventInactive':p.reason==='pendingConfirmation'?'eventUnconfirmed':'eventWaiting')));
     row.append(mark,details,make('span',tAda(p.lovelace)));rows.push(row);
     if(p.rewardActive&&Number.isSafeInteger(p.rewardWindow?.endMs)&&p.rewardWindow.endMs>0){
@@ -1176,7 +1190,7 @@ function renderSubscriptionOverview(){
       const month=make('span',date.toLocaleDateString(language?'en-US':'zh-TW',{month:'short'}));
       const day=make('strong',String(date.getDate()));
       const calendar=make('span');calendar.className='event-calendar';calendar.append(month,day);
-      const description=make('div');description.className='event-copy';description.append(make('h4',t('eventWindow')),make('p',group.merchantName+' · '+p.tier));
+      const description=make('div');description.className='event-copy';description.append(make('h4',t('eventWindow')),make('p',group.merchantName+' · '+(p.offerName??(opaqueOffer(p.tier)?tAda(p.lovelace):p.tier))));
       future.append(calendar,description,make('span',t('eventEstimate')));rows.push(future);
     }
   }
@@ -1213,7 +1227,7 @@ function renderPosition() {
   renderSubscriptionOverview();
   $('positions').replaceChildren(...membershipGroups.flatMap(group=>group.positions.map(p=>{
     const row=make('div');row.className='evergreen-offer';
-    const label=make('p',group.merchantName+' · '+p.tier);
+    const label=make('p',group.merchantName+' · '+(p.offerName??(opaqueOffer(p.tier)?tAda(p.lovelace):p.tier)));
     const amount=make('p',tAda(p.lovelace));amount.className='position-amount';
     const status=make('p',t('statusLabel')+': '+t(p.reason==='eligible'&&!p.rewardActive?'activeWaitingReward':p.reason??(p.confirmed?'pending':'pendingConfirmation')));status.className='position-status';
     const actions=make('div');actions.className='position-actions';
@@ -1331,8 +1345,8 @@ function renderRevenue(){
   $('revenue-apr').textContent=Number.isFinite(d.currentPoolRate?.annualRate)?(d.currentPoolRate.annualRate*100).toFixed(2)+'%':'—';
   const total=Number(d.principalLovelace);
   let x=0;for(const key of ['active','pending','unknown']){const share=total?100*Number(d[key+'Lovelace'])/total:0;const segment=$('revenue-bar-'+key);segment.setAttribute('x',String(x));segment.setAttribute('width',String(share));x+=share;}
-  $('revenue-tiers').replaceChildren(...d.tiers.map(item=>{
-    const row=make('div');row.append(make('span',item.id),make('strong',String(item.members)));return row;
+  $('revenue-tiers').replaceChildren(...d.tiers.filter(item=>item.members||profile?.offers.some(o=>o.id===item.id)).map(item=>{
+    const row=make('div');row.append(make('span',profile?.offers.find(o=>o.id===item.id)?.name??item.id),make('strong',String(item.members)));return row;
   }));
   updateRevenueCounter();
 }
@@ -1353,6 +1367,39 @@ async function readRevenue(){
     if(token===generation){revenueError=e?.code==='merchant-unregistered'?'revenueEmpty':'updateFailed';if(revenueError==='revenueEmpty')revenueData=null;}
   }finally{if(token===generation){revenueLoading=false;renderRevenue();}}
 }
+function addPlanField(offer,pay=false){
+  const tier=offer??{id:newStakeOfferId()},prefix=pay?'pay-':'';
+
+  const field=make('div');field.className='evergreen-tier';
+  const label=make('label'),check=make('input');
+  check.type='checkbox';check.id=prefix+'enable-'+tier.id;
+  field.dataset.offerId=tier.id;
+  check.checked=!pay&&offer?.enabled!==false;
+  const tierName=make('span',pay?tier.id:t('planEnabled'));
+  if(!pay)tierName.dataset.text='planEnabled';tierName.className='tier-name';
+  label.append(check,tierName);
+  const amountLabel=make('label');amountLabel.htmlFor=prefix+'amount-'+tier.id;
+  amountLabel.dataset.amountCopy=pay?'payAmountLabel':'stakeAmountLabel';
+  const amountWrap=make('div');amountWrap.className='tier-input-wrap';
+  const amount=make('input');amount.type='text';amount.inputMode='decimal';amount.autocomplete='off';amount.id=amountLabel.htmlFor;
+  amount.maxLength=19;amount.placeholder=pay?'0.00':'2';amount.value=pay||!offer?'':amountInput(offerAmount(offer,'stake'));
+  amountWrap.append(amount,make('span','tADA'));
+  const desc=make('label');desc.htmlFor=prefix+'perks-'+tier.id;if(pay)desc.dataset.tierCopy='';
+  else {desc.dataset.text='planDescription';desc.textContent=t('planDescription');amountLabel.textContent=t('stakeAmountLabel');}
+  const textarea=make('textarea');textarea.id=desc.htmlFor;textarea.maxLength=120;textarea.rows=2;
+  field.append(label);
+  if(!pay){
+    const name=make('input'),caption=make('label',t('planName'));
+    name.id='name-'+tier.id;name.maxLength=64;name.value=offer?.name??'';
+    name.autocomplete='off';caption.htmlFor=name.id;caption.dataset.text='planName';
+    field.append(caption,name);
+    textarea.maxLength=200;textarea.value=offer?.perks??'';
+  }
+  field.append(amountLabel,amountWrap,desc,textarea);
+  $(pay?'pay-tier-fields':'tier-fields').append(field);
+  return field;
+
+}
 function profileStorageKey(){const id=walletIdentity(session.current?.address);return id?'dyad-evergreen:merchant:'+id.payment+':'+id.stake:null;}
 function applyProfile(value,persist=false) {
   profile=value;
@@ -1361,12 +1408,8 @@ function applyProfile(value,persist=false) {
   if(persist){try{const key=profileStorageKey();if(key){if(value)localStorage.setItem(key,JSON.stringify(value));else localStorage.removeItem(key);}}catch{}}
 
   if($('activation-fee'))$('activation-fee').checked=profile?.activationFee===true;
-  for (const tier of tiers) {
-    const offer=profile?.offers.find(x=>x.id===tier.id);
-    $('enable-'+tier.id).checked=Boolean(offer&&offer.enabled!==false);
-    $('perks-'+tier.id).value=offer?.perks??'';
-    $('amount-'+tier.id).value=amountInput(offer?offerAmount(offer,'stake'):tier.lovelace);
-  }
+  $('tier-fields').replaceChildren();
+  for(const offer of profile?.offers.length?profile.offers:[null])addPlanField(offer);
 }
 function applyPayProfile(value){
   for(const tier of tiers){
@@ -1857,6 +1900,7 @@ async function proveMerchant(active,operation,params){
   let result;
   try{result=await merchantOperation(wallet,input,location.origin);}
   catch(error){
+    if(error.code==='perks-too-long'){feedback='planSize';return;}
     if(error.code==='changed'&&await recheck(active)){
       applyProfile({...profile,revision:null},true);feedback='reloadMerchant';return;
     }
@@ -2097,7 +2141,10 @@ async function runNativeStp(selection){
  if(receipt?.kind==='stake-to-perk'&&receiptState==='awaiting')void checkReceipt();
 }
 async function prepare(input) {
-  if(nativeIdentity()&&['join','exit'].includes(input.action))return prepareNativeStpPreview(input);
+  if(nativeIdentity()&&['join','exit'].includes(input.action)){
+    if(opaqueOffer(input.tier)){feedback='planWallet';render();return;}
+    return prepareNativeStpPreview(input);
+  }
   if(!requireTransactionWallet())return;
   if (receiptState==='awaiting'||busy) return;
   if(input.action==='pay'||input.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true)){
@@ -2361,24 +2408,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoUpdate
     closePayMethod();void prepare(input);
   };
   setInterval(updateRevenueCounter,1000);
-  for(const mode of ['stake','pay'])for(const tier of tiers){
-    const pay=mode==='pay',prefix=pay?'pay-':'';
-    const field=make('div');field.className='evergreen-tier';
-    const label=make('label'),check=make('input');
-    check.type='checkbox';check.id=prefix+'enable-'+tier.id;
-    const tierName=make('span',tier.id);tierName.className='tier-name';
-    label.append(check,tierName);
-    const amountLabel=make('label');amountLabel.htmlFor=prefix+'amount-'+tier.id;
-    amountLabel.dataset.amountCopy=pay?'payAmountLabel':'stakeAmountLabel';
-    const amountWrap=make('div');amountWrap.className='tier-input-wrap';
-    const amount=make('input');amount.type='text';amount.inputMode='decimal';amount.autocomplete='off';amount.id=amountLabel.htmlFor;
-    amount.maxLength=19;amount.placeholder=pay?'0.00':amountInput(tier.lovelace);amount.value=pay?'':amountInput(tier.lovelace);
-    amountWrap.append(amount,make('span','tADA'));
-    const desc=make('label');desc.htmlFor=prefix+'perks-'+tier.id;desc.dataset.tierCopy='';
-    const textarea=make('textarea');textarea.id=desc.htmlFor;textarea.maxLength=120;textarea.rows=2;
-    field.append(label,amountLabel,amountWrap,desc,textarea);
-    $(pay?'pay-tier-fields':'tier-fields').append(field);
-  }
+  for(const tier of tiers)addPlanField(tier,true);
+  addPlanField(null);
+  $('add-plan').onclick=()=>addPlanField(null).querySelector('input:not([type=checkbox])').focus();
   for(const b of $('merchant-mode-switch').querySelectorAll('[data-merchant-mode]'))b.onclick=()=>{
     merchantMode=b.dataset.merchantMode;render();
   };
@@ -2386,16 +2418,19 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoUpdate
     event.preventDefault();
     const pay=merchantMode==='pay',prefix=pay?'pay-':'';
     const offers=[];
-    for(const tier of tiers){
+    const rows=pay?tiers:Array.from($('tier-fields').children,el=>({id:el.dataset.offerId}));
+    for(const tier of rows){
       const enabled=$(prefix+'enable-'+tier.id).checked;
       const input=$(prefix+'amount-'+tier.id),value=amountToLovelace(input.value);
       const perks=$(prefix+'perks-'+tier.id).value.trim();
-      if(!enabled&&!perks)continue;
+      const name=pay?'':$('name-'+tier.id).value.normalize('NFC').trim();
+      if(!enabled&&(pay?!perks:!profile?.offers.some(o=>o.id===tier.id)))continue;
+      if(!pay&&!name&&opaqueOffer(tier.id)){feedback='planRequired';render();$('name-'+tier.id).focus();return;}
       if(!value){feedback='amountInvalid';render();input.focus();return;}
-      if(enabled&&!perks){feedback='perksRequired';render();$(prefix+'perks-'+tier.id).focus();return;}
-      offers.push({id:tier.id,perks,lovelace:value,enabled});
+      if(pay&&enabled&&!perks){feedback='perksRequired';render();$(prefix+'perks-'+tier.id).focus();return;}
+      offers.push({id:tier.id,...(name?{name}:{}),perks,lovelace:value,enabled});
     }
-    if(!pay&&offers.filter(o=>o.enabled).some((o,i,arr)=>i>0&&BigInt(o.lovelace)<=BigInt(arr[i-1].lovelace))){feedback='stakeOrder';render();return;}
+
     if(!profile){feedback='merchant-unregistered';render();return;}
     void prove('publish',{name:profile.name,[pay?'payOffers':'offers']:offers,...(pay?{}:{activationFee:$('activation-fee').checked})},merchantMode);
   };

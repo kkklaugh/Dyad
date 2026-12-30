@@ -4,7 +4,7 @@ import {hybridAddress,stakeAddress} from '../src/subscription.ts';
 import {assembleWalletWitness,createKoiosPreprodReads,decodeWallet,verifiedJoinInputs} from '../worker-beta/unsigned-preprod.ts';
 import {buildPay} from '../worker-beta/pay-preprod.ts';
 import {buildEvergreenExit,buildEvergreenJoin} from '../worker-beta/evergreen-preprod.ts';
-import {decimal,getTier,hash28,hash32,index,isSelf,network,version,walletIdentity,historicalPoolRate,activationQuote,tiers,evaluateEligibility,stakeMarkerAmount,validTierLovelace} from './evergreen-policy.mjs';
+import {decimal,getTier,hash28,hash32,index,isSelf,network,version,walletIdentity,historicalPoolRate,activationQuote,tiers,evaluateEligibility,customerStakeAmount,opaqueOffer,validTierLovelace} from './evergreen-policy.mjs';
 import {evergreenStartBlock,evergreenVolumeFromTransactions} from './evergreen-volume-core.mjs';
 
 const base = 'https://preprod.koios.rest/api/v1/';
@@ -121,7 +121,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   // Exit still needs to recognize historical outputs excluded from membership.
   function parseOwnedOutput(tx,outputIndex,member,expected) {
     const mark = tx?.metadata?.['674']?.msg;
-    const lovelace = stakeMarkerAmount(mark,true);
+    const lovelace = customerStakeAmount(mark);
     if (!lovelace || !hash28.test(mark[2]) || !hash28.test(mark[3]) || tx.valid_contract===false ||
         tx.collateral_inputs?.length || tx.plutus_contracts?.length) return null;
     const owner = {payment:mark[2],stake:mark[3]};
@@ -144,7 +144,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
         instantVerified=true;activationLovelace=paid;
       }
     }
-    return {txHash:tx.tx_hash,outputIndex,tier:mark[4],lovelace,epoch:tx.epoch_no,owner,block:tx.block_height,createdAt:tx.tx_timestamp,legacy,custom,memberSelected,instantVerified,activationLovelace};
+    return {txHash:tx.tx_hash,outputIndex,tier:mark[4],minimumLovelace:memberSelected?mark[10]:undefined,lovelace,epoch:tx.epoch_no,owner,block:tx.block_height,createdAt:tx.tx_timestamp,legacy,custom,memberSelected,instantVerified,activationLovelace};
   }
   // Query several hybrid addresses at once; no full-catalog N+1 indexer polling.
   async function positionsMany(owners,member) {
@@ -379,7 +379,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       unknown+=active;active=0n;
     }
     return {epoch:head.epoch,observedAt:clock(),memberCount:members.size,positionCount:positions.length,joinCount:joins,
-      tiers:tiers.map(t=>({id:t.id,members:[...members.values()].filter(id=>id===t.id).length})),
+      tiers:[...new Set([...tiers.map(t=>t.id),...members.values()])].map(id=>({id,members:[...members.values()].filter(t=>t===id).length})),
       principalLovelace:String(total),activeLovelace:String(active),pendingLovelace:String(pending),unknownLovelace:String(unknown),
       activationLovelace:String(activation),accountRewardsLovelace:account.rewards,accountWithdrawnLovelace:account.withdrawals,
       accountAvailableLovelace:account.rewards_available,currentPoolRate,activePoolRate,
@@ -437,7 +437,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       }
       const after=await tip();
       if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
-      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,memberSelected:p.memberSelected,lovelace:p.lovelace,creationEpoch:p.epoch,
+      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,minimumLovelace:p.minimumLovelace,memberSelected:p.memberSelected,lovelace:p.lovelace,creationEpoch:p.epoch,
         confirmedBlock:p.block,observedTipBlock:before.height,currentEpoch:before.epoch,confirmations,live,
         poolId:currentPool,snapshotEpoch,snapshotPoolId,rewardStatus};
     },
@@ -535,9 +535,11 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
           epochStart:epoch.start_time,epochEnd:epoch.end_time,coinsPerUtxoSize:Number(params.coinsPerUtxoSize)});
         if(!fee)throw Object.assign(Error('activation'),{code:'activation-unavailable'});
       }
-      const memberSelected=tier.minimumLovelace!==undefined&&tier.minimumLovelace!==tier.lovelace;
+      const flexible=opaqueOffer(tier.id)||tier.bindOffer===true;
+      if(flexible&&nativeProduct===true)throw Error('unsupported native offer');
+      const memberSelected=flexible||tier.minimumLovelace!==undefined&&tier.minimumLovelace!==tier.lovelace;
       const custom=tier.lovelace!==getTier(tier.id)?.lovelace;
-      const mark=[...marker(owner,tier.id),memberSelected?'instant-v3':custom?'instant-v2':'instant-v1',String(head.epoch),String(now+300),fee.activationLovelace,
+      const mark=[...marker(owner,tier.id),flexible?'instant-v4':memberSelected?'instant-v3':custom?'instant-v2':'instant-v1',String(head.epoch),String(now+300),fee.activationLovelace,
         ...(memberSelected?[tier.lovelace,tier.minimumLovelace]:custom?[tier.lovelace]:[])];
       const signature=authenticate(mark,member);
       const checkedTip=async()=>{const current=await (nativeProduct===true?tip:stakeTip)();if(activationFee&&(current.epoch!==head.epoch||epochEnd-Math.floor(clock()/1000)<(nativeProduct===true?250:130)))

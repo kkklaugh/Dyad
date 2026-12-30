@@ -229,6 +229,36 @@ for(const production of [true,false]){
   head.abs_slot=e.expiresAtSlot+120;
   await assert.rejects(assemble(e),{code:'preview-expired'});
   assert.equal((await subscriptionReceipt({...e,txHash:'f'.repeat(64)},host)).status,'expired');
+  const id='ab'.repeat(16);
+  const dynamic={id,name:'Studio',perks:'',lovelace:'10000000'};
+  state.shops[1].public=true;
+  state.shops[1].offers=[dynamic,{...dynamic,id:'cd'.repeat(16),name:'Other',lovelace:'12000000'}];
+  const custom=principalLovelace=>quoteSubscription(wallet(live),{action:'join',merchantId:B.id,offerId:id,
+    lovelace:dynamic.lovelace,principalLovelace},host);
+  const minimum=await custom();
+  assert.equal(minimum.principalLovelace,dynamic.lovelace);
+  const flex=await custom('12345678');
+  assert.equal(decode(flex).toCore().auxiliaryData.blob.get(674n).get('msg')[5],'instant-v4');
+  refused(altered(flex,m=>{m[10]='9000000'}));
+  refused(altered(flex,m=>{m[4]='cd'.repeat(16)}));
+  await simulate(flex);
+  head.block_no++;
+  const positionV4=async()=> (await (await send('/api/protocol/v1/positions/'+flex.txHash+'/0')).json()).position;
+  const liveShop=state.shops[1];
+  liveShop.offers[0].name='Renamed';
+  assert.equal((await positionV4()).currentOfferId,id);
+  const observed=await chain.observe(walletIdentity(B.address),walletIdentity(base));
+  assert.equal(evaluateAccess({...observed,offers:liveShop.offers}).tier,id);
+  liveShop.offers[0].lovelace='13000000';
+  assert.equal((await positionV4()).currentOfferId,null);
+  liveShop.offers[0].enabled=false;
+  assert.equal(evaluateAccess({...observed,offers:liveShop.offers}).tier,null);
+  assert.equal((await positionV4()).declaredMinimumLovelace,'10000000');
+  const refund=await exit(B.id,flex.position);
+  assert.deepEqual(refund.position,flex.position);
+  assert.equal(refund.principalLovelace,'12345678');
+  await simulate(refund);
+  assert.equal((await positionV4()).status,'spent');
   if(production){
     process.env.DYAD_AUTOPAY_RELEASE_MODE='freeze';
     delete process.env.DYAD_AUTOPAY_ENABLED;

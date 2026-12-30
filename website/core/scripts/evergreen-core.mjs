@@ -29,11 +29,11 @@ const merchantMessage=({origin,caller,nonce,expires,request})=>Buffer.from(JSON.
 const contentHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function merchantProfile(shop,includePay=false){
   if(!shop)return null;
-  const offers=shop.offers.map(o=>({id:o.id,lovelace:stakeLovelace(o),perks:o.perks,enabled:o.enabled!==false}));
+  const offers=shop.offers.map(o=>({id:o.id,...(o.name?{name:o.name}:{}),lovelace:stakeLovelace(o),perks:o.perks,enabled:o.enabled!==false}));
   const activationFee=shop.activationFee===true;
   // The public commitment excludes credentials, disabled tiers and private Pay configuration.
   const metadataHash=contentHash(['dyad-stp-v1',network,shop.id,shop.name,activationFee,
-    offers.filter(o=>o.enabled).map(o=>[o.id,o.lovelace,o.perks])]);
+    offers.filter(o=>o.enabled).map(o=>[o.id,o.lovelace,o.perks,...(o.name?[o.name]:[])])]);
   return {merchantId:shop.id,name:shop.name,public:shop.public,revision:contentHash(shop),
     registrySource:'dyad-catalog',onChainRegistry:false,activationFee,offers,metadataHash,
     ...(includePay?{payOffers:(shop.payOffers??[]).map(({id,lovelace,perks,enabled})=>({id,lovelace,perks,enabled:enabled!==false}))}:{})};
@@ -206,7 +206,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
         Number.isSafeInteger(epoch)&&Number.isSafeInteger(p.epoch)&&epoch<p.epoch+2?'pendingSnapshot':'pendingEvidence';
       // Reward attribution is distinct from whether a merchant still offers this tier.
       const activeReward=evaluateEligibility({...evidence,offers:[{id:tier,lovelace}],positions:[p]}).state==='eligible';
-      return {txHash,outputIndex,tier,lovelace,confirmed,reason,activationLovelace:p.activationLovelace??null,rewardActive:activeReward,rewardWindow:activeReward?evidence.rewardWindow??null:null,rewardRate:(activeReward?evidence.activePoolRate:evidence.currentPoolRate)??null};
+      return {txHash,outputIndex,tier,offerName:shop.offers.find(o=>o.id===tier)?.name,lovelace,confirmed,reason,activationLovelace:p.activationLovelace??null,rewardActive:activeReward,rewardWindow:activeReward?evidence.rewardWindow??null:null,rewardRate:(activeReward?evidence.activePoolRate:evidence.currentPoolRate)??null};
     }), observedAtEpoch:evidence.activeEpoch ?? null};
   }
   function readPaySession(input,origin) {
@@ -448,7 +448,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
       try{
         const {state}=await read();
         if(productTermsGuard&&!await productTermsGuard())return reject('native-terms-disabled',403);
-        return reply({network:'preprod',listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:publicShop(s).offers,payOffers:publicShop(s).payOffers}))});
+        return reply({network:'preprod',listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:publicShop(s).offers.filter(o=>getTier(o.id)),payOffers:publicShop(s).payOffers}))});
       }catch{return reject('directory-unavailable',503);}
     }
     if (req.method === 'GET' && action === 'directory') {
@@ -485,8 +485,8 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
           if(configure||publish&&input.offers!==undefined){
             const offers=normalizeOffers(input.offers);
             if(!offers?.length||!offers.some(o=>o.enabled!==false)||input.offers.some(o=>
-              typeof o.lovelace!=='string'||o.perks!==o.perks.normalize('NFC').trim()||
-              Object.keys(o).some(k=>!['id','perks','lovelace','enabled'].includes(k))))return reject('bad-request');
+              typeof o.lovelace!=='string'||o.perks!==undefined&&o.perks!==o.perks.normalize('NFC').trim()||
+              Object.keys(o).some(k=>!['id','name','perks','lovelace','enabled'].includes(k))))return reject('bad-request');
           }
           const claim={origin:url.origin,caller:req.headers.get('origin'),nonce:randomBytes(16).toString('base64url'),
             expires:clock()+challengeTTL,request:input};
@@ -503,6 +503,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
         const payOffers = publish && input.payOffers!==undefined ? normalizeOffers(input.payOffers,{pay:true}) : undefined;
         const shop = access ? input.shop : undefined;
         const activationFee=publish ? input.activationFee : undefined;
+        if (offers?.some(o=>o.name))return reject('bad-request');
         if ((operation==='register' && !name) || offers===null || payOffers===null ||
             (publish && (!name || offers===undefined && payOffers===undefined)) ||
             (activationFee!==undefined && typeof activationFee!=='boolean') || (access && !merchantId.test(shop)))
@@ -610,6 +611,8 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
           if (!merchant && claim.operation==='publish' && claim.name!==current.name) return {error:'merchant-name-locked'};
           if (!current && claim.operation==='unlist') return {error:'not-found'};
           const nextOffers=claim.offers??current?.offers??[];
+          // Legacy signed text does not cover a Stake display name.
+          if(!merchant&&claim.offers&&current?.offers.some(o=>o.name))return {error:'changed'};
           let record;
           if(claim.operation==='register'){
             record={id,address:claim.address,name:claim.name,offers:[],hadStake:false,public:false};
@@ -640,7 +643,9 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
         if(!shop)return reject('not-found',404);
         const result=await position(shop,claim.address);
         if(result.error)return reject(result.error,409);
-        const tier=result.state==='eligible'&&tiers.findIndex(t=>t.id===result.tier)>=tiers.findIndex(t=>t.id===claim.tier)?claim.tier:null;
+        const legacy=getTier(result.tier)&&getTier(claim.tier)&&
+          tiers.findIndex(t=>t.id===result.tier)>=tiers.findIndex(t=>t.id===claim.tier);
+        const tier=result.state==='eligible'&&(result.tier===claim.tier||legacy)?claim.tier:null;
         return reply({state:tier?'eligible':result.state==='pending'?'pending':'inactive',tier});
       }
       if(action==='public-profile'){
@@ -775,7 +780,12 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
         if(pending&&pending.until>(await chain.tip()).slot)return reject('join-pending',409);
         if(await chain.hasPosition(owner,member))return reject('already-subscribed',409);
         activationFee=shop.activationFee===true;
-        preview = await chain.join(wallet,owner,{...getTier(input.tier),minimumLovelace,lovelace:requestedStake},activationFee);
+        // Legacy threshold matching is ambiguous for named or reordered plans.
+        const bindOffer=!!offer.name||tiers.slice(tiers.findIndex(t=>t.id===offer.id)+1).some(t=>{
+          const higher=stakeOffer(shop.offers,t.id);
+          return higher&&BigInt(stakeLovelace(higher))<=BigInt(minimumLovelace);
+        });
+        preview = await chain.join(wallet,owner,{id:input.tier,bindOffer,minimumLovelace,lovelace:requestedStake},activationFee);
       }
       const {previewRecord,...summary} = preview;
       const source=input.action==='join'?summary:input;

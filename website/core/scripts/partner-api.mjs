@@ -1,5 +1,5 @@
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {evaluateAccess, evaluateEligibility, getTier, hash32, merchantId, network, walletIdentity, isSelf} from './evergreen-policy.mjs';
+import {evaluateAccess, evaluateEligibility, getTier, opaqueOffer, hash32, merchantId, network, walletIdentity, isSelf} from './evergreen-policy.mjs';
 
 export const partnerPath = /^\/api\/partner\/v1\/(challenge|verify|check)$/;
 const partnerId = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -105,7 +105,7 @@ export function createPartnerApi({config=[],secret,read,consume,verifyProof,chai
     const qualifying=matching.positions.filter(pos=>evaluateAccess({offers:shop.offers,...matching,positions:[pos],freeLegacy}).tier===value.tier);
     // V2 recognizes a single exact position; do not double count multiple or spent outputs.
     const pos=qualifying.sort((a,b)=>BigInt(a.lovelace)>BigInt(b.lovelace)?-1:BigInt(a.lovelace)<BigInt(b.lovelace)?1:0)[0];
-    if(!pos||!getTier(value.tier))throw Error('position');
+    if(!pos||!getTier(value.tier)&&!opaqueOffer(value.tier))throw Error('position');
     const snapshotEpoch=evaluateEligibility({offers:shop.offers,...matching,positions:[pos]}).state==='eligible'?matching.activeEpoch:null;
     const activationPaid=pos.activationLovelace??null;
     const accessBasis=snapshotEpoch!==null?'snapshot':(activationPaid!==null&&BigInt(activationPaid)>0n?'activation-paid':'instant-waived');

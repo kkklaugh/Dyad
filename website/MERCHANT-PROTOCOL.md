@@ -25,16 +25,13 @@ the [public read API](PROTOCOL-READ-API.md). Membership checks remain separate.
 ## Minimal site integration
 
 ```js
-import {merchantOperation} from './merchant.protocol.mjs';
+import {merchantOperation,newStakeOfferId} from './merchant.protocol.mjs';
 
 const wallet = await window.cardano[walletId].enable(); // walletId selected in your UI
 const act = request => merchantOperation(wallet, request);
 const ref = p => ({merchantId:p.merchantId, revision:p.revision});
-const offers = [
-  {id:'sPlus', lovelace:'10000000', perks:'Monthly newsletter'},
-  {id:'sPro', lovelace:'25000000', perks:'Studio events'},
-  {id:'sUltra', lovelace:'80000000', perks:'Workshop access'}
-];
+// Flexible Stake candidate. Create an ID only when adding a new row.
+const offers = [{id:newStakeOfferId(), name:'Studio access', lovelace:'10000000'}];
 
 // Run separately on the corresponding button clicks. The registered name is locked.
 let p = await act({operation:'register', name:'Sample Studio'});
@@ -45,17 +42,22 @@ p = await act({operation:'publish', ...ref(p)});
 const url = 'https://stake-to-perk-preprod.vercel.app/api/protocol/v1/merchants/' + p.merchantId;
 const published = await (await fetch(url, {credentials:'omit'})).json();
 
-offers[1].lovelace = '30000000';
+offers[0].name = 'Studio membership';
+offers[0].lovelace = '30000000';
 p = await act({operation:'configure', ...ref(p), offers}); // immediately live
 p = await act({operation:'unlist', ...ref(p)}); // keeps ID, name and tiers
 ```
 
 `configure` replaces the entire Stake tier list and preserves visibility.
-Send 1–3 distinct IDs from the example. At least one must be enabled.
-`enabled` defaults to true. Enabled amounts increase in tier order.
+Keep at least one enabled row or use Stake unlist to disable all.
+On resume, edit the profile list. Retain each ID across edits and send
+`enabled:false` for a disabled row. New IDs are 32 lowercase hex characters.
+Legacy sPlus/sPro/sUltra rows may keep their IDs and omit names.
+Names for new offers require 1–64 trimmed NFC code points. Optional `perks`
+defaults to empty (up to 200 code points). Render both as text.
 Use decimal Lovelace strings from `"2000000"` through `"1000000000000"`,
-without leading zeros. Perks must be trimmed NFC text, up to 200 code points,
-nonempty when enabled. Render as text. Names follow the existing catalog
+without leading zeros. Equal minima and any order are valid. The signed
+message and request byte limits below bound the list. Merchant names follow existing
 rules (NFC, trimmed, single spaces, up to 40 characters, no rename).
 Configuration and publication recheck current delegation. Publication requires
 an enabled Stake tier. Neither operation changes Pay terms.
@@ -134,7 +136,7 @@ read the signed profile before retrying. Never auto-sign retries.
 
 | HTTP | Handling |
 | --- | --- |
-| 400 | Correct fields, tier order or size (20,000 request bytes, 3,000 signed bytes). |
+| 400 | Correct fields, duplicate IDs or size (20,000 request bytes, 3,000 signed bytes). |
 | 403 | Check wallet, origin and expiry. Request a fresh challenge. |
 | 409 | For `used`, `changed`, `already-registered` or `busy`, refresh profile. For `merchant-proof`, `merchant-wallet` or `stake-registration`, check credentials and delegation. For `directory-full`, stop. |
 | 429 / 503 | Wait for nonce capacity, maintenance or provider recovery. |
@@ -153,7 +155,7 @@ Output lowercase hex. The commitment excludes hidden offers and private fields.
 
 ```js
 ['dyad-stp-v1', 'preprod', merchant.merchantId, merchant.name,
- merchant.activationFeeEnabled, merchant.offers.map(o => [o.offerId, o.minimumLovelace, o.perks])]
+ merchant.activationFeeEnabled, merchant.offers.map(o => [o.offerId, o.minimumLovelace, o.perks, ...(o.name ? [o.name] : [])])]
 ```
 
 A merchant may host these bytes at its own immutable URI. This API neither

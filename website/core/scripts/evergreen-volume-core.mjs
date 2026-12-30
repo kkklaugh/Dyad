@@ -1,4 +1,4 @@
-import {hash28,hash32,index,stakeMarkerAmount} from './evergreen-policy.mjs';
+import {hash28,hash32,index,customerStakeAmount} from './evergreen-policy.mjs';
 
 // The V2 native dual-credential deployment began on 2026-12-21.
 // Conservative lower bound: Preprod block 5553700, before the first V2 receipt.
@@ -11,7 +11,7 @@ export function evergreenVolumeFromTransactions(transactions,owners,{hybridAddre
     if(!hash32.test(tx?.tx_hash??'')||!index(tx.block_height)||tx.block_height>tip-2||tx.block_height<evergreenStartBlock||seen.has(tx.tx_hash))continue;
     seen.add(tx.tx_hash);
     const msg=tx.metadata?.['674']?.msg;
-    const principal=stakeMarkerAmount(msg,true);
+    const principal=customerStakeAmount(msg);
     if(!principal||!hash28.test(msg[2])||!hash28.test(msg[3]))continue;
     const owner=merchant.get(msg[2]+':'+msg[3]);
     if(!owner||tx.valid_contract===false||tx.collateral_inputs?.length||tx.plutus_contracts?.length||tx.assets_minted?.length||!tx.inputs?.length)continue;

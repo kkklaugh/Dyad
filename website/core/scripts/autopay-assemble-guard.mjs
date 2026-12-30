@@ -1,4 +1,4 @@
-import {decimal,hash32,stakeMarkerAmount} from './evergreen-policy.mjs';
+import {decimal,hash32,customerStakeAmount} from './evergreen-policy.mjs';
 import {Serialization} from "@cardano-sdk/core";
 
 // A browser must not submit a server-assembled transaction whose signed
@@ -167,9 +167,10 @@ export function assertSubscriptionPreview(q,wallet){
  const minimum=coin(q.minimumLovelace),activationFee=coin(q.activationLovelace);
  check(principal>=minimum&&mark[8]===q.activationLovelace);
  // Use the ledger reader's amount rules, including v1's implicit tier amount.
- check(stakeMarkerAmount(mark,true)===q.principalLovelace);
+ check(customerStakeAmount(mark)===q.principalLovelace);
  check(typeof mark.at(-1)==='string'&&hash32.test(mark.at(-1)));
- if(principal>minimum)check(mark.length===12&&mark[5]==='instant-v3'&&mark[10]===q.minimumLovelace);
+ if(mark[5]==='instant-v4')check(mark[10]===q.minimumLovelace);
+ else if(principal>minimum)check(mark.length===12&&mark[5]==='instant-v3'&&mark[10]===q.minimumLovelace);
  else check((mark.length===10&&mark[5]==='instant-v1')||(mark.length===11&&mark[5]==='instant-v2'));
  const position=outputs[q.outputIndex];
  check(position&&position.address().toBytes()==='00'+payment+mark[3]&&position.address().toBech32()===q.hybridAddress&&position.amount().coin()===principal);

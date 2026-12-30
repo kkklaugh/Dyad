@@ -77,6 +77,7 @@ const ref=n=>({txHash:String(n).repeat(64),outputIndex:0});
 const txs=[null,A,A,B,A,A].map((shop,i)=>{
   const stakeHash=shop?.address.slice(58)??key;
   const marker=['dyad-evergreen-v1','preprod',shop?.address.slice(2,58),stakeHash,'sPlus','instant-v2','7',String(now),'0',amount,'a'.repeat(64)];
+  if(i===2){marker.splice(4,2,'ab'.repeat(16),'instant-v4');marker.splice(10,0,'10000000');}
   return {tx_hash:ref(i).txHash,block_height:900,block_hash:'d'.repeat(64),epoch_no:i===4?10:7,
     tx_timestamp:i===4?now:now-600000,inputs:[{payment_addr:{bech32:at(key)}}],assets_minted:[],
     outputs:[{tx_hash:ref(i).txHash,tx_index:0,value:amount,asset_list:[],payment_addr:{bech32:at(stakeHash)}}],

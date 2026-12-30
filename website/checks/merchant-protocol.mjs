@@ -3,7 +3,7 @@ import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {emptyEvergreen,checkEvergreenState} from '../core/scripts/evergreen-core.mjs';
 import {canonicalPreprod,legacyCatalogPath,normalPeriodMs} from '../core/scripts/autopay-scope.mjs';
-import {merchantOperation} from '../extras/merchant.protocol.mjs';
+import {merchantOperation,newStakeOfferId} from '../extras/merchant.protocol.mjs';
 const require=createRequire(new URL('../google-src/package.json',import.meta.url));
 const cbor=require('cbor'),{blake2b}=require('@noble/hashes/blake2b');
   function makeWallet(){
@@ -186,6 +186,26 @@ for(const production of [true,false]){
   const retained=(await (await send('/api/v2/evergreen')).json()).listings[0];
   assert.equal(retained.payOffers[0].lovelace,payOffers[0].lovelace);
   assert.equal(retained.offers.length,0);
+  assert.deepEqual((await run('profile',{includePay:true})).payOffers,payOffers);
+  const plans=['9000000','2000000','9000000','5000000'].map((lovelace,i)=>({
+    id:newStakeOfferId(),name:'Studio 方案 '+i,lovelace
+  }));
+  const single=await run('publish',{...ref(stakeOnly),offers:plans.slice(0,1)});
+  assert.equal(single.offers[0].perks,'');
+  assert.equal((await read()).offers.length,1);
+  const many=await run('configure',{...ref(single),offers:plans});
+  assert.deepEqual((await read()).offers.map(o=>o.offerId),plans.map(o=>o.id));
+  await assert.rejects(run('configure',{...ref(many),offers:[{...plans[0],name:''}]}),/bad-request/);
+  await assert.rejects(run('configure',{...ref(many),offers:[plans[0],plans[0]]}),/bad-request/);
+  plans[0].name='改名';
+  const renamed=await run('configure',{...ref(many),offers:plans});
+  assert.notEqual(renamed.metadataHash,many.metadataHash);
+  plans[1].enabled=false;
+  await run('configure',{...ref(renamed),offers:plans});
+  const active=(await read()).offers;
+  assert.equal(active.length,3);
+  assert.equal(active[0].offerId,plans[0].id);
+  assert.equal(active[0].name,'改名');
   assert.deepEqual((await run('profile',{includePay:true})).payOffers,payOffers);
   if(production){
     process.env.DYAD_AUTOPAY_RELEASE_MODE='freeze';

@@ -7,7 +7,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
 | Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
-| Inspect selected active stake (candidate) | Holder of payment and stake keys | [Two-level evidence](#two-level-evidence-candidate) |
+| Inspect selected active stake | Holder of payment and stake keys | [Two-level evidence](#two-level-evidence) |
 | Decide whether to unlock a perk | Provisioned partner backend | [Membership guide](PARTNER-MEMBERSHIP-API.md) |
 
 ## First request
@@ -57,8 +57,11 @@ which is `null` for an unregistered wallet.
 
 1. Use `register` with a permanent `name`, or `profile` to resume.
 2. Pass the latest `merchantId` and `revision` on every edit. Use `configure`
-   to replace the full Stake list with one to three tiers (`sPlus`, `sPro`,
-   `sUltra`). Example tier: `{"id":"sPlus","lovelace":"10000000","perks":"Monthly pass"}`.
+   to replace the full Stake list. The [flexible offers candidate](MERCHANT-PROTOCOL.md#minimal-site-integration)
+   accepts `{id:newStakeOfferId(),name:'Studio access',lovelace:'10000000'}`.
+   Generate the ID once, retain it on rename and send `enabled:false` to disable.
+   In /v2/merchant add a row, enter a name and minimum, optionally describe it,
+   then sign publication. Equal or descending minima are allowed. Legacy IDs still work.
 3. Use `publish` to list, then GET the public detail. Later `configure`
    changes take effect immediately on a listed shop. Use `unlist` to hide it.
    Plain unlist hides both Stake and Pay. Use `scope: "stake"` to disable only
@@ -150,7 +153,7 @@ const custom = await quoteSubscription({...identity, utxos: await api.getUtxos()
   Fund principal, any activation payment and the network fee from ordinary
   funds, leaving enough for valid change. Activation uses the actual principal.
   Requote after any change. Assembly checks the catalog minimum again.
-- Above-minimum joins use label 674 `instant-v3`. The marker binds the selected
+- Legacy above-minimum joins use label 674 `instant-v3`. Flexible offers use `instant-v4` even at the minimum. The marker binds the selected
   offer, principal and quoted minimum. Only that enabled offer may qualify
   under current rules. Extra principal cannot buy a higher tier. Existing
   fixed markers retain their previous threshold policy. An existing position
@@ -194,7 +197,7 @@ Keep the returned session on the server. Send `subject` and `session` to
 only `snapshot` or `activation-paid` as `accessBasis`. Deny new access on
 errors or missing evidence. HTTP 200 alone does not grant membership.
 
-## Two-level evidence (candidate)
+## Two-level evidence
 
 [JSON Schema](membership-evidence.schema.json) · [Browser SDK](extras/v2.evidence.mjs) · [Local fixture](checks/membership-evidence.mjs)
 
@@ -203,8 +206,7 @@ requested pool and one listed merchant. It provides no access token or
 membership decision. Partner v1 remains server-only. Public position GET
 still returns `ownershipVerified: false`.
 
-Serve the SDK with the calling app. Supply the HTTPS origin of a build
-containing this candidate. Use an enabled CIP-30 wallet that supports
+Serve the SDK with the calling app. Supply the Preprod HTTPS origin. Use an enabled CIP-30 wallet that supports
 `signData` for both the base address and its reward address. The wallet
 must control two distinct keys. Neither signature is a transaction.
 
@@ -278,7 +280,8 @@ Successful example, totals only, in decimal Lovelace strings:
 
 ### 2026-12-30
 
-- [Evidence candidate](https://github.com/kkklaugh/Dyad/compare/41b498c...feat/membership-evidence) · [Challenge, verification and SDK](#two-level-evidence-candidate). Local CIP-8 and simulated provider fixtures only. Partner v1 and public GET contracts unchanged. Evidence nonces are isolated and the SDK checks the exact ordered, deduplicated references.
+- [Flexible Stake candidate](https://github.com/kkklaugh/Dyad/compare/34b3a75...feat/stake-offers) · Merchant SDK, catalog, subscription and position routes and original UI. Local signed merchant requests, simulated browser wallet, CBOR isolation and exit fixtures. No live v4 transaction. Use CIP-30 for new offers. Native Wallet and Pay retain fixed tiers.
+- [Deployed 34b3a75](https://github.com/kkklaugh/Dyad/commit/34b3a7556605745f4d6c1d56c9b10b5cbeed4fd0) · [Challenge, verification and SDK](#two-level-evidence). Public HTTP smoke and local CIP-8 with simulated providers. Live active snapshots and Ouro Pass remain unverified. Partner v1 and public GET contracts unchanged. Evidence nonces are isolated and the SDK checks the exact ordered, deduplicated references.
 - [Deployed 41b498c](https://github.com/kkklaugh/Dyad/commit/41b498c50bb3d772ef2ae403d9415a04c1b54e97) · JIM sPlus, minimum 10 tADA, principal 12,345,678 Lovelace. Join `5209146b007ca5d77b69785222a89173f414ee3727df5190c75f3b87c021e566#0` in block 5591662 cost 181,957. Exit `70e048801fef211025dc3fe38e3570548d3d9c0a984317ff917fe16fe4bcd1ac` in block 5591668 spent only that output, cost 165,545 and returned 12,180,133 Lovelace. Both receipts reached `included` in epoch 334. Bob's 10 tADA remained unspent. No active snapshot or reward acceptance was tested.
 - [STP slot fix](https://github.com/kkklaugh/Dyad/compare/83a03ae...41b498c) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature.
 - [Deployed 83a03ae](https://github.com/kkklaugh/Dyad/commit/83a03aec58c8c5ee984a0c5e32d6a41bf43008f9) · The 12.345678 tADA join was rejected outside its validity interval (expiry slot 142949555). Receipt reached `expired`. No inclusion, fee or exit.

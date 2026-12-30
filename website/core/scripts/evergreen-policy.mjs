@@ -29,25 +29,33 @@ export function stakeMarkerAmount(mark,allowMemberAmount=false) {
   return mark.length===11 && mark[5]==='instant-v2' && validTierLovelace(mark[9]) && hash32.test(mark[10]??'') ? mark[9] : null;
 }
 
+// Keep the frozen native parser above byte-for-byte independent of v4.
+export const opaqueOffer=id=>typeof id==='string'&&/^[0-9a-f]{32}$/.test(id);
+export function customerStakeAmount(mark){
+  if(!Array.isArray(mark)||mark[5]!=='instant-v4')return stakeMarkerAmount(mark,true);
+  return mark.length===12&&mark[0]===version&&mark[1]===network&&(opaqueOffer(mark[4])||getTier(mark[4]))&&
+    validTierLovelace(mark[9])&&validTierLovelace(mark[10])&&BigInt(mark[9])>=BigInt(mark[10])&&
+    typeof mark[11]==='string'&&hash32.test(mark[11])?mark[9]:null;
+}
+
 export function normalizeOffers(value,{pay=false}={}) {
-  if (!Array.isArray(value) || value.length > tiers.length) return null;
+  if (!Array.isArray(value) || pay && value.length > tiers.length) return null;
   const byId = new Map();
   for (const item of value) {
     if (!item || typeof item!=='object') return null;
-    const {id,perks,lovelace,enabled}=item;
-    if (!getTier(id) || byId.has(id) || (enabled!==undefined && typeof enabled!=='boolean') ||
+    const {id,perks=pay?undefined:'',lovelace,enabled,name}=item;
+    const custom=!pay&&opaqueOffer(id);
+    if(custom&&lovelace===undefined)return null;
+    if(!pay&&(custom||name!==undefined)&&(typeof name!=='string'||!name||name!==name.normalize('NFC').trim()||
+       [...name].length>64||/[\p{Cc}\p{Cf}]/u.test(name)))return null;
+    if ((!custom&&!getTier(id)) || byId.has(id) || (enabled!==undefined && typeof enabled!=='boolean') ||
         (lovelace!==undefined && !validTierLovelace(lovelace)) || (pay && enabled!==false && lovelace===undefined) ||
         typeof perks !== 'string' || perks.length > 400 || /[\p{Cc}\p{Cf}]/u.test(perks)) return null;
     const text = perks.normalize('NFC').trim();
-    if ((!text && enabled!==false) || [...text].length > 200) return null;
-    byId.set(id,{id,perks:text,...(lovelace===undefined?{}:{lovelace}),...(enabled===undefined?{}:{enabled})});
+    if ((pay && !text && enabled!==false) || [...text].length > 200) return null;
+    byId.set(id,{id,...(!pay&&name!==undefined?{name}:{}),perks:text,...(lovelace===undefined?{}:{lovelace}),...(enabled===undefined?{}:{enabled})});
   }
-  const result=tiers.filter(tier=>byId.has(tier.id)).map(tier=>byId.get(tier.id));
-  if (!pay) {
-    const active=result.filter(o=>o.enabled!==false);
-    if(active.some((o,i)=>i>0 && BigInt(stakeLovelace(o))<=BigInt(stakeLovelace(active[i-1])))) return null;
-  }
-  return result;
+  return pay?tiers.filter(tier=>byId.has(tier.id)).map(tier=>byId.get(tier.id)):[...byId.values()];
 }
 
 export function walletIdentity(address) {
@@ -58,6 +66,7 @@ export const isSelf = (member, shop) => member.payment === shop.payment || membe
 const included = n => n != null && index(n);
 
 function positionAmount(p) {
+  if(opaqueOffer(p.tier))return p.memberSelected&&validTierLovelace(p.lovelace)?BigInt(p.lovelace):null;
   const tier=getTier(p.tier);
   if (!tier || (p.custom===true ? !validTierLovelace(p.lovelace) : p.lovelace!==tier.lovelace)) return null;
   return BigInt(p.lovelace);
@@ -66,11 +75,11 @@ function positionAmount(p) {
 // Historical positions retain the existing threshold policy. Extra principal
 // on a v3 position never changes the selected offer.
 export function meetsStakeOffer(position,offerId,minimum,amount){
-  return amount!==null&&(!position.memberSelected||position.tier===offerId)&&amount>=minimum;
+  return amount!==null&&(position.tier===offerId||!position.memberSelected&&getTier(position.tier)&&getTier(offerId))&&amount>=minimum;
 }
 
 function enabledThresholds(offers) {
-  return offers.filter(o=>o.enabled!==false && getTier(o.id))
+  return offers.filter(o=>o.enabled!==false && (getTier(o.id)||opaqueOffer(o.id)))
     .map(o=>({id:o.id,principal:BigInt(stakeLovelace(o))}));
 }
 
@@ -94,7 +103,8 @@ export function evaluateEligibility({offers, positions, activeEpoch, activeStake
       decimal.test(activeStake) && BigInt(activeStake) >= target;
     (qualified ? eligible : pending).push(...available.map(tier=>tier.id));
   }
-  const highest = list => tiers.findLast(tier=>list.includes(tier.id))?.id ?? null;
+  // Fixed tiers retain historical ranking. Independent offers have no rank.
+  const highest = list => tiers.findLast(tier=>list.includes(tier.id))?.id ?? list[0] ?? null;
   const tier = highest(eligible);
   const pendingTier = highest(pending.filter(id=>!tier || tiers.findIndex(t=>t.id===id)>tiers.findIndex(t=>t.id===tier)));
   return {state: tier ? 'eligible' : pendingTier ? 'pending' : 'inactive',tier,pendingTier};
@@ -147,7 +157,7 @@ export function evaluateAccess({offers,positions,activeEpoch,activeStake,freeLeg
   const established=evaluateEligibility({offers,positions,activeEpoch,activeStake});
   const instant=positions.filter(p=>p.live && (p.transactionConfirmed??p.confirmed) && (p.instantVerified || freeLegacy&&p.legacy===true));
   const eligible=enabledThresholds(offers).filter(t=>instant.some(p=>meetsStakeOffer(p,t.id,t.principal,positionAmount(p))));
-  const best=tiers.findLast(t=>t.id===established.tier||eligible.some(x=>x.id===t.id))?.id??null;
+  const best=tiers.findLast(t=>t.id===established.tier||eligible.some(x=>x.id===t.id))?.id??established.tier??eligible[0]?.id??null;
   const pendingTier=established.pendingTier&&(!best||tiers.findIndex(t=>t.id===established.pendingTier)>tiers.findIndex(t=>t.id===best))?established.pendingTier:null;
   return {state:best?'eligible':pendingTier?'pending':'inactive',tier:best,pendingTier};
 }

@@ -19,7 +19,7 @@ const projectMerchant=(shop,poolId)=>({
   merchantId:shop.id,name:shop.name,registrySource:'dyad-catalog',onChainRegistry:false,
   poolId:poolPattern.test(poolId??'')?poolId:null,
   activationFeeEnabled:shop.activationFee===true,
-  offers:shop.offers.filter(o=>o.enabled!==false).map(o=>({offerId:o.id,minimumLovelace:stakeLovelace(o),perks:o.perks}))
+  offers:shop.offers.filter(o=>o.enabled!==false).map(o=>({offerId:o.id,...(o.name?{name:o.name}:{}),minimumLovelace:stakeLovelace(o),perks:o.perks}))
 });
 export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
@@ -71,11 +71,11 @@ export function createProtocolApi({read,chain,clock=Date.now}){
         const {txHash,outputIndex,tier,lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,
           confirmations,live,poolId,snapshotEpoch,snapshotPoolId,rewardStatus}=result;
         const matchedOffer=match
-          ? tiers.findLast(t=>match.offers.some(o=>o.id===t.id&&o.enabled!==false&&meetsStakeOffer(result,o.id,BigInt(stakeLovelace(o)),BigInt(lovelace))))?.id??null
+          ? (result.memberSelected?[{id:tier}]:tiers).findLast(t=>match.offers.some(o=>o.id===t.id&&o.enabled!==false&&meetsStakeOffer(result,o.id,BigInt(stakeLovelace(o)),BigInt(lovelace))))?.id??null
           : null;
         return respond({observedAt:observedAt(),position:{
           txHash,outputIndex,merchantId:match?.id??null,merchantBinding:match?'dyad-catalog':'unlisted-or-unknown',
-          offerId:tier,declaredOfferId:tier,currentOfferId:matchedOffer,meetsCurrentOffer:matchedOffer!==null,
+          offerId:tier,declaredOfferId:tier,declaredMinimumLovelace:result.minimumLovelace,currentOfferId:matchedOffer,meetsCurrentOffer:matchedOffer!==null,
           principalLovelace:lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,confirmations,
           status:!live?'spent':confirmations<2?'pending':'unspent',poolId,snapshotEpoch,snapshotPoolId,rewardStatus,
           evidenceSource:'cardano-ledger',ownershipVerified:false

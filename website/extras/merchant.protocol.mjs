@@ -25,3 +25,8 @@ export async function merchantOperation(wallet, request, base='https://stake-to-
   const signature=await wallet.signData(address,message);
   return (await post('prove',JSON.stringify({challenge,signature}))).profile;
 }
+
+// Generate once when adding a row. Keep the saved id on every edit.
+export function newStakeOfferId(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+}
