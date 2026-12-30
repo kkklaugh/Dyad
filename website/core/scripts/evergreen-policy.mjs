@@ -38,8 +38,20 @@ export function customerStakeAmount(mark){
     typeof mark[11]==='string'&&hash32.test(mark[11])?mark[9]:null;
 }
 
+export const maxStakeOffers=24;
+export const higherLegacyTier=(id,base)=>Boolean(getTier(id)&&getTier(base)&&
+  tiers.findIndex(t=>t.id===id)>tiers.findIndex(t=>t.id===base));
+
+// Only classic menus can safely issue unbound v1/v2 markers.
+export function fixedStakeMenu(offers){
+  const active=offers.filter(o=>o.enabled!==false);
+  if(!active.length||active.some(o=>o.name||!getTier(o.id)))return false;
+  const amounts=tiers.map(t=>stakeOffer(active,t.id)).filter(Boolean).map(o=>BigInt(stakeLovelace(o)));
+  return amounts.every((amount,i)=>!i||amount>amounts[i-1]);
+}
+
 export function normalizeOffers(value,{pay=false}={}) {
-  if (!Array.isArray(value) || pay && value.length > tiers.length) return null;
+  if (!Array.isArray(value) || value.length > (pay?tiers.length:maxStakeOffers)) return null;
   const byId = new Map();
   for (const item of value) {
     if (!item || typeof item!=='object') return null;
@@ -106,7 +118,7 @@ export function evaluateEligibility({offers, positions, activeEpoch, activeStake
   // Fixed tiers retain historical ranking. Independent offers have no rank.
   const highest = list => tiers.findLast(tier=>list.includes(tier.id))?.id ?? list[0] ?? null;
   const tier = highest(eligible);
-  const pendingTier = highest(pending.filter(id=>!tier || tiers.findIndex(t=>t.id===id)>tiers.findIndex(t=>t.id===tier)));
+  const pendingTier = highest(pending.filter(id=>!tier || higherLegacyTier(id,tier)));
   return {state: tier ? 'eligible' : pendingTier ? 'pending' : 'inactive',tier,pendingTier};
 }
 
@@ -158,6 +170,6 @@ export function evaluateAccess({offers,positions,activeEpoch,activeStake,freeLeg
   const instant=positions.filter(p=>p.live && (p.transactionConfirmed??p.confirmed) && (p.instantVerified || freeLegacy&&p.legacy===true));
   const eligible=enabledThresholds(offers).filter(t=>instant.some(p=>meetsStakeOffer(p,t.id,t.principal,positionAmount(p))));
   const best=tiers.findLast(t=>t.id===established.tier||eligible.some(x=>x.id===t.id))?.id??established.tier??eligible[0]?.id??null;
-  const pendingTier=established.pendingTier&&(!best||tiers.findIndex(t=>t.id===established.pendingTier)>tiers.findIndex(t=>t.id===best))?established.pendingTier:null;
+  const pendingTier=established.pendingTier&&(!best||higherLegacyTier(established.pendingTier,best))?established.pendingTier:null;
   return {state:best?'eligible':pendingTier?'pending':'inactive',tier:best,pendingTier};
 }

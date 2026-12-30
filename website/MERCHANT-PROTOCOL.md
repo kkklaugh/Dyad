@@ -56,8 +56,10 @@ Legacy sPlus/sPro/sUltra rows may keep their IDs and omit names.
 Names for new offers require 1–64 trimmed NFC code points. Optional `perks`
 defaults to empty (up to 200 code points). Render both as text.
 Use decimal Lovelace strings from `"2000000"` through `"1000000000000"`,
-without leading zeros. Equal minima and any order are valid. The signed
-message and request byte limits below bound the list. Merchant names follow existing
+without leading zeros. Equal minima and any order are valid. Keep up to 24 Stake rows
+including disabled offers. The signed message and request byte limits below
+may allow fewer rows. Use external CIP-30 for all joins on menus with named,
+opaque or non-increasing enabled offers. Merchant names follow existing
 rules (NFC, trimmed, single spaces, up to 40 characters, no rename).
 Configuration and publication recheck current delegation. Publication requires
 an enabled Stake tier. Neither operation changes Pay terms.

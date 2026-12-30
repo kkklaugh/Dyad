@@ -61,7 +61,7 @@ which is `null` for an unregistered wallet.
    accepts `{id:newStakeOfferId(),name:'Studio access',lovelace:'10000000'}`.
    Generate the ID once, retain it on rename and send `enabled:false` to disable.
    In /v2/merchant add a row, enter a name and minimum, optionally describe it,
-   then sign publication. Equal or descending minima are allowed. Legacy IDs still work.
+   then sign publication. Equal or descending minima are allowed. Up to 24 rows including disabled offers fit the catalog policy, subject to the signed byte limit. Legacy IDs still work.
 3. Use `publish` to list, then GET the public detail. Later `configure`
    changes take effect immediately on a listed shop. Use `unlist` to hide it.
    Plain unlist hides both Stake and Pay. Use `scope: "stake"` to disable only

@@ -190,6 +190,12 @@ for(const production of [true,false]){
   const plans=['9000000','2000000','9000000','5000000'].map((lovelace,i)=>({
     id:newStakeOfferId(),name:'Studio 方案 '+i,lovelace
   }));
+  const capped=Array.from({length:24},()=>({id:newStakeOfferId(),name:'Studio',perks:'',lovelace:'9000000'}));
+  const catalog=emptyEvergreen();
+  catalog.shops=[{id:'a'.repeat(32),address:'00'+'b'.repeat(112),name:'Studio',public:true,offers:capped}];
+  checkEvergreenState(catalog);
+  capped.push({...capped[0],id:newStakeOfferId()});
+  assert.throws(()=>checkEvergreenState(catalog));
   const single=await run('publish',{...ref(stakeOnly),offers:plans.slice(0,1)});
   assert.equal(single.offers[0].perks,'');
   assert.equal((await read()).offers.length,1);

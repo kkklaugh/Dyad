@@ -16,7 +16,7 @@ import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
 import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {evaluateAccess,evaluateEligibility,validTierLovelace, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
+import {fixedStakeMenu,evaluateAccess,evaluateEligibility,validTierLovelace, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
 const path = '/api/v2/evergreen';
 const statuses = {'cache-control':'no-store','x-content-type-options':'nosniff'};
@@ -448,7 +448,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
       try{
         const {state}=await read();
         if(productTermsGuard&&!await productTermsGuard())return reject('native-terms-disabled',403);
-        return reply({network:'preprod',listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:publicShop(s).offers.filter(o=>getTier(o.id)),payOffers:publicShop(s).payOffers}))});
+        return reply({network:'preprod',listings:state.shops.filter(listed).map(s=>({id:s.id,name:s.name,stakeRecipientAddress:s.address,activationFee:s.activationFee===true,offers:fixedStakeMenu(s.offers)?publicShop(s).offers:[],payOffers:publicShop(s).payOffers}))});
       }catch{return reject('directory-unavailable',503);}
     }
     if (req.method === 'GET' && action === 'directory') {
@@ -780,11 +780,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
         if(pending&&pending.until>(await chain.tip()).slot)return reject('join-pending',409);
         if(await chain.hasPosition(owner,member))return reject('already-subscribed',409);
         activationFee=shop.activationFee===true;
-        // Legacy threshold matching is ambiguous for named or reordered plans.
-        const bindOffer=!!offer.name||tiers.slice(tiers.findIndex(t=>t.id===offer.id)+1).some(t=>{
-          const higher=stakeOffer(shop.offers,t.id);
-          return higher&&BigInt(stakeLovelace(higher))<=BigInt(minimumLovelace);
-        });
+        const bindOffer=!fixedStakeMenu(shop.offers);
         preview = await chain.join(wallet,owner,{id:input.tier,bindOffer,minimumLovelace,lovelace:requestedStake},activationFee);
       }
       const {previewRecord,...summary} = preview;

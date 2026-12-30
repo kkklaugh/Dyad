@@ -18,7 +18,7 @@ import {mergeWitness} from '/parity/merge-witness.mjs';
 import {assertAssembledPreview,assertAutopayQuoteRisk,assertPinnedAutopayTerms,assertAutopayWalletIntent} from '/autopay-assemble-guard.mjs';
 import {memberFeeScheme,memberFeeTerms,memberFeeRecord,memberFeeBudget,validMemberFeeOpenQuote,validMemberFeeCancelQuote,memberFeePosition} from '/v2.member-fee.mjs';
 import {displayWalletAddress} from '/wallet-address.mjs';
-import {getTier,opaqueOffer,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
+import {fixedStakeMenu,maxStakeOffers,getTier,opaqueOffer,hash32,merchantId,tiers,version,walletIdentity,estimateEpochReward} from '/evergreen-policy.mjs';
 
 const copy = {
   navWallet:['錢包','Wallet'],mobileWallet:['錢包','Wallet'],backSettings:['返回設定','Back to Settings'],walletMerchantSettingNote:['管理方案與商家收益。','Manage plans and merchant revenue.'],walletAccountDetails:['帳戶資訊','Account details'],walletPageIntro:['查看錢包資產、支付與個人委託。','Your wallet, payments and personal delegation.'],walletPageConnected:['已連接','Connected'],walletPageBalanceNote:['不含訂閱質押與 Pay 資金。','Excludes staked principal and Pay funds.'],walletPageEmptyTitle:['連接錢包','Connect wallet'],walletPageEmptyNote:['登入後查看餘額、收款地址及個人委託。','Sign in to view your balance, receiving address and personal delegation.'],walletDelegation:['委託與治理','Staking & governance'],walletDelegationNote:['個人錢包的委託與 Stake to Perk 會員部位分開。','Personal wallet delegation is separate from Stake to Perk membership positions.'],walletStakeAddress:['質押地址','Stake address'],walletPoolTitle:['質押池','Stake pool'],walletPoolNote:['探索已註冊的 Cardano 質押池。','Explore registered Cardano stake pools.'],walletCurrentPool:['目前委託','Current pool'],walletPoolBrowse:['瀏覽質押池','Explore pools'],walletDrepTitle:['治理代表','Governance DRep'],walletDrepNote:['探索已註冊的 Cardano 治理代表。','Explore registered Cardano DReps.'],walletCurrentDrep:['目前代表','Current DRep'],walletDrepBrowse:['瀏覽 DRep','Explore DReps'],walletDelegationLimit:['目前僅供查閱，尚未開放委託。','Read-only; delegation not yet available.'],walletDelegationNotChecked:['尚未核對個人委託','Delegation not checked'],walletDelegationConnect:['連接錢包後可確認目前委託。','Connect a wallet to check current delegation.'],walletDelegationVerified:['已核對委託','Delegation verified'],walletDelegationUnsupported:['此錢包地址類型目前無法核對個人委託。','Personal delegation checks are not available for this address type.'],walletStakeUnregistered:['尚未註冊質押憑證','Stake key not registered'],walletNotDelegated:['尚未委託','Not delegated'],walletDrepAbstain:['永遠棄權','Always abstain'],walletDrepNoConfidence:['不信任票','Always no confidence'],walletDirectorySearch:['搜尋','Search'],walletDirectoryPrev:['上一頁','Previous'],walletDirectoryNext:['下一頁','Next'],walletDirectoryPage:['第','Page'],walletDirectorySelected:['選擇目標 · 未委託','Selected · not delegated'],walletDirectoryCopy:['複製 ID','Copy ID'],walletDelegateUnavailable:['委託（尚未開放）','Delegate · not available'],walletDirectoryUnavailable:['查詢暫時無法完成，請重新搜尋或更新。','Could not verify directory data. Search or refresh again.'],walletDirectoryInvalid:['請輸入英數文字（最多 58 字元）。','Enter letters or digits, up to 58 characters.'],walletDirectoryEmpty:['沒有符合的已註冊項目。','No matching registered results.'],walletPoolSearchNote:['搜尋質押池代號或 Pool ID 前綴。這是已註冊池名錄，並非報酬保證。','Search ticker or pool ID prefix. Registration is not a reward guarantee.'],walletDrepSearchNote:['搜尋 DRep ID 前綴。名錄僅供查閱。','Search a DRep ID prefix. Directory is for reference only.'],walletPoolSearchPlaceholder:['Ticker 或 pool1…','Ticker or pool1…'],walletDrepSearchPlaceholder:['drep1…','drep1…'],walletSmartTitle:['Pay 智慧錢包','Pay Smart Wallet'],walletSmartUnavailable:['目前無法讀取，請稍後更新。','Unavailable. Refresh later.'],
@@ -1067,7 +1067,7 @@ function renderMerchantMode(locked){
   for(const b of control.querySelectorAll('[data-merchant-mode]'))b.setAttribute('aria-pressed',String(b.dataset.merchantMode===merchantMode));
   $('plan-mode-help').textContent=t(pay?'customPayHelp':'customStakeHelp');
   $('add-plan').hidden=pay;
-  $('add-plan').disabled=!profile||locked||profileLoading;
+  $('add-plan').disabled=!profile||locked||profileLoading||$('tier-fields').childElementCount>=maxStakeOffers;
   $('tier-fields').hidden=pay;$('pay-tier-fields').hidden=!pay;
   $('activation-fee').closest('label').hidden=pay;
   if(pay)$('activation-help').hidden=true;
@@ -1345,8 +1345,10 @@ function renderRevenue(){
   $('revenue-apr').textContent=Number.isFinite(d.currentPoolRate?.annualRate)?(d.currentPoolRate.annualRate*100).toFixed(2)+'%':'—';
   const total=Number(d.principalLovelace);
   let x=0;for(const key of ['active','pending','unknown']){const share=total?100*Number(d[key+'Lovelace'])/total:0;const segment=$('revenue-bar-'+key);segment.setAttribute('x',String(x));segment.setAttribute('width',String(share));x+=share;}
-  $('revenue-tiers').replaceChildren(...d.tiers.filter(item=>item.members||profile?.offers.some(o=>o.id===item.id)).map(item=>{
-    const row=make('div');row.append(make('span',profile?.offers.find(o=>o.id===item.id)?.name??item.id),make('strong',String(item.members)));return row;
+  const counts=new Map((profile?.offers??[]).map(o=>[o.id,0]));
+  for(const item of d.tiers)if(item.members)counts.set(item.id,item.members);
+  $('revenue-tiers').replaceChildren(...Array.from(counts,([id,members])=>{
+    const row=make('div');row.append(make('span',profile?.offers.find(o=>o.id===id)?.name??id),make('strong',String(members)));return row;
   }));
   updateRevenueCounter();
 }
@@ -2142,7 +2144,7 @@ async function runNativeStp(selection){
 }
 async function prepare(input) {
   if(nativeIdentity()&&['join','exit'].includes(input.action)){
-    if(opaqueOffer(input.tier)){feedback='planWallet';render();return;}
+    if(input.action==='join'&&!fixedStakeMenu(listings.find(s=>s.id===input.shop)?.offers??[])){feedback='planWallet';render();return;}
     return prepareNativeStpPreview(input);
   }
   if(!requireTransactionWallet())return;
@@ -2410,7 +2412,11 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoUpdate
   setInterval(updateRevenueCounter,1000);
   for(const tier of tiers)addPlanField(tier,true);
   addPlanField(null);
-  $('add-plan').onclick=()=>addPlanField(null).querySelector('input:not([type=checkbox])').focus();
+  $('add-plan').onclick=()=>{
+    if($('tier-fields').childElementCount>=maxStakeOffers)return;
+    addPlanField(null).querySelector('input:not([type=checkbox])').focus();
+    $('add-plan').disabled=$('tier-fields').childElementCount>=maxStakeOffers;
+  };
   for(const b of $('merchant-mode-switch').querySelectorAll('[data-merchant-mode]'))b.onclick=()=>{
     merchantMode=b.dataset.merchantMode;render();
   };

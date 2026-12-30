@@ -40,6 +40,7 @@ try{
   const shops=[{id:shopId,address:owner.address,name:'SPO fixture',public:true,activationFee:true,offers:[{id:'sPro',perks:'A perk'}]},
     {id:shop2,address:otherOwner.address,name:'Other fixture',public:true,offers:[{id:'sPlus',perks:'Other perk'}]}];
   let state=checkEvergreenState({...emptyEvergreen(),shops}),revision=0,now=1_800_000_000_000;
+  let plan=null;
   let live=true, confirmed=true, pool=currentExpectedPool, down=false, snapshot=false, instant=false, activePool=currentExpectedPool, activationLovelace=null, reads=0;
   const store={async read(){reads++;return {state:structuredClone(state),version:revision};},
     async write(expected,next){if(expected!==revision)return false;state=checkEvergreenState(structuredClone(next));revision++;return true;}};
@@ -49,7 +50,7 @@ try{
       assert.equal(o.payment,owner.address.slice(2,58));assert.equal(m.payment,member.address.slice(2,58));
       if(down)throw Error('upstream');
       return {currentlyDelegated:!!pool,currentEpoch:200,activeEpoch:snapshot?200:null,activeStake:snapshot?'50000000':null,activePool,
-        positions:live?[{live,confirmed,transactionConfirmed:confirmed,instantVerified:instant,legacy:false,tier:'sPro',lovelace:'50000000',epoch:197,
+        positions:live?[{live,confirmed,transactionConfirmed:confirmed,instantVerified:instant,legacy:false,tier:plan??'sPro',memberSelected:!!plan,lovelace:'50000000',epoch:197,
           block:100,txHash:'3'.repeat(64),outputIndex:0,activationLovelace}]:[]};
     }
   };
@@ -95,6 +96,12 @@ try{
   snapshot=true;result=await (await check()).json();
   assert.equal(result.status,'active');assert.equal(result.eligible,true);assert.equal(result.eligibleLovelace,'50000000');assert.equal(result.accessBasis,'snapshot');
   assert.equal(result.evidence.snapshotEpoch,200);assert.equal(Date.parse(result.validUntil),now+30000);
+  const previous=state.shops[0].offers;
+  plan='ab'.repeat(16);
+  state.shops[0].offers=[{id:plan,name:'Club',perks:'',lovelace:'10000000'}];
+  result=await (await check()).json();
+  assert.equal(result.tier,plan);assert.equal(result.accessBasis,'snapshot');
+  plan=null;state.shops[0].offers=previous;
   activePool=wrongPool;result=await (await check()).json();assert.equal(result.status,'pending');assert.equal(result.accessBasis,null);
   instant=true;result=await (await check()).json();assert.equal(result.status,'active');assert.equal(result.evidence.snapshotEpoch,null);assert.equal(result.accessBasis,'instant-waived');
   activationLovelace='0';result=await (await check()).json();assert.equal(result.accessBasis,'instant-waived');

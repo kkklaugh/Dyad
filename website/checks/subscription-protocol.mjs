@@ -8,6 +8,7 @@ import {canonicalPreprod,legacyCatalogPath,normalPeriodMs} from '../core/scripts
 import {evergreenChain} from '../.work/off-chain/evergreen-chain.mjs';
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '../public/v2.subscription.mjs';
 import {assertSubscriptionPreview} from '../public/autopay-assemble-guard.mjs';
+import {stpCatalogRevision} from '../core/scripts/native-stp-product-proof.mjs';
 import {evaluateAccess,evaluateEligibility,walletIdentity} from '../core/scripts/evergreen-policy.mjs';
 import {gateway} from './protocol-gateway.mjs';
 const require=createRequire(new URL('../../off-chain/package.json',import.meta.url));
@@ -232,11 +233,24 @@ for(const production of [true,false]){
   const id='ab'.repeat(16);
   const dynamic={id,name:'Studio',perks:'',lovelace:'10000000'};
   state.shops[1].public=true;
+  const intent={kind:'stake-to-perk',action:'join',shop:B.id,merchantAddress:B.address,
+    tier:'sPro',principalLovelace:'10000000',activationFee:false};
+  const pro={id:'sPro',perks:'',lovelace:'10000000'};
+  state.shops[1].offers=[pro];
+  assert.ok(stpCatalogRevision(state,intent,base));
+  for(const menu of [[{id:pro.id,name:'Studio',perks:'',lovelace:pro.lovelace}],[{id:'sPlus',perks:'',lovelace:'50000000'},pro,{id:'sUltra',perks:'',lovelace:'20000000'}]]){
+    state.shops[1].offers=menu;
+    assert.throws(()=>stpCatalogRevision(state,intent,base),/parent-proof-denied/);
+    const q=await quoteSubscription(wallet(live),{action:'join',merchantId:B.id,offerId:pro.id,lovelace:pro.lovelace},host);
+    assert.equal(decode(q).toCore().auxiliaryData.blob.get(674n).get('msg')[5],'instant-v4');
+  }
   state.shops[1].offers=[dynamic,{...dynamic,id:'cd'.repeat(16),name:'Other',lovelace:'12000000'}];
   const custom=principalLovelace=>quoteSubscription(wallet(live),{action:'join',merchantId:B.id,offerId:id,
     lovelace:dynamic.lovelace,principalLovelace},host);
   const minimum=await custom();
   assert.equal(minimum.principalLovelace,dynamic.lovelace);
+  const marker=decode(minimum).toCore().auxiliaryData.blob.get(674n).get('msg');
+  assert.deepEqual([marker[5],marker[9],marker[10]],['instant-v4','10000000','10000000']);
   const flex=await custom('12345678');
   assert.equal(decode(flex).toCore().auxiliaryData.blob.get(674n).get('msg')[5],'instant-v4');
   refused(altered(flex,m=>{m[10]='9000000'}));
@@ -249,6 +263,12 @@ for(const production of [true,false]){
   assert.equal((await positionV4()).currentOfferId,id);
   const observed=await chain.observe(walletIdentity(B.address),walletIdentity(base));
   assert.equal(evaluateAccess({...observed,offers:liveShop.offers}).tier,id);
+  const mixed={...observed,activeEpoch:12,activeStake:'12345678',offers:[dynamic,{id:'sPlus'}],
+    positions:[{...observed.positions[0],confirmed:true,epoch:10},{tier:'sPlus',live:true,confirmed:false,lovelace:'10000000'}]};
+  for(const evaluate of [evaluateAccess,evaluateEligibility]){
+    assert.equal(evaluate(mixed).tier,id);
+    assert.equal(evaluate(mixed).pendingTier,null);
+  }
   liveShop.offers[0].lovelace='13000000';
   assert.equal((await positionV4()).currentOfferId,null);
   liveShop.offers[0].enabled=false;

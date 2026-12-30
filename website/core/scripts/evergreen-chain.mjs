@@ -4,7 +4,7 @@ import {hybridAddress,stakeAddress} from '../src/subscription.ts';
 import {assembleWalletWitness,createKoiosPreprodReads,decodeWallet,verifiedJoinInputs} from '../worker-beta/unsigned-preprod.ts';
 import {buildPay} from '../worker-beta/pay-preprod.ts';
 import {buildEvergreenExit,buildEvergreenJoin} from '../worker-beta/evergreen-preprod.ts';
-import {decimal,getTier,hash28,hash32,index,isSelf,network,version,walletIdentity,historicalPoolRate,activationQuote,tiers,evaluateEligibility,customerStakeAmount,opaqueOffer,validTierLovelace} from './evergreen-policy.mjs';
+import {higherLegacyTier,decimal,getTier,hash28,hash32,index,isSelf,network,version,walletIdentity,historicalPoolRate,activationQuote,tiers,evaluateEligibility,customerStakeAmount,opaqueOffer,validTierLovelace} from './evergreen-policy.mjs';
 import {evergreenStartBlock,evergreenVolumeFromTransactions} from './evergreen-volume-core.mjs';
 
 const base = 'https://preprod.koios.rest/api/v1/';
@@ -373,7 +373,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       else if(head.epoch<p.epoch+2)pending+=amount;
       else unknown+=amount;
       const prev=members.get(p.payment);
-      if(!prev||tiers.findIndex(t=>t.id===prev)<tiers.findIndex(t=>t.id===p.tier))members.set(p.payment,p.tier);
+      if(!prev||higherLegacyTier(p.tier,prev))members.set(p.payment,p.tier);
     }
     if(active && (!decimal.test(distribution.activeStake??'')||active>BigInt(distribution.activeStake))){
       unknown+=active;active=0n;
