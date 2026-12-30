@@ -101,6 +101,11 @@ const copy = {
   customPayHelp:['自訂各檔位每 30 天費用及福利，可分別啟用。每次付款需要簽名。','Set a price and perks for each 30-day membership. Each payment requires approval.'],
   stakeAmountLabel:['質押本金','Stake principal'],payAmountLabel:['每期費用','Price per term'],
   amountInvalid:['請輸入 2 至 1,000,000 tADA，最多六位小數。','Enter 2 to 1,000,000 tADA, with up to six decimal places.'],
+  stakeRequote:['更新預覽','Update preview'],
+  stakeMinimum:['質押金額 · 最低 ','Stake amount · Minimum '],
+  stakeAmountHelp:['增加本金不會升級方案。','Extra principal does not upgrade your offer.'],
+  'invalid-principal':['請輸入最多 6 位小數的金額，上限 1,000,000 tADA。','Enter up to 6 decimals, maximum 1,000,000 tADA.'],
+  'below-minimum':['金額低於方案門檻。','Amount below the offer minimum.'],
   stakeOrder:['已啟用的質押檔位金額須依 sPlus、sPro、sUltra 遞增。','Enabled stake prices must increase from sPlus to sPro to sUltra.'],
   perksRequired:['請填寫已啟用檔位的會員福利。','Describe the perks for each enabled tier.'],
   unlistMode:['下架此類方案','Unlist this product'],
@@ -803,7 +808,8 @@ function render() {
   $('review-feedback').textContent=feedback?t(feedback):'';
   const nativeEstimateBlocked=quote?.nativeStpPreview===true&&!nativeEstimateReady(quote);
   $('slide-sign-track').querySelector('.slide-sign-label').textContent=t(busy?'walletSignPending':nativeEstimateBlocked?'nativeStpEstimateRequired':'slideSign');
-  slideSign.update(quote?.nativeStpPreview===true?quote:quote?.txHash??null,Boolean(quote&&!locked&&!nativeEstimateBlocked));
+  const amountChanged=renderStakeAmount(quote,locked);
+  slideSign.update(quote?.nativeStpPreview===true?quote:quote?.txHash??null,Boolean(quote&&!locked&&!nativeEstimateBlocked&&!amountChanged));
   renderReceiptArchive();
   {
     renderRevenue();
@@ -2116,7 +2122,7 @@ async function prepare(input) {
       : await quoteSubscription(wallet,{...input,merchantId:input.shop,offerId:input.tier},location.origin);
     if (!await recheck(active)) return;
     if (!hash32.test(result.txHash)||typeof result.unsignedCbor!=='string') throw Error();
-    if(input.action==='pay'&&result.lovelace!==input.lovelace||input.action==='join'&&result.principalLovelace!==input.lovelace)throw Object.assign(Error('quote amount'),{code:'price-changed'});
+    if(input.action==='pay'&&result.lovelace!==input.lovelace||input.action==='join'&&result.principalLovelace!==(input.principalLovelace??input.lovelace))throw Object.assign(Error('quote amount'),{code:'price-changed'});
     if(auto){
       if(result.network!=='preprod'||!hash32.test(result.vaultId??'')||!amountOK(result.lovelace)||!amountOK(result.feeLovelace)||!amountOK(result.collateralInputLovelace)||result.reserveLovelace!==autopayConfig?.reserveLovelace||result.periodMs!==autopayConfig?.periodMs)throw Error('autopay quote');
       if(input.action==='autopay-open'&&!validMemberFeeOpenQuote(autopayConfig,result,input))throw Object.assign(Error('quote amount'),{code:'price-changed'});
@@ -2132,8 +2138,36 @@ async function prepare(input) {
     openPayMethod({shop:input.shop,tier:input.tier,lovelace:input.lovelace},feedback,input.cycles);
   }
 }
+function stakeDraft(q){
+  if(q?.action!=='join'||q.nativeStpPreview)return null;
+  const principal=amountToLovelace($('stake-amount').value);
+  const error=principal===null?'invalid-principal':BigInt(principal)<BigInt(q.minimumLovelace)?'below-minimum':null;
+  return {principal,error,changed:principal!==q.principalLovelace};
+}
+function renderStakeAmount(q,locked){
+  const input=$('stake-amount'),button=$('stake-requote');
+  const editable=q?.action==='join'&&!q.nativeStpPreview;
+  $('stake-editor').hidden=!editable;
+  if(!editable){delete input.dataset.hash;return false;}
+  if(input.dataset.hash!==q.txHash){
+    input.value=amountInput(q.principalLovelace);
+    input.dataset.hash=q.txHash;
+  }
+  const draft=stakeDraft(q);
+  input.disabled=locked;
+  input.setAttribute('aria-invalid',String(Boolean(draft.error)));
+  $('stake-minimum').textContent=t('stakeMinimum')+tAda(q.minimumLovelace);
+  $('stake-amount-help').textContent=t(draft.error??'stakeAmountHelp');
+  button.hidden=!draft.changed;
+  button.disabled=locked||Boolean(draft.error);
+  if(draft.changed){
+    for(const id of ['review-principal','review-fee','review-activation'])$(id).textContent='—';
+  }
+  return draft.changed;
+}
 async function sign() {
   const prepared=quote;
+  if(stakeDraft(prepared)?.changed)return;
   if(prepared?.nativeStpPreview===true)return openNativeStpPreview(prepared);
   if(!requireTransactionWallet())return;
   if (!prepared || receiptState==='awaiting') return;
@@ -2265,6 +2299,12 @@ function setLanguage(next){
 const slideSign=bindSlideSign($('slide-sign-track'),$('confirm-transaction'),sign);
 function cancelReview(){if(!busy){if(quote?.nativeStpPreview===true)clearTimeout(quote.estimateTimer);quote=null;slideSign.reset();render();}}
 $('cancel-transaction').onclick=cancelReview;
+$('stake-amount').oninput=()=>{feedback='';render();};
+$('stake-requote').onclick=()=>{
+  const draft=stakeDraft(quote);
+  if(!draft?.changed||draft.error||busy)return;
+  void prepare({action:'join',shop:quote.shop,tier:quote.tier,lovelace:quote.minimumLovelace,principalLovelace:draft.principal});
+};
 $('review-native-estimate-retry').onclick=()=>{if(quote?.nativeStpPreview===true){feedback='';void loadNativeStpEstimate(quote);}};
 $('evergreen-review').addEventListener('cancel',event=>{event.preventDefault();cancelReview();});
 function recoverReceiptClick(){return checkReceipt({publicOnly:receipt?.kind==='stake-to-perk'});}

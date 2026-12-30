@@ -1669,3 +1669,9 @@ body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-warning{color:#694b1a;ba
  body.v2-shell #wallet-view .wallet-page-governance,body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-card,body.v2-shell #wallet-view .wallet-smart-fallback{padding:18px 0 8px}
  body.v2-shell #wallet-view .wallet-page-empty{padding:26px 0}
 }
+
+#stake-editor{font-size:.85rem;color:#446252}
+#stake-editor>div{display:flex;align-items:center;gap:.55rem;margin:.4rem 0}
+#stake-amount{min-width:0;flex:1;padding:.55rem .7rem;font-size:1.1rem;border:1px solid #90ad98;border-radius:.7rem;background:white;color:#153d2f}
+#stake-requote{padding:.6rem .8rem;border:0;border-radius:.7rem;background:#153d2f;color:white;cursor:pointer}
+#stake-requote:disabled{opacity:.55}

@@ -1,6 +1,6 @@
 # Dyad API guide and daily changelog
 
-Cardano **Preprod only** · [Daily changelog](#daily-changelog)
+Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol portability](PROTOCOL-PORTABILITY.md)
 
 | Goal | Who calls | Reference |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ replayed edit. On 429 or 503 wait and recheck state before signing again.
 
 ### Stake subscriptions
 
-Candidate for Preprod. Serve the built `public/v2.subscription.mjs` and
+Fixed-minimum joins and exits are live on Preprod. Custom principal is a candidate feature. Serve the built `public/v2.subscription.mjs` and
 `public/autopay-assemble-guard.mjs` together in the same directory on your HTTPS site.
 Copy both files from the same website build after `bootstrap.sh`. The raw
 `core/scripts/autopay-assemble-guard.mjs` imports `@cardano-sdk/core`
@@ -91,7 +91,9 @@ All routes below use `/api/protocol/v1/subscriptions`. POST JSON with
 | GET `/receipts/{txHash}/{expiresAtSlot}` | Transaction hash and slot from quote | `txHash`, `status`, `block` when included |
 
 Use the selected merchant and offer from public reads. Lovelace values are
-decimal strings. Request the listed amount exactly. The SDK checks transaction
+decimal strings. Pass the current `offer.minimumLovelace` unchanged as
+`lovelace` to detect price changes. Omit `principalLovelace` to use that
+minimum, including with the original SDK. The SDK checks transaction
 inputs, outputs and fees against the preview and compares the assembled body.
 
 ```js
@@ -120,6 +122,44 @@ const exitQuote = await quoteSubscription(identity,
   {action: 'exit', merchantId: savedJoin.merchantId, ...savedJoin.position});
 // Review again, then use confirmQuote(exitQuote).
 ```
+
+#### Member-selected principal (candidate)
+
+On Stake, select a merchant and tier. Edit the tADA amount in the existing
+review dialog and choose **Update preview**. Signing stays disabled until
+the input matches the quoted principal. Check the refreshed fees, slide
+to sign and watch the background receipt. Use the same v1 quote endpoint
+and SDK from an external site. For a 10 tADA offer, request 12.345678 tADA
+with the following intent, then call `confirmQuote(custom)` after review.
+
+```js
+const custom = await quoteSubscription({...identity, utxos: await api.getUtxos() ?? []},
+  {action: 'join', merchantId: merchant.merchantId, offerId: offer.offerId,
+   lovelace: offer.minimumLovelace, principalLovelace: '12345678'});
+// custom.minimumLovelace === '10000000'
+// custom.principalLovelace === '12345678'
+```
+
+- Use the matching candidate API and SDK together. The published fixed-only
+  API does not support a custom principal. V2 retains the fixed flow.
+- Use integer Lovelace strings without leading zeros. The UI accepts up to
+  six decimals and converts with BigInt. The existing range is 2–1,000,000
+  tADA. Invalid encoding or range returns 400 `invalid-principal`. A valid
+  amount below the selected minimum returns 409 `below-minimum`.
+- The builder uses current chain parameters and checks the exact output.
+  Fund principal, any activation payment and the network fee from ordinary
+  funds, leaving enough for valid change. Activation uses the actual principal.
+  Requote after any change. Assembly checks the catalog minimum again.
+- Above-minimum joins use label 674 `instant-v3`. The marker binds the selected
+  offer, principal and quoted minimum. Only that enabled offer may qualify
+  under current rules. Extra principal cannot buy a higher tier. Existing
+  fixed markers retain their previous threshold policy. An existing position
+  cannot be topped up through this flow.
+- Check the exact outpoint and merchant binding. Public reads do not prove
+  wallet ownership. Partner access, snapshot participation and reward payment
+  are separate. Pending or snapshot-verified status never proves a payout.
+
+#### Fees and recovery
 
 Display `principalLovelace`, network `feeLovelace` and join
 `activationLovelace` (zero when disabled or waived). A join uses confirmed
@@ -158,10 +198,19 @@ errors or missing evidence. HTTP 200 alone does not grant membership.
 
 ### 2026-12-30
 
+- [Custom principal candidate](https://github.com/kkklaugh/Dyad/compare/d19ddc1...feat/member-stake-amount) · [Usage](#member-selected-principal-candidate) and [portability inventory](PROTOCOL-PORTABILITY.md). Local CBOR and gateway fixtures covered 12.345678 tADA, exact exit, stale prices, insufficient funds and tier isolation. Chromium used a simulated wallet and API. No custom transaction was broadcast.
+- [Deployed d19ddc1](https://github.com/kkklaugh/Dyad/commit/d19ddc137f6ea68e5cbdc53e0cf01b91aac0921e) · Real Preprod, fixed minimum, external SDK and an isolated test signer. All three receipts reached `included`. The second join used only the first join's change at index 1. The exit spent only the second position, returning 9,834,455 Lovelace. Bob remained unspent at verification. This confirms isolation, with Ouro Pass active membership still unverified.
+
+| Action | Public transaction or outpoint | Block | Fee (Lovelace) |
+| --- | --- | ---: | ---: |
+| Bob Studio 10 tADA | `c211bab8e08eacee8e06feb4c054307299e2e807dfa66b8151f2c06c288b7a6c#0` | 5590239 | 181165 |
+| JIM shop 10 tADA | `fd07dd1183e85a95d2f497204eacf58311291f29507c0e181a0242a3a2399ff1#0` | 5590240 | 181165 |
+| Exit JIM | `ac5cae9997c00be0f66f1093f048efd4d110f131793c8db3772d4a88fa0b26ae` | 5590242 | 165545 |
+
 - Review follow-up to [671fe3f](https://github.com/kkklaugh/Dyad/commit/671fe3f) · Unsigned recovery hides unlisted IDs. The SDK checks plain inputs, merchant credentials and activation output count. Receipt polls skip catalog authentication. Only included receipts allow five seconds of caching. Malformed references return HTTP 400 `invalid-receipt-ref`. The website build now runs the two-merchant regression.
 
-- [Candidate changes from cd16b89](https://github.com/kkklaugh/Dyad/compare/cd16b89...feat/protocol-subscription-v1) · [Stake subscriptions](#stake-subscriptions) adds v1 quote, assemble and receipt routes. The existing Stake page uses the same SDK for ordinary CIP-30 wallets. Legacy V2 routes remain available. Pay, Yield and native wallet flows retain their existing APIs.
-- Local gateway fixtures used matching Vercel rewrite parameters, two merchants and real transaction construction. Joining B used only A's change. Exiting B preserved A. Invalid witnesses were rejected. Chromium exercised both sliders, refusal, expiry and a separate HTTPS origin with a simulated wallet and API. Positive signatures, submission and chain inclusion were simulated. No live transaction or deployment.
+- [Original subscription changes](https://github.com/kkklaugh/Dyad/compare/cd16b89...d19ddc1) · [Stake subscriptions](#stake-subscriptions) adds v1 quote, assemble and receipt routes. The existing Stake page uses the same SDK for ordinary CIP-30 wallets. Legacy V2 routes remain available. Pay, Yield and native wallet flows retain their existing APIs.
+- Local gateway fixtures used matching Vercel rewrite parameters, two merchants and real transaction construction. Joining B used only A's change. Exiting B preserved A. Invalid witnesses were rejected. Chromium exercised both sliders, refusal, expiry and a separate HTTPS origin with a simulated wallet and API. Positive signatures, submission and chain inclusion were simulated. The live verification is recorded separately above.
 
 ### 2026-12-29
 

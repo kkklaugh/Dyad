@@ -20,9 +20,12 @@ export const stakeOffer = (offers,id) => offers.find(x=>x.id===id && x.enabled!=
 export const observesStake = shop => shop.hadStake!==false || shop.offers.some(o=>o.enabled!==false);
 
 // Original fixed markers stay readable. The versioned native marker binds the exact new amount.
-export function stakeMarkerAmount(mark) {
+export function stakeMarkerAmount(mark,allowMemberAmount=false) {
   if (!Array.isArray(mark) || mark[0]!==version || mark[1]!==network || !getTier(mark[4])) return null;
   if (mark.length===5 || mark.length===10) return getTier(mark[4]).lovelace;
+  // v3 distinguishes a member-selected principal from historical price markers.
+  if(allowMemberAmount===true && mark.length===12 && mark[5]==='instant-v3' && validTierLovelace(mark[9]) &&
+     validTierLovelace(mark[10]) && BigInt(mark[9])>BigInt(mark[10]) && hash32.test(mark[11]??''))return mark[9];
   return mark.length===11 && mark[5]==='instant-v2' && validTierLovelace(mark[9]) && hash32.test(mark[10]??'') ? mark[9] : null;
 }
 
@@ -60,6 +63,12 @@ function positionAmount(p) {
   return BigInt(p.lovelace);
 }
 
+// Historical positions retain the existing threshold policy. Extra principal
+// on a v3 position never changes the selected offer.
+export function meetsStakeOffer(position,offerId,minimum,amount){
+  return amount!==null&&(!position.memberSelected||position.tier===offerId)&&amount>=minimum;
+}
+
 function enabledThresholds(offers) {
   return offers.filter(o=>o.enabled!==false && getTier(o.id))
     .map(o=>({id:o.id,principal:BigInt(stakeLovelace(o))}));
@@ -78,7 +87,7 @@ export function evaluateEligibility({offers, positions, activeEpoch, activeStake
   for (const p of positions) {
     const target=p.live?positionAmount(p):null;
     if (target===null) continue;
-    const available = enabled.filter(tier=>tier.principal<=target);
+    const available = enabled.filter(tier=>meetsStakeOffer(p,tier.id,tier.principal,target));
     if (!available.length) continue;
     const qualified = p.confirmed && included(p.epoch) && included(activeEpoch) &&
       activeEpoch >= p.epoch + 2 && typeof activeStake === 'string' &&
@@ -136,9 +145,8 @@ export function activationQuote({lovelace,annualRate,nowSeconds,epochStart,epoch
 }
 export function evaluateAccess({offers,positions,activeEpoch,activeStake,freeLegacy=false}) {
   const established=evaluateEligibility({offers,positions,activeEpoch,activeStake});
-  const instant=positions.filter(p=>p.live && (p.transactionConfirmed??p.confirmed) && (p.instantVerified || freeLegacy&&p.legacy===true))
-    .map(positionAmount).filter(n=>n!==null);
-  const eligible=enabledThresholds(offers).filter(t=>instant.some(n=>n>=t.principal));
+  const instant=positions.filter(p=>p.live && (p.transactionConfirmed??p.confirmed) && (p.instantVerified || freeLegacy&&p.legacy===true));
+  const eligible=enabledThresholds(offers).filter(t=>instant.some(p=>meetsStakeOffer(p,t.id,t.principal,positionAmount(p))));
   const best=tiers.findLast(t=>t.id===established.tier||eligible.some(x=>x.id===t.id))?.id??null;
   const pendingTier=established.pendingTier&&(!best||tiers.findIndex(t=>t.id===established.pendingTier)>tiers.findIndex(t=>t.id===best))?established.pendingTier:null;
   return {state:best?'eligible':pendingTier?'pending':'inactive',tier:best,pendingTier};

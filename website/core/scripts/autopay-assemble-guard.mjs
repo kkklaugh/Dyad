@@ -162,6 +162,9 @@ export function assertSubscriptionPreview(q,wallet){
  const mark=tx.toCore().auxiliaryData?.blob?.get(674n)?.get('msg');
  check(mark?.[0]==='dyad-evergreen-v1'&&mark[1]==='preprod'&&mark[4]===q.offerId);
  check(typeof mark[2]==='string'&&typeof mark[3]==='string'&&/^[a-f0-9]{56}$/.test(mark[2])&&/^[a-f0-9]{56}$/.test(mark[3])&&mark[2]!==payment&&mark[3]!==addr.slice(58));
+ const minimum=BigInt(q.minimumLovelace);
+ check(principal>=minimum);
+ if(principal>minimum)check(mark.length===12&&mark[5]==='instant-v3'&&mark[9]===q.principalLovelace&&mark[10]===q.minimumLovelace);
  const position=outputs[q.outputIndex];
  check(position&&position.address().toBytes()==='00'+payment+mark[3]&&position.address().toBech32()===q.hybridAddress&&position.amount().coin()===principal);
  let activation=0n,recipients=0;

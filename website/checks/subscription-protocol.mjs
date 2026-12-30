@@ -8,6 +8,7 @@ import {canonicalPreprod,legacyCatalogPath,normalPeriodMs} from '../core/scripts
 import {evergreenChain} from '../.work/off-chain/evergreen-chain.mjs';
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '../public/v2.subscription.mjs';
 import {assertSubscriptionPreview} from '../public/autopay-assemble-guard.mjs';
+import {evaluateAccess,evaluateEligibility,walletIdentity} from '../core/scripts/evergreen-policy.mjs';
 import {gateway} from './protocol-gateway.mjs';
 const require=createRequire(new URL('../../off-chain/package.json',import.meta.url));
 const {cst}=require('@meshsdk/core'),{Serialization,Cardano}=require('@cardano-sdk/core'),cbor=require('cbor');
@@ -36,6 +37,10 @@ const provider=async(url,init)=>{
      return {address,utxo_set,script_address:false,balance:String(utxo_set.reduce((sum,u)=>sum+Number(u.value),0))};
    }));
   }
+  if(path==='utxo_info')return Response.json(input._utxo_refs.map(ref=>{
+    const [tx_hash,i]=ref.split('#'),tx_index=Number(i);
+    return {tx_hash,tx_index,is_spent:!live.some(u=>u.tx_hash===tx_hash&&u.tx_index===tx_index)};
+  }));
   if(path==='address_utxos')return Response.json(live.filter(u=>input._addresses.includes(u.address)));
   if(path==='tx_info')return Response.json(input._tx_hashes.map(h=>transactions.get(h)).filter(Boolean));
   if(path==='account_info')return Response.json(input._stake_addresses.map(stake_address=>({stake_address,status:'registered',delegated_pool:pool})));
@@ -86,7 +91,7 @@ for(const production of [true,false]){
     assert.equal((await res.json()).code,'invalid-receipt-ref');
   }
   const wallet=rows=>({changeAddress:base,networkId:0,utxos:rows.map(encode)});
-  const join=(shop,rows)=>quoteSubscription(wallet(rows),{action:'join',merchantId:shop.id,offerId:'sPlus',lovelace:'10000000'},host);
+  const join=(shop,rows,principalLovelace)=>quoteSubscription(wallet(rows),{action:'join',principalLovelace,merchantId:shop.id,offerId:'sPlus',lovelace:'10000000'},host);
   const decode=q=>Serialization.Transaction.fromCbor(q.unsignedCbor);
   function confirm(q){
     const tx=decode(q),body=tx.body();
@@ -114,7 +119,19 @@ for(const production of [true,false]){
   enterprise.value='20000000';
   await join(B,[enterprise]);
   live.pop();
-  const b=await join(B,live);
+  B.offers.push({id:'sPro',perks:'Higher',lovelace:'12000000'});
+  const legacy=await send('/api/v2/evergreen/quote',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({wallet:wallet(live),action:'join',shop:B.id,tier:'sPlus',lovelace:'10000000'})},host);
+  assert.equal((await legacy.json()).principalLovelace,'10000000');
+  const fixed=await join(B,live);
+  assert.equal(fixed.principalLovelace,'10000000');
+  for(const bad of ['10000000.1','01','1e7',10000000,null,'1000000000001'])
+    await assert.rejects(join(B,live,bad),{code:'invalid-principal'});
+  await assert.rejects(join(B,live,'9999999'),{code:'below-minimum'});
+  await assert.rejects(join(B,live,'20000000'),{code:'no-funds'});
+  const b=await join(B,live,'12345678');
+  assert.equal(b.minimumLovelace,'10000000');
+  assert.equal(b.principalLovelace,'12345678');
   const withDatum=cbor.decodeFirstSync(encode(change));
   withDatum[1].push(Buffer.alloc(32));
   assert.throws(()=>assertSubscriptionPreview(b,{...wallet([]),utxos:[cbor.encode(withDatum).toString('hex')]}),/differs from preview/);
@@ -148,7 +165,25 @@ for(const production of [true,false]){
     assert.ok(live.includes(positionA));
     return result;
   };
+  quotes.set(b.txHash,b);
+  state.shops[1].offers[0].lovelace='11000000';
+  await assert.rejects(assemble(b),{code:'price-changed'});
+  delete state.shops[1].offers[0].lovelace;
   await simulate(b);
+  head.block_no++;
+  const evidence=await chain.observe(walletIdentity(B.address),walletIdentity(base));
+  const args={...evidence,offers:B.offers};
+  assert.equal(evaluateAccess(args).tier,'sPlus');
+  assert.equal(evaluateEligibility(args).state,'pending');
+  assert.equal(evaluateEligibility({...args,activeEpoch:12,activeStake:'12345678'}).tier,'sPlus');
+  assert.equal(evaluateAccess({...args,offers:B.offers.slice(1)}).tier,null);
+  assert.equal(evaluateAccess({...args,offers:[{id:'sPlus',lovelace:'12345679'}]}).tier,null);
+  const readPosition=async()=> (await (await send('/api/protocol/v1/positions/'+b.txHash+'/'+b.outputIndex)).json()).position;
+  const position=await readPosition();
+  assert.equal(position.merchantId,B.id);
+  assert.equal(position.currentOfferId,'sPlus');
+  assert.equal(position.rewardStatus,'pending');
+  assert.equal(position.principalLovelace,b.principalLovelace);
   const exit=(merchantId,position)=>quoteSubscription(wallet([]),{action:'exit',merchantId,...position},host);
   await assert.rejects(exit(A.id,b.position),{code:'exit-output'});
   assert.equal((await exit(undefined,b.position)).merchantId,B.id);
@@ -159,7 +194,9 @@ for(const production of [true,false]){
   const e=await exit(B.id,b.position);
   assert.equal(e.merchantId,B.id);
   assert.deepEqual(e.position,b.position);
+  assert.equal(e.principalLovelace,b.principalLovelace);
   await simulate(e);
+  assert.equal((await readPosition()).status,'spent');
   assert.ok(!live.some(u=>u.tx_hash===b.txHash&&u.tx_index===b.outputIndex));
   head.abs_slot=e.expiresAtSlot+120;
   await assert.rejects(assemble(e),{code:'preview-expired'});

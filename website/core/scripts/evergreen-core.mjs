@@ -15,7 +15,7 @@ import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
 import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
+import {evaluateAccess,evaluateEligibility,validTierLovelace, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
 const path = '/api/v2/evergreen';
 const statuses = {'cache-control':'no-store','x-content-type-options':'nosniff'};
@@ -724,7 +724,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if (!['position','quote'].includes(action)) return reject('not-found',404);
       const {wallet} = input;
       if (wallet?.networkId!==0 || !walletIdentity(wallet.changeAddress)) return reject('wallet-address');
-      let preview,activationFee=false,requestedStake;
+      let preview,activationFee=false,minimumLovelace,requestedStake;
       if (action==='quote' && input.action==='exit') {
         if (!hash32.test(input.txHash??'') || !index(input.outputIndex) || input.outputIndex>65535) return reject('outpoint');
         const {state}=await read();if(nativeProductBlocks(state,walletAccounting.ownerKey(walletIdentity(wallet.changeAddress))))return reject('wallet-state-changed',409);
@@ -752,9 +752,12 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         }
         const offer=stakeOffer(shop.offers,input.tier);
         if (input.action!=='join' || !shop.public || !offer) return reject('not-listed',409);
-        requestedStake=stakeLovelace(offer);
-        if ((input.lovelace!==undefined || offer.lovelace!==undefined) && requestedStake!==input.lovelace)
+        minimumLovelace=stakeLovelace(offer);
+        if ((input.lovelace!==undefined || offer.lovelace!==undefined) && minimumLovelace!==input.lovelace)
           return reject('price-changed',409);
+        requestedStake=subscription&&input.principalLovelace!==undefined?input.principalLovelace:minimumLovelace;
+        if(!validTierLovelace(requestedStake))return reject('invalid-principal');
+        if(BigInt(requestedStake)<BigInt(minimumLovelace))return reject('below-minimum',409);
         const owner = walletIdentity(shop.address);
         if (isSelf(walletIdentity(wallet.changeAddress),owner)) return reject('same-role',409);
         if (!await chain.registered(owner.stake)) return reject('stake-registration',409);
@@ -764,14 +767,14 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         if(pending&&pending.until>(await chain.tip()).slot)return reject('join-pending',409);
         if(await chain.hasPosition(owner,member))return reject('already-subscribed',409);
         activationFee=shop.activationFee===true;
-        preview = await chain.join(wallet,owner,{...getTier(input.tier),lovelace:requestedStake},activationFee);
+        preview = await chain.join(wallet,owner,{...getTier(input.tier),minimumLovelace,lovelace:requestedStake},activationFee);
       }
       const {previewRecord,...summary} = preview;
       const source=input.action==='join'?summary:input;
       const binding=subscription?{apiVersion:'1',merchantId:input.shop,offerId:input.tier,action:input.action,
-        position:{txHash:source.txHash,outputIndex:source.outputIndex}}:undefined;
+        minimumLovelace,principalLovelace:summary.principalLovelace,position:{txHash:source.txHash,outputIndex:source.outputIndex}}:undefined;
       return reply({...summary,...binding,ticket:seal(purpose,{...(subscription?{binding,caller}:{}),origin:url.origin,expires:clock()+120000,action:input.action,
-        shop:input.shop,tier:input.tier,activationFee,stakeLovelace:requestedStake,member:walletIdentity(wallet.changeAddress),preview:{network,txHash:summary.txHash,expiresAtSlot:summary.expiresAtSlot,previewRecord}})});
+        shop:input.shop,tier:input.tier,activationFee,stakeLovelace:minimumLovelace,member:walletIdentity(wallet.changeAddress),preview:{network,txHash:summary.txHash,expiresAtSlot:summary.expiresAtSlot,previewRecord}})});
     } catch (e) {
       const safe = new Set(['no-funds','same-role','unverified-wallet','wallet-size','wallet-address','no-stake','exit-output','witness-format','witness-mismatch','witness-incomplete','activation-unavailable','epoch-transition','pay-amount','directory-full']);
       if(e?.code==='directory-unavailable'){

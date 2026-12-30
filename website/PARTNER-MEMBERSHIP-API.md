@@ -170,7 +170,9 @@ if (!canUnlock) {
 
 V1 is intentionally restricted to the current real V2 membership rules and
 published merchant offers (sPlus/sPro/sUltra), including existing activation and
-snapshot policies. A configurable/custom ADA amount, standalone SPO onboarding
+snapshot policies. For candidate member-selected positions, the principal
+can exceed the minimum without upgrading the selected tier. Check the returned
+tier and access basis. A standalone SPO onboarding
 session, webhook, SDK installation, automatic revenue payout and mainnet
 operation are **not** introduced here. An SPO may use its own Basic verification
 and add this API's Premium result in its own permission model. The existing

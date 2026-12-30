@@ -15,12 +15,12 @@ const same=(a,b)=>a?.txHash===b?.txHash&&a?.outputIndex===b?.outputIndex;
 
 export async function quoteSubscription(wallet,intent,base=preprod){
  const {networkId,changeAddress,utxos}=wallet;
- const {action,merchantId,offerId,lovelace,txHash,outputIndex}=intent;
+ const {action,merchantId,offerId,lovelace,principalLovelace=lovelace,txHash,outputIndex}=intent;
  const join=action==='join';
  const q=await request(base,'quote',{action,merchantId,wallet:{networkId,changeAddress,...(join?{utxos}:{})},
-   ...(join?{offerId,lovelace}:{txHash,outputIndex})});
+   ...(join?{offerId,lovelace,principalLovelace}:{txHash,outputIndex})});
  if(q.action!==action||merchantId!==undefined&&q.merchantId!==merchantId||
-   !same(q.position,join?q:intent)||join&&(q.offerId!==offerId||q.principalLovelace!==lovelace))
+   !same(q.position,join?q:intent)||join&&(q.offerId!==offerId||q.minimumLovelace!==lovelace||q.principalLovelace!==principalLovelace))
    throw Error('Invalid subscription quote');
  assertSubscriptionPreview(q,wallet);
  return q;

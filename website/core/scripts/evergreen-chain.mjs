@@ -114,7 +114,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   // Exit still needs to recognize historical outputs excluded from membership.
   function parseOwnedOutput(tx,outputIndex,member,expected) {
     const mark = tx?.metadata?.['674']?.msg;
-    const lovelace = stakeMarkerAmount(mark);
+    const lovelace = stakeMarkerAmount(mark,true);
     if (!lovelace || !hash28.test(mark[2]) || !hash28.test(mark[3]) || tx.valid_contract===false ||
         tx.collateral_inputs?.length || tx.plutus_contracts?.length) return null;
     const owner = {payment:mark[2],stake:mark[3]};
@@ -125,9 +125,9 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
         !tx.inputs.every(row=>paymentAt(row.payment_addr?.bech32)===member.payment)) return null;
     const [output] = outputs;
     if (output.tx_hash!==tx.tx_hash || output.tx_index!==outputIndex || output.value!==lovelace || !plain(output)) return null;
-    const legacy=mark.length===5,custom=mark.length===11;
+    const legacy=mark.length===5,custom=mark.length>=11,memberSelected=mark.length===12;
     let instantVerified=false,activationLovelace=null;
-    if(!legacy && (custom?mark[5]==='instant-v2':mark[5]==='instant-v1') && (mark[6]===String(tx.epoch_no)||mark[8]==='0'&&mark[6]===String(tx.epoch_no-1)) && decimal.test(mark[7]??'') &&
+    if(!legacy && (custom||mark[5]==='instant-v1') && (mark[6]===String(tx.epoch_no)||mark[8]==='0'&&mark[6]===String(tx.epoch_no-1)) && decimal.test(mark[7]??'') &&
       Number(mark[7])>=tx.tx_timestamp && Number(mark[7])-tx.tx_timestamp<=360 && decimal.test(mark[8]??'') && hash32.test(mark.at(-1)??'')){
       const authenticated=authenticate(mark.slice(0,-1),member);
       const paid=mark[8],recipient=hybridAddress(owner.payment,owner.stake);
@@ -137,7 +137,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
         instantVerified=true;activationLovelace=paid;
       }
     }
-    return {txHash:tx.tx_hash,outputIndex,tier:mark[4],lovelace,epoch:tx.epoch_no,owner,block:tx.block_height,createdAt:tx.tx_timestamp,legacy,custom,instantVerified,activationLovelace};
+    return {txHash:tx.tx_hash,outputIndex,tier:mark[4],lovelace,epoch:tx.epoch_no,owner,block:tx.block_height,createdAt:tx.tx_timestamp,legacy,custom,memberSelected,instantVerified,activationLovelace};
   }
   // Query several hybrid addresses at once; no full-catalog N+1 indexer polling.
   async function positionsMany(owners,member) {
@@ -378,7 +378,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       }
       const after=await tip();
       if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
-      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,lovelace:p.lovelace,creationEpoch:p.epoch,
+      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,memberSelected:p.memberSelected,lovelace:p.lovelace,creationEpoch:p.epoch,
         confirmedBlock:p.block,observedTipBlock:before.height,currentEpoch:before.epoch,confirmations,live,
         poolId:currentPool,snapshotEpoch,snapshotPoolId,rewardStatus};
     },
@@ -476,9 +476,10 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
           epochStart:epoch.start_time,epochEnd:epoch.end_time,coinsPerUtxoSize:Number(params.coinsPerUtxoSize)});
         if(!fee)throw Object.assign(Error('activation'),{code:'activation-unavailable'});
       }
+      const memberSelected=tier.minimumLovelace!==undefined&&tier.minimumLovelace!==tier.lovelace;
       const custom=tier.lovelace!==getTier(tier.id)?.lovelace;
-      const mark=[...marker(owner,tier.id),custom?'instant-v2':'instant-v1',String(head.epoch),String(now+300),fee.activationLovelace,
-        ...(custom?[tier.lovelace]:[])];
+      const mark=[...marker(owner,tier.id),memberSelected?'instant-v3':custom?'instant-v2':'instant-v1',String(head.epoch),String(now+300),fee.activationLovelace,
+        ...(memberSelected?[tier.lovelace,tier.minimumLovelace]:custom?[tier.lovelace]:[])];
       const signature=authenticate(mark,member);
       const checkedTip=async()=>{const current=await tip();if(activationFee&&(current.epoch!==head.epoch||epochEnd-Math.floor(clock()/1000)<(nativeProduct===true?250:130)))
         throw Object.assign(Error('epoch transition'),{code:'epoch-transition'});

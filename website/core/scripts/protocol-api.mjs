@@ -1,6 +1,6 @@
 // Public STP protocol v1. Registry data and ledger facts are distinct.
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
-import {hash32,merchantId,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
+import {hash32,merchantId,meetsStakeOffer,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
 export const subscriptionAction=/^\/api\/protocol\/v1\/subscriptions\/(quote|assemble)$/;
 export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;
 export const protocolPath=/^\/api\/protocol\/v1(?:\/|$)/;
@@ -70,7 +70,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
         const {txHash,outputIndex,tier,lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,
           confirmations,live,poolId,snapshotEpoch,snapshotPoolId,rewardStatus}=result;
         const matchedOffer=match
-          ? tiers.findLast(t=>match.offers.some(o=>o.id===t.id&&o.enabled!==false&&BigInt(stakeLovelace(o))<=BigInt(lovelace)))?.id??null
+          ? tiers.findLast(t=>match.offers.some(o=>o.id===t.id&&o.enabled!==false&&meetsStakeOffer(result,o.id,BigInt(stakeLovelace(o)),BigInt(lovelace))))?.id??null
           : null;
         return respond({observedAt:observedAt(),position:{
           txHash,outputIndex,merchantId:match?.id??null,merchantBinding:match?'dyad-catalog':'unlisted-or-unknown',

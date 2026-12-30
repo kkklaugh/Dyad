@@ -11,7 +11,7 @@ export function evergreenVolumeFromTransactions(transactions,owners,{hybridAddre
     if(!hash32.test(tx?.tx_hash??'')||!index(tx.block_height)||tx.block_height>tip-2||tx.block_height<evergreenStartBlock||seen.has(tx.tx_hash))continue;
     seen.add(tx.tx_hash);
     const msg=tx.metadata?.['674']?.msg;
-    const principal=stakeMarkerAmount(msg);
+    const principal=stakeMarkerAmount(msg,true);
     if(!principal||!hash28.test(msg[2])||!hash28.test(msg[3]))continue;
     const owner=merchant.get(msg[2]+':'+msg[3]);
     if(!owner||tx.valid_contract===false||tx.collateral_inputs?.length||tx.plutus_contracts?.length||tx.assets_minted?.length||!tx.inputs?.length)continue;
