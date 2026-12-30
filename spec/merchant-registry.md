@@ -1,0 +1,107 @@
+# Merchant Registry v1 · local Preprod PoC
+
+A merchant can publish without a shared writer, database secret or approval.
+The registry authenticates control of keys and declared rules. Brand rights,
+KYB, actual pool delegation, membership and rewards require separate evidence.
+
+## Identity and state
+
+Pin network magic 1 and a trusted build of the V3 validator. Both handlers
+share one script hash. The ID is the tuple (network, policy ID, asset name).
+The asset name is the 32-byte transaction hash of an ordinary merchant seed
+at index **0**. Only that output can authorize minting exactly one unit.
+No seed reuse, burn or common mutable root. One operator can register
+multiple identities with distinct seeds. A catalog merchantId cannot be
+converted to this ID. Never accept a policy supplied by the merchant.
+
+Use the enterprise script address derived from that hash. Each state has
+only ADA and one identity token, an inline datum and no reference script.
+The ledger enforces minimum ADA. The state stays funded when disabled.
+The script does not custody subscription principal. Never send unrelated
+assets to this address. There is no rescue path.
+
+### Ordered Plutus Data schema
+
+Both records use constructor 0. Booleans use constructors 0/1 with no
+fields for false/true. Both redeemers are Void. Hex below is lowercase.
+The SDK maps records to the following fields in order.
+
+| Field | Encoding and meaning |
+| --- | --- |
+| admin, payment, stake | Three immutable 28-byte key hashes. Management, declared payout and delegation respectively. Payment may differ and carries no proof of possession. |
+| pool | Declared 28-byte pool operator key hash. Decode Bech32 pool IDs before comparison. |
+| rulesVersion | Integer 1, threshold rules only. |
+| offers | Up to 24 records (offerId bytes16, minimumLovelace integer 2,000,000–1,000,000,000,000, enabled boolean). Decimal strings in JS. Unique IDs within a revision, no price order. |
+| metadataHash | SHA-256 of exact merchant-hosted file bytes, 32 bytes. |
+| uriHex | Optional locator as up to 256 bytes, empty for none. Encode UTF-8 to hex. |
+| active | Boolean. Active requires at least one enabled offer. |
+| revision | Integer starting at 0 and incrementing by one per spend. SDK accepts safe integers. |
+
+Keep offer IDs stable on rename, price changes and disable. Clients must
+retain historical revisions and never reuse retired IDs for unrelated terms.
+The validator cannot determine semantic reuse. Pin the unit, revision and
+outpoint for historical terms. Keep images, names and descriptions off-chain,
+key descriptions by offer ID and include image digests for integrity.
+Verify the original bytes before parsing. Missing metadata leaves rules
+readable. Treat content and links as untrusted. The SDK does not fetch URIs.
+
+## Local exercise
+
+From the root with Aiken 1.1.24 and the locked off-chain dependencies installed:
+
+```sh
+(cd on-chain && aiken check -m 'merchant_registry.{..}')
+just -f on-chain/Justfile build
+node off-chain/scripts/merchant-registry.test.mjs
+```
+
+Use the existing Mesh integration in a merchant-controlled Node app. Pass
+the trusted local blueprint and a synced Preprod provider. A missing
+blueprint returns null. Use the existing merchant SDK's newStakeOfferId()
+once for each new offer. The following is a transaction plan, with the
+same merchant controls as register, configure and unlist.
+
+```js
+import {merchantRegistry, metadataHash} from './off-chain/scripts/merchant-registry.mjs';
+const api = merchantRegistry(blueprint, provider);
+if (!api) throw Error('Build the registry blueprint first');
+const state = {admin, payment:admin, stake, pool, rulesVersion:1,
+  offers:[{offerId, minimumLovelace:'10000000', enabled:true}],
+  metadataHash:metadataHash(fileBytes), uriHex:'', active:true, revision:0};
+const registration = api.register(seed, state, deposit);
+// After independent confirmation of that transaction
+const current = await api.read(seed.txHash, fileBytes);
+const edit = await api.update(seed.txHash, current.state.revision, {
+  offers:[{...state.offers[0], minimumLovelace:'12000000'}]
+}, deposit);
+// Only after that edit confirms
+const disable = await api.update(seed.txHash, 1, {active:false}, deposit);
+```
+
+1. Choose a fresh key/key ordinary Mesh seed (txHash, outputIndex 0,
+   address, value). Supply deposit in Lovelace as bigint sized for the
+   output. Register requires admin and stake hashes in required signers
+   and both ledger witnesses. The seed must spend the admin payment key.
+2. For each plan use a Preprod Mesh TxBuilder with the same provider and
+   `builder.build(plan.actions, {payer})`. Restrict payer and collateral to
+   approved ordinary merchant funds. Evaluate scripts, balance, review
+   inputs, outputs, deposit, collateral and fees, then obtain wallet
+   transaction signatures. CIP-8 alone cannot authorize ledger changes.
+   Wallet support for a stake witness must be verified. Submit once and
+   confirm before rereading. No signing or submission in this module.
+3. Edits require the old admin, consume the exact current output, mint
+   nothing under this policy and recreate one state with the same keys
+   and token. Concurrent edits conflict on the spent input. Reload before
+   retrying. Disable preserves identity and history. Reactivation is possible.
+4. Independent indexers can enumerate unspent outputs at api.address,
+   filter by api.policyId and 32-byte name, then call api.read per seed.
+   Use a trusted, complete ledger view with rollback handling. A single
+   provider is a trust boundary. Missing, duplicate or unavailable results
+   cannot authorize access. Verify actual delegation separately against
+   ledger stake records and the active snapshot pool before counting stake.
+
+Local tests exercise Aiken transaction contexts and real Mesh plan CBOR
+with simulated UTxOs. No live mint, wallet, cost estimation, maximum-size
+budget test, migration, discovery service or production endpoint. Existing
+catalog APIs, activation rules, v1–v4 markers and exact exits remain separate.
+A future link needs explicit merchant authorization and historical binding.

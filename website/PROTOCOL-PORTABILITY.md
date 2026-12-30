@@ -29,11 +29,11 @@ version status and Preprod evidence.
    distinct. Encode Lovelace as integer strings. Preserve historical markers.
 2. For legacy above-minimum joins, the metadata message is
    `[scheme, network, merchantPayment, merchantStake, offerId, "instant-v3", epoch, deadline, activationLovelace, principalLovelace, minimumLovelace, mac]`.
-   Candidate `instant-v4` uses the same field order with an opaque offer ID
+   Deployed `instant-v4` uses the same field order with an opaque offer ID
    or a retained legacy ID. Bind even the minimum purchase to that ID.
    Port `customerStakeAmount` and marker fixtures with the Stake adapter.
    Keep mutable names and descriptions in catalog projections. The frozen
-   native parser remains separate. A chain registry is future work.
+   native parser remains separate. The local registry PoC below remains separate.
    Match the hybrid output to the member payment credential and merchant
    stake credential. Check the exact hash, index, value and unspent status.
    The issuer MAC supports instant access and depends on the current service.
@@ -52,9 +52,9 @@ version status and Preprod evidence.
    Ouro Pass active-member acceptance, shared-repository extraction,
    live multi-position snapshot verification and an on-chain registry remain pending.
 
-## Two-level evidence candidate
+## Two-level evidence
 
-- **spec/** · [Wire schema](membership-evidence.schema.json) and [signing order, example and state definitions](API-GUIDE.md#two-level-evidence-candidate). This is a proposal for joint review.
+- **spec/** · [Wire schema](membership-evidence.schema.json) and [signing order, example and state definitions](API-GUIDE.md#two-level-evidence). This is a proposal for joint review.
 - **core/** · `core/scripts/membership-evidence.mjs` uses only JavaScript and BigInt. Pass a single validated subject/network observation. No transport, catalog or hosting dependency. Deduplicate before checking account coverage and summing.
 - **contracts/** · Direct outputs and assigned metadata 674 use the existing payment and stake credentials. No new on-chain code. The active account amount is a bound on selected outputs, never a second source of principal.
 - **sdk/** and **tests/** · `extras/v2.evidence.mjs` accepts a wallet and API origin. `checks/membership-evidence.mjs` exercises it through the gateway with local keys, mock storage and a simulated provider. Use the worker build described in `checks/subscription-protocol.mjs` first.
@@ -66,3 +66,30 @@ and the rules that turn evidence into membership. A pair of signatures
 shows joint control for this request, without proving a common derivation
 path or identifying a person. No portable signed attestation or Ouro Pass
 integration is implied.
+
+### Selected-output examples for a Leo pool merchant
+
+Use the same proved payment and stake key pair, Preprod pool and active
+Set epoch for all counted outputs. Values below are ADA after activation.
+
+| Case | Direct at Leo | Assigned to this merchant at Leo | L1 | L2 |
+| --- | ---: | ---: | ---: | ---: |
+| A · Split 5,000 from an original 10,000 | 5,000 | 5,000 | 10,000 | 5,000 |
+| B · Keep 5,000 direct and add 5,000 | 5,000 | 5,000 | 10,000 | 5,000 |
+| C · Direct stake delegated elsewhere | 0 | 5,000 | 5,000 | 5,000 |
+
+The merchant decides whether direct delegation is a prerequisite.
+Only selected outpoints count. `creationEpoch` dates the output. For
+`active`, `snapshotEpoch` identifies the active Set epoch and
+`snapshotPoolId` identifies its pool. Exclude `pending` and `exited`.
+`unknown` leaves totals unavailable. There is no guaranteed countdown.
+A split spends the old output while replacements may remain pending.
+L1 continuity during this gap requires joint specification and acceptance
+with Martin. Google identity and multi-wallet linking are future options.
+
+## Merchant registry candidate
+
+- **spec/** · [Identity, datum schema and flow](../spec/merchant-registry.md).
+- **contracts/** · `on-chain/validators/merchant_registry.ak` includes mint and spend tests. Export CIP-57 through `blueprint/plutus.json`.
+- **sdk/adapters/** · `off-chain/scripts/merchant-registry.mjs` consumes that blueprint and emits Mesh actions. Node hashing and provider lookup are replaceable. Keep wallet signing, finality and actual delegation checks outside the datum codec.
+- **tests/** · `off-chain/scripts/merchant-registry.test.mjs` exercises plan outputs using a simulated provider. No Vercel dependency, live mint or automatic catalog migration.

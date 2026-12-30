@@ -57,7 +57,7 @@ which is `null` for an unregistered wallet.
 
 1. Use `register` with a permanent `name`, or `profile` to resume.
 2. Pass the latest `merchantId` and `revision` on every edit. Use `configure`
-   to replace the full Stake list. The [flexible offers candidate](MERCHANT-PROTOCOL.md#minimal-site-integration)
+   to replace the full Stake list. The [flexible offers](MERCHANT-PROTOCOL.md#minimal-site-integration)
    accepts `{id:newStakeOfferId(),name:'Studio access',lovelace:'10000000'}`.
    Generate the ID once, retain it on rename and send `enabled:false` to disable.
    In /v2/merchant add a row, enter a name and minimum, optionally describe it,
@@ -276,11 +276,36 @@ Successful example, totals only, in decimal Lovelace strings:
   unknown states. Other errors include malformed input (400), proof or
   caller mismatch (403), replay or unlisted target (409), capacity (429).
 
+### Selected-output examples for a Leo pool merchant
+
+Use the same proved payment and stake key pair, Preprod pool and active
+Set epoch for all counted outputs. Values below are ADA after activation.
+
+| Case | Direct at Leo | Assigned to this merchant at Leo | L1 | L2 |
+| --- | ---: | ---: | ---: | ---: |
+| A · Split 5,000 from an original 10,000 | 5,000 | 5,000 | 10,000 | 5,000 |
+| B · Keep 5,000 direct and add 5,000 | 5,000 | 5,000 | 10,000 | 5,000 |
+| C · Direct stake delegated elsewhere | 0 | 5,000 | 5,000 | 5,000 |
+
+The merchant decides whether direct delegation is a prerequisite.
+Only selected outpoints count. `creationEpoch` dates the output. For
+`active`, `snapshotEpoch` identifies the active Set epoch and
+`snapshotPoolId` identifies its pool. Exclude `pending` and `exited`.
+`unknown` leaves totals unavailable. There is no guaranteed countdown.
+A split spends the old output while replacements may remain pending.
+L1 continuity during this gap requires joint specification and acceptance
+with Martin. Google identity and multi-wallet linking are future options.
+
 ## Daily changelog
+
+### 2026-12-31
+
+- [Registry PoC](../spec/merchant-registry.md) · Local Aiken and Mesh only. No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).
+- [Deployed dd36c13](https://github.com/kkklaugh/Dyad/commit/dd36c1306f3be26638334de44ddc615b635bbdd2) · Flexible Stake offers via merchant SDK and original UI. Use external CIP-30 for flexible menus. Preprod Utxos Club **API test mode**, offer `52bde119682f63f9a301a657ef950918`, instant-v4 minimum 10,000,000 and principal 12,345,678 Lovelace. Activation waived (0).
+- Join `cd2466b53f6ae14dd1269807d39c76e3786d6aa564ef4bf25aff50dc0bc8cd65#0` in block 5592234 cost 183,189 Lovelace. Exit `56867171c9d734d7ee52d219a650ecfcc106eb23355cc529519108ca9afe747c` in block 5592237 cost 165,545 and returned 12,180,133 Lovelace. Both included. Bob’s 10 tADA remained unspent. Position moved from pending to spent without an active snapshot.
 
 ### 2026-12-30
 
-- [Flexible Stake candidate](https://github.com/kkklaugh/Dyad/compare/34b3a75...feat/stake-offers) · Merchant SDK, catalog, subscription and position routes and original UI. Local signed merchant requests, simulated browser wallet, CBOR isolation and exit fixtures. No live v4 transaction. Use CIP-30 for new offers. Native Wallet and Pay retain fixed tiers.
 - [Deployed 34b3a75](https://github.com/kkklaugh/Dyad/commit/34b3a7556605745f4d6c1d56c9b10b5cbeed4fd0) · [Challenge, verification and SDK](#two-level-evidence). Public HTTP smoke and local CIP-8 with simulated providers. Live active snapshots and Ouro Pass remain unverified. Partner v1 and public GET contracts unchanged. Evidence nonces are isolated and the SDK checks the exact ordered, deduplicated references.
 - [Deployed 41b498c](https://github.com/kkklaugh/Dyad/commit/41b498c50bb3d772ef2ae403d9415a04c1b54e97) · JIM sPlus, minimum 10 tADA, principal 12,345,678 Lovelace. Join `5209146b007ca5d77b69785222a89173f414ee3727df5190c75f3b87c021e566#0` in block 5591662 cost 181,957. Exit `70e048801fef211025dc3fe38e3570548d3d9c0a984317ff917fe16fe4bcd1ac` in block 5591668 spent only that output, cost 165,545 and returned 12,180,133 Lovelace. Both receipts reached `included` in epoch 334. Bob's 10 tADA remained unspent. No active snapshot or reward acceptance was tested.
 - [STP slot fix](https://github.com/kkklaugh/Dyad/compare/83a03ae...41b498c) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature.
