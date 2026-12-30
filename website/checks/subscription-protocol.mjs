@@ -7,6 +7,7 @@ import {emptyEvergreen,checkEvergreenState} from '../core/scripts/evergreen-core
 import {canonicalPreprod,legacyCatalogPath,normalPeriodMs} from '../core/scripts/autopay-scope.mjs';
 import {evergreenChain} from '../.work/off-chain/evergreen-chain.mjs';
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '../public/v2.subscription.mjs';
+import {assertSubscriptionPreview} from '../public/autopay-assemble-guard.mjs';
 import {gateway} from './protocol-gateway.mjs';
 const require=createRequire(new URL('../../off-chain/package.json',import.meta.url));
 const {cst}=require('@meshsdk/core'),{Serialization,Cardano}=require('@cardano-sdk/core'),cbor=require('cbor');
@@ -66,15 +67,23 @@ for(const production of [true,false]){
   };
   globalThis.fetch=async(url,init)=>{
     if(String(url).startsWith('https://preprod.koios.rest/'))return provider(url,init);
+    const before=globalThis.oidcCalls;
     const res=await send(url,init);
+    if(String(url).includes('/receipts/'))assert.equal(globalThis.oidcCalls,before);
     assert.equal(res.headers.get('access-control-allow-origin'),'*');
-    assert.match(res.headers.get('cache-control'),/no-store/);
+    const included=(await res.clone().json()).status==='included';
+    assert.match(res.headers.get('cache-control'),included?/public, max-age=5/:/no-store/);
     return res;
   };
   for(const path of ['quote','assemble']){
     const res=await send(prefix+path,{method:'OPTIONS'});
     assert.equal(res.status,204);
     assert.match(res.headers.get('access-control-allow-methods'),/POST/);
+  }
+  for(const ref of ['bad/1','f'.repeat(64)+'/0','missing']){
+    const res=await send(prefix+'receipts/'+ref);
+    assert.equal(res.status,400);
+    assert.equal((await res.json()).code,'invalid-receipt-ref');
   }
   const wallet=rows=>({changeAddress:base,networkId:0,utxos:rows.map(encode)});
   const join=(shop,rows)=>quoteSubscription(wallet(rows),{action:'join',merchantId:shop.id,offerId:'sPlus',lovelace:'10000000'},host);
@@ -106,6 +115,9 @@ for(const production of [true,false]){
   await join(B,[enterprise]);
   live.pop();
   const b=await join(B,live);
+  const withDatum=cbor.decodeFirstSync(encode(change));
+  withDatum[1].push(Buffer.alloc(32));
+  assert.throws(()=>assertSubscriptionPreview(b,{...wallet([]),utxos:[cbor.encode(withDatum).toString('hex')]}),/differs from preview/);
   const selected=decode(b).body().inputs().values();
   assert.equal(selected.length,1);
   assert.equal(selected[0].transactionId(),a.txHash);
@@ -139,7 +151,13 @@ for(const production of [true,false]){
   await simulate(b);
   const exit=(merchantId,position)=>quoteSubscription(wallet([]),{action:'exit',merchantId,...position},host);
   await assert.rejects(exit(A.id,b.position),{code:'exit-output'});
+  assert.equal((await exit(undefined,b.position)).merchantId,B.id);
+  state.shops[1].public=false;
+  const recovery=await exit(undefined,b.position);
+  assert.equal(recovery.merchantId,null);
+  assert.equal(JSON.parse(Buffer.from(recovery.ticket.split('.')[0],'base64url')).shop,null);
   const e=await exit(B.id,b.position);
+  assert.equal(e.merchantId,B.id);
   assert.deepEqual(e.position,b.position);
   await simulate(e);
   assert.ok(!live.some(u=>u.tx_hash===b.txHash&&u.tx_index===b.outputIndex));

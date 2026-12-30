@@ -150,24 +150,27 @@ export function assertSubscriptionPreview(q,wallet){
    check(outputs.length===1&&outputs[0].address().toBytes()===addr&&outputs[0].amount().coin()===principal-fee);
    return;
  }
+ check(inputs.length>0);
  const funds=new Map();
  for(const raw of wallet.utxos){
    const u=Serialization.TransactionUnspentOutput.fromCbor(raw),o=u.output();
-   if([addr,'60'+payment].includes(o.address().toBytes())&&!o.amount().multiasset()?.size)
+   if([addr,'60'+payment].includes(o.address().toBytes())&&!o.amount().multiasset()?.size&&!o.datum()&&!o.scriptRef())
      funds.set(ref(u.input()),o.amount().coin());
  }
  let total=0n;
  for(const i of inputs){check(funds.has(ref(i)));total+=funds.get(ref(i));funds.delete(ref(i));}
  const mark=tx.toCore().auxiliaryData?.blob?.get(674n)?.get('msg');
  check(mark?.[0]==='dyad-evergreen-v1'&&mark[1]==='preprod'&&mark[4]===q.offerId);
+ check(typeof mark[2]==='string'&&typeof mark[3]==='string'&&/^[a-f0-9]{56}$/.test(mark[2])&&/^[a-f0-9]{56}$/.test(mark[3])&&mark[2]!==payment&&mark[3]!==addr.slice(58));
  const position=outputs[q.outputIndex];
  check(position&&position.address().toBytes()==='00'+payment+mark[3]&&position.address().toBech32()===q.hybridAddress&&position.amount().coin()===principal);
- let activation=0n;
+ let activation=0n,recipients=0;
  for(const o of outputs){
    total-=o.amount().coin();
    if(o===position||o.address().toBytes()===addr)continue;
    check(o.address().toBytes()==='00'+mark[2]+mark[3]);
+   recipients++;
    activation+=o.amount().coin();
  }
- check(total===fee&&activation===BigInt(q.activationLovelace));
+ check(total===fee&&activation===BigInt(q.activationLovelace)&&recipients===(activation===0n?0:1));
 }

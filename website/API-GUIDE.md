@@ -71,7 +71,10 @@ replayed edit. On 429 or 503 wait and recheck state before signing again.
 ### Stake subscriptions
 
 Candidate for Preprod. Serve the built `public/v2.subscription.mjs` and
-`public/autopay-assemble-guard.mjs` together from your HTTPS site. The
+`public/autopay-assemble-guard.mjs` together in the same directory on your HTTPS site.
+Copy both files from the same website build after `bootstrap.sh`. The raw
+`core/scripts/autopay-assemble-guard.mjs` imports `@cardano-sdk/core`
+and will fail in a browser without bundling. The
 [SDK](extras/v2.subscription.mjs) defaults to the API host above. No redirect,
 account, API key or server signer. Use a CIP-30 wallet set to **Preprod**
 (network ID 0 alone cannot distinguish Preview). The API receives wallet
@@ -126,7 +129,8 @@ bytes total). Another merchant's stake credential is excluded even when the
 payment key matches. An exit spends only the named `position` (`txHash`
 and integer `outputIndex`) and returns principal less network fee. Recovery
 can omit merchantId when only the outpoint is known. The server resolves
-both merchant credentials against the catalog or returns null. The exit
+both merchant credentials against listed Stake offers. For an unlisted
+merchant the ID is null unless you supplied the correct ID. Exit remains available. The exit
 transaction has its own hash for receipt polling.
 
 A ticket expires after 120 seconds or at the quoted slot, whichever comes
@@ -153,6 +157,8 @@ errors or missing evidence. HTTP 200 alone does not grant membership.
 ## Daily changelog
 
 ### 2026-12-30
+
+- Review follow-up to [671fe3f](https://github.com/kkklaugh/Dyad/commit/671fe3f) · Unsigned recovery hides unlisted IDs. The SDK checks plain inputs, merchant credentials and activation output count. Receipt polls skip catalog authentication. Only included receipts allow five seconds of caching. Malformed references return HTTP 400 `invalid-receipt-ref`. The website build now runs the two-merchant regression.
 
 - [Candidate changes from cd16b89](https://github.com/kkklaugh/Dyad/compare/cd16b89...feat/protocol-subscription-v1) · [Stake subscriptions](#stake-subscriptions) adds v1 quote, assemble and receipt routes. The existing Stake page uses the same SDK for ordinary CIP-30 wallets. Legacy V2 routes remain available. Pay, Yield and native wallet flows retain their existing APIs.
 - Local gateway fixtures used matching Vercel rewrite parameters, two merchants and real transaction construction. Joining B used only A's change. Exiting B preserved A. Invalid witnesses were rejected. Chromium exercised both sliders, refusal, expiry and a separate HTTPS origin with a simulated wallet and API. Positive signatures, submission and chain inclusion were simulated. No live transaction or deployment.

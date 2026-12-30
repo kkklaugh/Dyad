@@ -3,7 +3,7 @@ import {assertAssembledPreview,assertSubscriptionPreview} from './autopay-assemb
 const preprod='https://stake-to-perk-preprod.vercel.app';
 async function request(base,path,data){
  const res=await fetch(new URL('/api/protocol/v1/subscriptions/'+path,base),{
-   credentials:'omit',redirect:'error',signal:AbortSignal.timeout(24000),cache:'no-store',referrerPolicy:'no-referrer',
+   credentials:'omit',redirect:'error',signal:AbortSignal.timeout(24000),cache:data?'no-store':'default',referrerPolicy:'no-referrer',
    ...(data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,network:'preprod'})}:{})
  });
  const result=await res.json();

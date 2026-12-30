@@ -13,7 +13,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
+import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -737,7 +737,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
             return owner.payment===sourceOwner.payment&&owner.stake===sourceOwner.stake;
           });
           if(input.merchantId!==undefined&&input.merchantId!==shop?.id)return reject('exit-output',409);
-          input.shop=shop?.id??null;
+          // Outpoint recovery is unsigned. Only echo a private ID already supplied.
+          input.shop=shop&&(input.merchantId!==undefined||listedStake(shop))?shop.id:null;
           input.tier=sourceTier;
         }
       } else {

@@ -12,7 +12,7 @@ export const merchantReject=(code,status=400)=>Response.json({...base,code},{
 });
 const preflightHeaders={'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS','access-control-allow-headers':'Content-Type, Accept','access-control-max-age':'600','cache-control':'public, max-age=600','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const respond=(data,status=200,cache=false)=>Response.json({...base,...data},{status,headers:{...headers,...(cache?{'cache-control':'public, max-age=5, s-maxage=5'}:{})}});
-const listed=s=>s.public===true&&s.offers.some(o=>o.enabled!==false);
+export const listedStake=s=>s.public===true&&s.offers.some(o=>o.enabled!==false);
 const owner=s=>walletIdentity(s.address);
 const projectMerchant=(shop,poolId)=>({
   merchantId:shop.id,name:shop.name,registrySource:'dyad-catalog',onChainRegistry:false,
@@ -39,6 +39,8 @@ export function protocolPrecheck(req){
   if(url.search)return {response:respond({code:'invalid-query'},400)};
   const receipt=/^\/api\/protocol\/v1\/subscriptions\/receipts\/([a-f0-9]{64})\/([1-9]\d{0,10})$/.exec(path);
   if(receipt)return {receipt};
+  if(/^\/api\/protocol\/v1\/subscriptions\/receipts(?:\/|$)/.test(path))
+    return {response:respond({code:'invalid-receipt-ref'},400)};
   const list=path==='/api/protocol/v1/merchants';
   const detail=/^\/api\/protocol\/v1\/merchants\/([^/]+)$/.exec(path);
   const position=/^\/api\/protocol\/v1\/positions\/([^/]+)\/([^/]+)$/.exec(path);
@@ -55,14 +57,14 @@ export function createProtocolApi({read,chain,clock=Date.now}){
     const {list,detail,position}=checked;
     const observedAt=()=>new Date(clock()).toISOString();
     try{
-      if(checked.receipt)return respond(await lookupReceipt(checked.receipt[1],Number(checked.receipt[2])));
+      if(checked.receipt)return receiptResponse(checked.receipt,clock);
       if(position){
         const result=await chain.publicPosition(position[1],Number(position[2]));
         if(!result)return respond({code:'position-not-found'},404);
         // Only match published STP merchants. No private catalog data or addresses
         // are included in the response; the name/ID association is catalog evidence.
         const {state}=await read();
-        const match=state.shops.filter(listed).find(s=>{
+        const match=state.shops.filter(listedStake).find(s=>{
           const id=owner(s);return id?.payment===result.owner.payment&&id?.stake===result.owner.stake;
         });
         const {txHash,outputIndex,tier,lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,
@@ -79,7 +81,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
         }},200,true);
       }
       const {state}=await read();
-      let shops=state.shops.filter(listed);
+      let shops=state.shops.filter(listedStake);
       if(detail)shops=shops.filter(s=>s.id===detail[1]);
       if(detail&&!shops.length)return respond({code:'merchant-not-found'},404);
       const pools=await chain.publicMerchantPools(shops.map(owner));
@@ -89,21 +91,34 @@ export function createProtocolApi({read,chain,clock=Date.now}){
   };
 }
 
-export async function lookupReceipt(hash,expiry){
-    let pastWindow=false;
-    if(expiry){
-      const tipResponse=await fetch("https://preprod.koios.rest/api/v1/tip",{signal:AbortSignal.timeout(8000)});
-      if(!tipResponse.ok)throw Error();
-      const tips=await tipResponse.json(), tip=Array.isArray(tips)&&tips.length===1?tips[0]:null;
-      if(!tip||!Number.isSafeInteger(tip.abs_slot)||!Number.isSafeInteger(tip.block_time))throw Error();
-      const age=Date.now()/1000-tip.block_time;
-      pastWindow=age>=-10&&age<=120&&tip.abs_slot>=expiry+120;
-    }
-    const r=await fetch("https://preprod.koios.rest/api/v1/tx_info",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({_tx_hashes:[hash]}),signal:AbortSignal.timeout(8000)});
-    if(!r.ok)throw Error();
-    const x=await r.json();
-    if(Array.isArray(x)&&x.length===0)return {txHash:hash,status:pastWindow?"expired":"awaiting-index"};
-    if(!Array.isArray(x)||x.length!==1||x[0].tx_hash!==hash||!Number.isSafeInteger(x[0].block_height)||x[0].block_height<1||x[0].valid_contract===false)throw Error();
+export async function receiptResponse([,hash,slot],clock=Date.now){
+  try{
+    const result=await lookupReceipt(hash,Number(slot),clock);
+    return respond(result,200,result.status==='included');
+  }catch{return respond({code:'read-unavailable'},503);}
+}
 
-    return {txHash:hash,status:"included" ,block:x[0].block_height};
+export async function lookupReceipt(hash,expiry,clock=Date.now){
+  const query=async(path,options={})=>{
+    const response=await fetch('https://preprod.koios.rest/api/v1/'+path,{
+      ...options,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)
+    });
+    if(!response.ok)throw Error();
+    return response.json();
+  };
+  const [tips,rows]=await Promise.all([
+    expiry?query('tip'):null,
+    query('tx_info',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({_tx_hashes:[hash]})})
+  ]);
+  let pastWindow=false;
+  if(expiry){
+    const tip=Array.isArray(tips)&&tips.length===1?tips[0]:null;
+    if(!tip||!Number.isSafeInteger(tip.abs_slot)||!Number.isSafeInteger(tip.block_time))throw Error();
+    const age=clock()/1000-tip.block_time;
+    pastWindow=age>=-10&&age<=120&&tip.abs_slot>=expiry+120;
+  }
+  if(Array.isArray(rows)&&!rows.length)return {txHash:hash,status:pastWindow?'expired':'awaiting-index'};
+  if(!Array.isArray(rows)||rows.length!==1||rows[0].tx_hash!==hash||!Number.isSafeInteger(rows[0].block_height)||
+    rows[0].block_height<1||rows[0].valid_contract===false)throw Error();
+  return {txHash:hash,status:'included',block:rows[0].block_height};
 }

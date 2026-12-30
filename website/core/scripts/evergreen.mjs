@@ -27,7 +27,7 @@ import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
-import {protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
+import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
 import {verifyWalletProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
 import {privateStore} from './shared-directory.mjs';
@@ -93,7 +93,11 @@ export async function evergreen(req) {
   const other=[env.BLOB_STORE_ID,env.DYAD_GATE_PUBLIC_STORE_ID,env.DYAD_GATE_PREVIEW_STORE_ID].map(storeId);
   if (preview) other.push(productionId);
   const isProtocol=protocolPath.test(requestPath);
-  if(isProtocol){const early=protocolPrecheck(req);if(early.response)return early.response;}
+  if(isProtocol){
+    const early=protocolPrecheck(req);
+    if(early.response)return early.response;
+    if(early.receipt)return receiptResponse(early.receipt);
+  }
   const isPartner=partnerPath.test(requestPath);
   let partnerConfig=[];
   if(isPartner){
