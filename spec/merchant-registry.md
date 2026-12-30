@@ -79,7 +79,9 @@ const disable = await api.update(seed.txHash, 1, {active:false}, deposit);
 ```
 
 1. Choose a fresh key/key ordinary Mesh seed (txHash, outputIndex 0,
-   address, value). Supply deposit in Lovelace as bigint sized for the
+   address, value) or standard Mesh UTxO (input, output). Both must match
+   the exact testnet base address for admin and stake. Network ID zero
+   alone cannot distinguish Preprod from Preview. Supply deposit in Lovelace as bigint sized for the
    output. Register requires admin and stake hashes in required signers
    and both ledger witnesses. The seed must spend the admin payment key.
 2. For each plan use a Preprod Mesh TxBuilder with the same provider and
@@ -95,6 +97,10 @@ const disable = await api.update(seed.txHash, 1, {active:false}, deposit);
    retrying. Disable preserves identity and history. Reactivation is possible.
 4. Independent indexers can enumerate unspent outputs at api.address,
    filter by api.policyId and 32-byte name, then call api.read per seed.
+   The provider must implement asset-filtered fetchAddressUTxOs(address, unit).
+   The reader requires exactly one row, a valid outpoint, the exact script
+   address, positive ADA, one token, inline datum and no reference script.
+   It rejects extra rows even if one appears correct.
    Use a trusted, complete ledger view with rollback handling. A single
    provider is a trust boundary. Missing, duplicate or unavailable results
    cannot authorize access. Verify actual delegation separately against

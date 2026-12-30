@@ -1,6 +1,6 @@
 // Experimental Preprod Mesh instructions. The caller controls funding and signing.
 import {createHash} from 'node:crypto';
-import {applyParamsToScript,deserializeAddress,deserializeDatum,guard,mConStr0,mConStr1,
+import {applyParamsToScript,cst,toUtxo,deserializeDatum,guard,mConStr0,mConStr1,
   mint,output,resolveScriptHash,spend,TxBuilder} from '@meshsdk/core';
 
 const need=(condition,reason)=>{if(!condition)throw Error(reason)};
@@ -28,20 +28,27 @@ export function registryDatum(r){
 
 function decode(cbor){
   function fields(x,n){
-    need(x.constructor===0n&&x.fields.length===n,'Invalid record');
+    need(x?.constructor===0n&&Array.isArray(x.fields)&&x.fields.length===n,'Invalid record');
     return x.fields;
   }
   function bool(x){
-    need([0n,1n].includes(x.constructor)&&x.fields.length===0,'Invalid flag');
+    need([0n,1n].includes(x?.constructor)&&Array.isArray(x.fields)&&x.fields.length===0,'Invalid flag');
     return x.constructor===1n;
   }
-  const [a,p,s,pool,v,rows,h,u,on,rev]=fields(deserializeDatum(cbor),10);
-  need(typeof u.bytes==='string','Missing URI bytes');
-  const state={admin:a.bytes,payment:p.bytes,stake:s.bytes,pool:pool.bytes,rulesVersion:Number(v.int),
+  function integer(x){
+    need(typeof x?.int==='bigint'&&x.int>=0n&&x.int<=BigInt(Number.MAX_SAFE_INTEGER),'Invalid integer');
+    return Number(x.int);
+  }
+  let data;
+  try{data=deserializeDatum(cbor)}catch{throw Error('Invalid datum CBOR')}
+  const [a,p,s,pool,v,rows,h,u,on,rev]=fields(data,10);
+  need(Array.isArray(rows?.list)&&rows.list.length<=24,'Invalid offers');
+  need(typeof u?.bytes==='string','Missing URI bytes');
+  const state={admin:a?.bytes,payment:p?.bytes,stake:s?.bytes,pool:pool?.bytes,rulesVersion:integer(v),
     offers:rows.list.map(o=>{
       const [id,min,enabled]=fields(o,3);
-      return {offerId:id.bytes,minimumLovelace:String(min.int),enabled:bool(enabled)};
-    }),metadataHash:h.bytes,uriHex:u.bytes,active:bool(on),revision:Number(rev.int)};
+      return {offerId:id?.bytes,minimumLovelace:String(integer(min)),enabled:bool(enabled)};
+    }),metadataHash:h?.bytes,uriHex:u?.bytes,active:bool(on),revision:integer(rev)};
   registryDatum(state);
   return state;
 }
@@ -58,10 +65,16 @@ export function merchantRegistry(blueprint,provider){
   const unitFor=seed=>{need(hex(seed,32),'Invalid seed');return policyId+seed};
   async function read(seed,bytes){
     const unit=unitFor(seed);
-    const rows=(await provider.fetchAddressUTxOs(address,unit)).filter(({output:o})=>
-      o.address===address&&o.amount.some(a=>a.unit===unit&&a.quantity==='1'));
-    need(rows.length===1,'Expected one current state');
-    const [utxo]=rows,state=decode(utxo.output.plutusData);
+    const rows=await provider.fetchAddressUTxOs(address,unit);
+    need(Array.isArray(rows)&&rows.length===1,'Expected one current state');
+    const [utxo]=rows,{input,output:o}=utxo??{};
+    need(hex(input?.txHash,32)&&Number.isSafeInteger(input.outputIndex)&&input.outputIndex>=0,'Invalid outpoint');
+    need(o?.address===address&&!o.scriptRef&&Array.isArray(o.amount)&&o.amount.length===2&&
+      o.amount.some(a=>a?.unit===unit&&a.quantity==='1')&&
+      o.amount.some(a=>a?.unit==='lovelace'&&typeof a.quantity==='string'&&/^[1-9][0-9]*$/.test(a.quantity)),
+      'Invalid registry output');
+    need(typeof o.plutusData==='string'&&/^(?:[a-f0-9]{2})+$/i.test(o.plutusData),'Missing inline datum');
+    const state=decode(o.plutusData);
     if(bytes!==undefined)need(state.metadataHash===metadataHash(bytes),'Metadata mismatch');
     return {unit,utxo,state};
   }
@@ -71,14 +84,16 @@ export function merchantRegistry(blueprint,provider){
     return {unit,state,actions:[...actions,guard.pubKey({keyHash:state.admin}),
       output({address,value:{lovelace:deposit,[unit]:1n},datum:{type:'inline',data:registryDatum(state)}})]};
   }
-  function register(seed,state,deposit){
-    const owner=deserializeAddress(seed.address);
-    need(seed.outputIndex===0&&seed.address.startsWith('addr_test1')&&owner.pubKeyHash===state.admin&&
-      owner.stakeCredentialHash===state.stake&&state.active&&state.revision===0,'Invalid registration');
+  function register(input,state,deposit){
+    const seed=toUtxo(input);
+    need(seed.outputIndex===0&&hex(state.admin,28)&&hex(state.stake,28)&&
+      seed.address===cst.serializeAddress({pubKeyHash:state.admin,stakeCredentialHash:state.stake},0)&&
+      state.active===true&&state.revision===0,'Invalid registration');
     return plan(seed.txHash,state,deposit,[spend.pubKey({utxo:seed}),guard.pubKey({keyHash:state.stake}),
       mint.plutus({script,redeemer:{data:mConStr0([])},assets:{[seed.txHash]:1n}})]);
   }
   async function update(seed,expectedRevision,patch,deposit){
+    need(patch&&typeof patch==='object'&&!Array.isArray(patch),'Invalid patch');
     const {state,utxo}=await read(seed);
     need(state.revision===expectedRevision,'Stale revision');
     need(Object.keys(patch).every(k=>['pool','offers','metadataHash','uriHex','active'].includes(k)),'Immutable field');
