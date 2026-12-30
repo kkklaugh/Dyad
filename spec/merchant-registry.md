@@ -1,4 +1,4 @@
-# Merchant Registry v1 · local Preprod PoC
+# Merchant Registry v1 · Preprod PoC
 
 A merchant can publish without a shared writer, database secret or approval.
 The registry authenticates control of keys and declared rules. Brand rights,
@@ -107,7 +107,27 @@ const disable = await api.update(seed.txHash, 1, {active:false}, deposit);
    ledger stake records and the active snapshot pool before counting stake.
 
 Local tests exercise Aiken transaction contexts and real Mesh plan CBOR
-with simulated UTxOs. No live mint, wallet, cost estimation, maximum-size
-budget test, migration, discovery service or production endpoint. Existing
+with simulated UTxOs. Maximum-size budgets, catalog migration, discovery
+and a production registry endpoint remain untested or unimplemented. Existing
 catalog APIs, activation rules, v1–v4 markers and exact exits remain separate.
 A future link needs explicit merchant authorization and historical binding.
+
+## Preprod acceptance · 2026-12-31
+
+The full CIP-57 blueprint includes the registry. Frozen website runtimes
+use a separate legacy projection. Verify this fixture using magic 1 and:
+
+- Policy ID `9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993`
+- Asset name (seed transaction hash) `56867171c9d734d7ee52d219a650ecfcc106eb23355cc529519108ca9afe747c`
+- Metadata SHA-256 `4f1c52613e860bbc6f6d0ae678f4ea7f15a95d06c84a01ac941123115915a0be`
+
+| Operation | State output | Block | Fee (Lovelace) | Revision | Active |
+| --- | --- | ---: | ---: | ---: | --- |
+| Register at 10 tADA | [`27bd818a163dae414a77092299695d589989fc41c9a90f9bb20181ed97dbe246#0`](https://preprod.cardanoscan.io/transaction/27bd818a163dae414a77092299695d589989fc41c9a90f9bb20181ed97dbe246) | 5592331 | 323032 | 0 | true |
+| Update to 12 tADA | [`61a260bf580e9989e24e444d84c9e59a4b11f9dd9acf80e90c83c0db532de2c0#0`](https://preprod.cardanoscan.io/transaction/61a260bf580e9989e24e444d84c9e59a4b11f9dd9acf80e90c83c0db532de2c0) | 5592332 | 317557 | 1 | true |
+| Disable | [`e93bbf503a414508504506e8a3be08893e8cc8a125fd46d8d92bf610434771c0#0`](https://preprod.cardanoscan.io/transaction/e93bbf503a414508504506e8a3be08893e8cc8a125fd46d8d92bf610434771c0) | 5592333 | 316895 | 2 | false |
+
+All three transactions confirmed on Preprod. Total fees were 957,484 Lovelace.
+The disabled state still holds 2,500,000 Lovelace. Collateral loss was zero
+and Bob’s separate 10 tADA position remained unspent. The website catalog
+has not migrated. The fixture does not establish pool delegation or KYB.

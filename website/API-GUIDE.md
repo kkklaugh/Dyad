@@ -300,7 +300,19 @@ with Martin. Google identity and multi-wallet linking are future options.
 
 ### 2026-12-31
 
-- [Registry PoC](../spec/merchant-registry.md) · Local Aiken and Mesh only. No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).
+- [Registry PoC](../spec/merchant-registry.md) · Preprod lifecycle verified on [cd84679](https://github.com/kkklaugh/Dyad/commit/cd84679caaceea90ddde771c13e78de2f34e53fa). No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).
+
+| Operation | State output | Block | Fee (Lovelace) | Revision | Active |
+| --- | --- | ---: | ---: | ---: | --- |
+| Register at 10 tADA | [`27bd818a163dae414a77092299695d589989fc41c9a90f9bb20181ed97dbe246#0`](https://preprod.cardanoscan.io/transaction/27bd818a163dae414a77092299695d589989fc41c9a90f9bb20181ed97dbe246) | 5592331 | 323032 | 0 | true |
+| Update to 12 tADA | [`61a260bf580e9989e24e444d84c9e59a4b11f9dd9acf80e90c83c0db532de2c0#0`](https://preprod.cardanoscan.io/transaction/61a260bf580e9989e24e444d84c9e59a4b11f9dd9acf80e90c83c0db532de2c0) | 5592332 | 317557 | 1 | true |
+| Disable | [`e93bbf503a414508504506e8a3be08893e8cc8a125fd46d8d92bf610434771c0#0`](https://preprod.cardanoscan.io/transaction/e93bbf503a414508504506e8a3be08893e8cc8a125fd46d8d92bf610434771c0) | 5592333 | 316895 | 2 | false |
+
+All three transactions confirmed on Preprod. Total fees were 957,484 Lovelace.
+The disabled state still holds 2,500,000 Lovelace. Collateral loss was zero
+and Bob’s separate 10 tADA position remained unspent. The website catalog
+has not migrated. The fixture does not establish pool delegation or KYB.
+
 - [Deployed dd36c13](https://github.com/kkklaugh/Dyad/commit/dd36c1306f3be26638334de44ddc615b635bbdd2) · Flexible Stake offers via merchant SDK and original UI. Use external CIP-30 for flexible menus. Preprod Utxos Club **API test mode**, offer `52bde119682f63f9a301a657ef950918`, instant-v4 minimum 10,000,000 and principal 12,345,678 Lovelace. Activation waived (0).
 - Join `cd2466b53f6ae14dd1269807d39c76e3786d6aa564ef4bf25aff50dc0bc8cd65#0` in block 5592234 cost 183,189 Lovelace. Exit `56867171c9d734d7ee52d219a650ecfcc106eb23355cc529519108ca9afe747c` in block 5592237 cost 165,545 and returned 12,180,133 Lovelace. Both included. Bob’s 10 tADA remained unspent. Position moved from pending to spent without an active snapshot.
 

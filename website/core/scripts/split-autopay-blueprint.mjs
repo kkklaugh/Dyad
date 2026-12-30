@@ -13,7 +13,9 @@ if (!memberMint||!memberSpend||memberMint.compiledCode!==memberSpend.compiledCod
 const walletMint=autopay.find(v=>v.title==='pay_smart_wallet.pay_smart_wallet.mint');
 const walletSpend=autopay.find(v=>v.title==='pay_smart_wallet.pay_smart_wallet.spend');
 if(!walletMint||!walletSpend||walletMint.compiledCode!==walletSpend.compiledCode)throw Error('Invalid smart wallet blueprint');
-const validators=blueprint.validators.filter(v=>!isAutopay(v));
+// Registry tooling consumes the full blueprint separately. Keep its handlers
+// out of the frozen web runtimes before tracing their referenced definitions.
+const validators=blueprint.validators.filter(v=>!isAutopay(v)&&!v.title.startsWith('merchant_registry.'));
 const needed=new Set();
 function visit(value) {
   if (!value || typeof value!=='object') return;
