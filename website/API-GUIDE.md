@@ -70,7 +70,7 @@ replayed edit. On 429 or 503 wait and recheck state before signing again.
 
 ### Stake subscriptions
 
-Fixed-minimum joins and exits are live on Preprod. Custom principal is a candidate feature. Serve the built `public/v2.subscription.mjs` and
+Fixed and custom principal quotes are deployed on Preprod. Live custom settlement remains unverified. Serve the built `public/v2.subscription.mjs` and
 `public/autopay-assemble-guard.mjs` together in the same directory on your HTTPS site.
 Copy both files from the same website build after `bootstrap.sh`. The raw
 `core/scripts/autopay-assemble-guard.mjs` imports `@cardano-sdk/core`
@@ -123,7 +123,7 @@ const exitQuote = await quoteSubscription(identity,
 // Review again, then use confirmQuote(exitQuote).
 ```
 
-#### Member-selected principal (candidate)
+#### Member-selected principal
 
 On Stake, select a merchant and tier. Edit the tADA amount in the existing
 review dialog and choose **Update preview**. Signing stays disabled until
@@ -140,8 +140,7 @@ const custom = await quoteSubscription({...identity, utxos: await api.getUtxos()
 // custom.principalLovelace === '12345678'
 ```
 
-- Use the matching candidate API and SDK together. The published fixed-only
-  API does not support a custom principal. V2 retains the fixed flow.
+- Use the matching API and SDK together. V2 retains the fixed flow.
 - Use integer Lovelace strings without leading zeros. The UI accepts up to
   six decimals and converts with BigInt. The existing range is 2–1,000,000
   tADA. Invalid encoding or range returns 400 `invalid-principal`. A valid
@@ -198,7 +197,9 @@ errors or missing evidence. HTTP 200 alone does not grant membership.
 
 ### 2026-12-30
 
-- [Custom principal candidate](https://github.com/kkklaugh/Dyad/compare/d19ddc1...feat/member-stake-amount) · [Usage](#member-selected-principal-candidate) and [portability inventory](PROTOCOL-PORTABILITY.md). Local CBOR and gateway fixtures covered 12.345678 tADA, exact exit, stale prices, insufficient funds and tier isolation. Chromium used a simulated wallet and API. No custom transaction was broadcast.
+- [STP slot fix candidate](https://github.com/kkklaugh/Dyad/compare/83a03ae...fix/stp-preprod-slot) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature. Local gateway and CBOR fixtures only.
+- [Deployed 83a03ae](https://github.com/kkklaugh/Dyad/commit/83a03aec58c8c5ee984a0c5e32d6a41bf43008f9) · The 12.345678 tADA join was rejected outside its validity interval (expiry slot 142949555). Receipt reached `expired`. No inclusion, fee or exit.
+- [Custom principal implementation](https://github.com/kkklaugh/Dyad/compare/d19ddc1...feat/member-stake-amount) · [Usage](#member-selected-principal) and [portability inventory](PROTOCOL-PORTABILITY.md). Local CBOR and gateway fixtures covered 12.345678 tADA, exact exit, stale prices, insufficient funds and tier isolation. Chromium used a simulated wallet and API.
 - [Deployed d19ddc1](https://github.com/kkklaugh/Dyad/commit/d19ddc137f6ea68e5cbdc53e0cf01b91aac0921e) · Real Preprod, fixed minimum, external SDK and an isolated test signer. All three receipts reached `included`. The second join used only the first join's change at index 1. The exit spent only the second position, returning 9,834,455 Lovelace. Bob remained unspent at verification. This confirms isolation, with Ouro Pass active membership still unverified.
 
 | Action | Public transaction or outpoint | Block | Fee (Lovelace) |

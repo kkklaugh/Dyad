@@ -160,6 +160,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
     return onReject('busy',409);
   }
 
+  const stakeSlot=head=>chain.stakeSlot?.(head)??head.slot;
   const joinKey=(shop,member)=>mac('join-reservation',shop+':'+member.payment).toString('hex');
   async function reserveJoin(prepared,member,owner){
     // A fully signed but not-yet-included transaction can race another browser.
@@ -170,7 +171,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(attempt)await retryDelay(attempt-1);
       let head,record;
       try{[head,record]=await Promise.all([chain.tip(),read(true)]);}catch(error){if(error?.code==='catalog-conflict')continue;throw error;}
-      if(head.slot>=prepared.preview.expiresAtSlot)return 'preview-expired';
+      if(stakeSlot(head)>=prepared.preview.expiresAtSlot)return 'preview-expired';
       if(nativeProductBlocks(record.state,walletAccounting.ownerKey(member)))return 'wallet-state-changed';
       const current=record.state.shops.find(s=>s.id===prepared.shop&&s.public);
       const offer=current&&stakeOffer(current.offers,prepared.tier);
@@ -695,7 +696,9 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       }
       if (action === 'assemble') {
         const prepared = open(purpose,input.ticket,url.origin);
-        if (!prepared || (await chain.tip()).slot>=prepared.preview.expiresAtSlot) return reject('preview-expired',409);
+        if (!prepared) return reject('preview-expired',409);
+        const head=await chain.tip();
+        if ((prepared.action==='join'||prepared.action==='exit'?stakeSlot(head):head.slot)>=prepared.preview.expiresAtSlot) return reject('preview-expired',409);
         const binding=prepared.binding;
         if(subscription&&(prepared.caller!==caller||input.txHash!==prepared.preview.txHash||
           input.merchantId!==binding.merchantId||input.position?.txHash!==binding.position.txHash||

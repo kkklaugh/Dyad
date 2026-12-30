@@ -64,7 +64,7 @@ for(const production of [true,false]){
     name:'Studio '+k,public:true,offers:[{id:'sPlus',perks:'Access'}]}));
   head={block_no:1000,epoch_no:10,abs_slot:500000,block_time:now,hash:blockHash};
   live=[row(ordinary,30000000)],transactions=new Map();
-  const chain=globalThis.fixtureChain=evergreenChain(provider,Date.now,Buffer.alloc(32,1));
+  const chain=globalThis.fixtureChain=evergreenChain(provider,()=>now*1000,Buffer.alloc(32,1));
   const send=(url,init={},origin=caller)=>{
     const target=new URL(url,host);
     target.searchParams.append('__dyad_path',target.pathname);
@@ -129,7 +129,14 @@ for(const production of [true,false]){
     await assert.rejects(join(B,live,bad),{code:'invalid-principal'});
   await assert.rejects(join(B,live,'9999999'),{code:'below-minimum'});
   await assert.rejects(join(B,live,'20000000'),{code:'no-funds'});
+  assert.equal(fixed.expiresAtSlot,head.abs_slot+120);
+  // Reproduce the rejected Preprod join. The latest block was 145 slots behind.
+  head.abs_slot=142949435;
+  head.block_time=now-145;
+  assert.equal(head.abs_slot+120,142949555);
   const b=await join(B,live,'12345678');
+  assert.equal(b.expiresAtSlot,142949700);
+  assert.equal(Number(decode(b).body().ttl()),b.expiresAtSlot);
   assert.equal(b.minimumLovelace,'10000000');
   assert.equal(b.principalLovelace,'12345678');
   // Exercise the browser guard with altered label 674 fields on real builder CBOR.
@@ -206,12 +213,19 @@ for(const production of [true,false]){
   assert.equal(recovery.merchantId,null);
   assert.equal(JSON.parse(Buffer.from(recovery.ticket.split('.')[0],'base64url')).shop,null);
   const e=await exit(B.id,b.position);
+  assert.equal(e.expiresAtSlot,142949700);
+  assert.equal(Number(decode(e).body().ttl()),e.expiresAtSlot);
   assert.equal(e.merchantId,B.id);
   assert.deepEqual(e.position,b.position);
   assert.equal(e.principalLovelace,b.principalLovelace);
   await simulate(e);
   assert.equal((await readPosition()).status,'spent');
   assert.ok(!live.some(u=>u.tx_hash===b.txHash&&u.tx_index===b.outputIndex));
+  // The indexed block still precedes expiry, but the current slot has reached it.
+  head.abs_slot=e.expiresAtSlot-120;
+  head.block_time=now-120;
+  await assert.rejects(assemble(e),{code:'preview-expired'});
+  head.block_time=now;
   head.abs_slot=e.expiresAtSlot+120;
   await assert.rejects(assemble(e),{code:'preview-expired'});
   assert.equal((await subscriptionReceipt({...e,txHash:'f'.repeat(64)},host)).status,'expired');
