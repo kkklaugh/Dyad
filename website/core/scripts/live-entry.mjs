@@ -13,7 +13,7 @@ import {walletPreparationPath} from './wallet-preparation-api.mjs';
 import {payWalletPath} from './pay-wallet-api.mjs';
 import {autopayPath} from './autopay-api.mjs';
 import {partnerPath} from './partner-api.mjs';
-import {protocolPath} from './protocol-api.mjs';
+import {lookupReceipt,protocolPath} from './protocol-api.mjs';
 
 import {portfolio} from './portfolio.mjs';
 import {volume,remember,confirm} from './volume.mjs';
@@ -56,22 +56,8 @@ export default {async fetch(req,env,ctx){
    try{
     const rawExpiry=url.searchParams.get("expires");
     const expiry=rawExpiry&&/^\d{1,11}$/.test(rawExpiry)?Number(rawExpiry):null;
-    let pastWindow=false;
-    if(expiry){
-      const tipResponse=await fetch("https://preprod.koios.rest/api/v1/tip",{signal:AbortSignal.timeout(8000)});
-      if(!tipResponse.ok)throw Error();
-      const tips=await tipResponse.json(), tip=Array.isArray(tips)&&tips.length===1?tips[0]:null;
-      if(!tip||!Number.isSafeInteger(tip.abs_slot)||!Number.isSafeInteger(tip.block_time))throw Error();
-      const age=Date.now()/1000-tip.block_time;
-      pastWindow=age>=-10&&age<=120&&tip.abs_slot>=expiry+120;
-    }
-    const r=await fetch("https://preprod.koios.rest/api/v1/tx_info",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({_tx_hashes:[tx[1]]}),signal:AbortSignal.timeout(8000)});
-    if(!r.ok)throw Error();
-    const x=await r.json();
-    if(Array.isArray(x)&&x.length===0)return Response.json({network:"preprod",txHash:tx[1],status:pastWindow?"expired":"awaiting-index"},{headers:noStore});
-    if(!Array.isArray(x)||x.length!==1||x[0].tx_hash!==tx[1]||!Number.isSafeInteger(x[0].block_height)||x[0].block_height<1||x[0].valid_contract===false)throw Error();
-    
-    return Response.json({network:"preprod",txHash:tx[1],status:"included" ,block:x[0].block_height},{headers:{"cache-control":"public,max-age=10"}});
+    const result=await lookupReceipt(tx[1],expiry);
+    return Response.json({network:"preprod",...result},{headers:result.status==='included'?{"cache-control":"public,max-age=10"}:noStore});
    }catch{return Response.json({network:"preprod",status:"unavailable"},{status:503,headers:noStore});}
  }
  if(url.pathname.startsWith("/api/wallet-beta/")){

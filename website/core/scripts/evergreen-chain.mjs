@@ -521,11 +521,12 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!built.outputs.length||built.outputs.some(o=>o.address!==payer.address))throw Error('stake-output');
       return {network,action:'stake',creatorAction:action,pool:poolId,unsignedCbor:built.tx,txHash:built.txHash,feeLovelace:String(built.fee),expiresAtSlot};
     },
-    async exit(wallet,hash,outputIndex,nativeProduct=false) {
+    async exit(wallet,hash,outputIndex,nativeProduct=false,withSource=false) {
       const tx = (await txInfo([hash])).get(hash);
       const position = parseOwnedOutput(tx,outputIndex,walletIdentity(wallet.changeAddress));
       if (!position) throw Object.assign(Error('exit'),{code:'exit-output'});
-      return buildEvergreenExit({...chain,tip},wallet,position.owner.stake,{txHash:hash,outputIndex},nativeProduct===true?240:120);
+      const preview=await buildEvergreenExit({...chain,tip},wallet,position.owner.stake,{txHash:hash,outputIndex},nativeProduct===true?240:120);
+      return withSource?{...preview,sourceOwner:position.owner,sourceTier:position.tier}:preview;
     },
     assemble:assembleWalletWitness
   };

@@ -1,6 +1,7 @@
-// Public, read-only STP protocol v1. Registry data and ledger facts are distinct.
+// Public STP protocol v1. Registry data and ledger facts are distinct.
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
 import {hash32,merchantId,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
+export const subscriptionAction=/^\/api\/protocol\/v1\/subscriptions\/(quote|assemble)$/;
 export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;
 export const protocolPath=/^\/api\/protocol\/v1(?:\/|$)/;
 const poolPattern=/^pool1[0-9a-z]{51}$/;
@@ -21,7 +22,7 @@ const projectMerchant=(shop,poolId)=>({
 });
 export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
-  const action=merchantAction.exec(path)?.[1];
+  const action=merchantAction.exec(path)?.[1]??subscriptionAction.exec(path)?.[1];
   if(action){
     if(req.headers.has('authorization'))return {response:merchantReject('authorization',403)};
     if(url.search)return {response:merchantReject('invalid-query')};
@@ -36,6 +37,8 @@ export function protocolPrecheck(req){
   if(req.method==='OPTIONS')return {response:new Response(null,{status:204,headers:preflightHeaders})};
   if(req.method!=='GET')return {response:respond({code:'method-not-allowed'},405)};
   if(url.search)return {response:respond({code:'invalid-query'},400)};
+  const receipt=/^\/api\/protocol\/v1\/subscriptions\/receipts\/([a-f0-9]{64})\/([1-9]\d{0,10})$/.exec(path);
+  if(receipt)return {receipt};
   const list=path==='/api/protocol/v1/merchants';
   const detail=/^\/api\/protocol\/v1\/merchants\/([^/]+)$/.exec(path);
   const position=/^\/api\/protocol\/v1\/positions\/([^/]+)\/([^/]+)$/.exec(path);
@@ -52,6 +55,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
     const {list,detail,position}=checked;
     const observedAt=()=>new Date(clock()).toISOString();
     try{
+      if(checked.receipt)return respond(await lookupReceipt(checked.receipt[1],Number(checked.receipt[2])));
       if(position){
         const result=await chain.publicPosition(position[1],Number(position[2]));
         if(!result)return respond({code:'position-not-found'},404);
@@ -83,4 +87,23 @@ export function createProtocolApi({read,chain,clock=Date.now}){
       return respond({observedAt:observedAt(),...(detail?{merchant:merchants[0]}:{merchants})},200,true);
     }catch{return respond({code:'read-unavailable'},503);}
   };
+}
+
+export async function lookupReceipt(hash,expiry){
+    let pastWindow=false;
+    if(expiry){
+      const tipResponse=await fetch("https://preprod.koios.rest/api/v1/tip",{signal:AbortSignal.timeout(8000)});
+      if(!tipResponse.ok)throw Error();
+      const tips=await tipResponse.json(), tip=Array.isArray(tips)&&tips.length===1?tips[0]:null;
+      if(!tip||!Number.isSafeInteger(tip.abs_slot)||!Number.isSafeInteger(tip.block_time))throw Error();
+      const age=Date.now()/1000-tip.block_time;
+      pastWindow=age>=-10&&age<=120&&tip.abs_slot>=expiry+120;
+    }
+    const r=await fetch("https://preprod.koios.rest/api/v1/tx_info",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({_tx_hashes:[hash]}),signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();
+    const x=await r.json();
+    if(Array.isArray(x)&&x.length===0)return {txHash:hash,status:pastWindow?"expired":"awaiting-index"};
+    if(!Array.isArray(x)||x.length!==1||x[0].tx_hash!==hash||!Number.isSafeInteger(x[0].block_height)||x[0].block_height<1||x[0].valid_contract===false)throw Error();
+
+    return {txHash:hash,status:"included" ,block:x[0].block_height};
 }

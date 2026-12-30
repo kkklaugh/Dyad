@@ -1,3 +1,4 @@
+import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '/v2.subscription.mjs';
 import {merchantOperation} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
@@ -376,6 +377,7 @@ const copy = {
   'not-listed':['這個商家或檔位已停止上架。','This merchant or tier is no longer listed.'],
   'exit-output':['這筆輸出不屬於此錢包的 V2 會員。請核對交易雜湊、輸出編號與帳戶。','This output is not a V2 position for this wallet. Check the hash, output index and account.'],
   'no-stake':['這筆會員輸出已不在未花用清單。','This membership output is no longer unspent.'],
+  'subscription-declined':['已取消簽名，交易未送出。','Signing cancelled. No transaction was submitted.'],
   'preview-expired':['交易預覽已過期。請重新預覽。','The preview expired. Prepare a new one.'],
   'witness-incomplete':['錢包未簽署所需付款憑證。請確認錢包能簽署該會員輸出。','The required payment witness is missing. Check that the wallet can sign for this membership output.']
 };
@@ -2097,7 +2099,7 @@ async function prepare(input) {
   }
   const startingWallet=session.current;
   await run(async active=>{
-    const wallet=await session.snapshot(input.action==='exit'?{identityOnly:true}:input.action==='autopay-open'?{allowEmpty:true}:{});
+    const wallet=await session.snapshot(input.action==='exit'?{identityOnly:true}:['join','autopay-open'].includes(input.action)?{allowEmpty:true}:{});
     if(input.action==='pay'){
       const state=await request(API+'/pay-status',{shop:input.shop,wallet:{networkId:wallet.networkId,changeAddress:wallet.changeAddress}});
       if(!await recheck(active))return;
@@ -2110,7 +2112,8 @@ async function prepare(input) {
     const auto=isAutoAction(input.action);
     const result=auto?await request(AUTO+(input.action==='autopay-open'?'/open-quote':'/cancel-quote'),input.action==='autopay-open'?{shop:input.shop,tier:input.tier,lovelace:input.lovelace,cycles:input.cycles,wallet}:{vaultId:input.vaultId,wallet}):input.action==='stake'
       ? (active.id===nativeWalletId?await request(API+'/native-stake-quote',{creatorAction:merchantChain?.registered?'delegate':'register',wallet}):await request('/api/demo-creator',{action:merchantChain?.registered?'delegate':'register',wallet}))
-      : await request(API+(input.action==='pay'?'/pay-quote':'/quote'),{...input,wallet});
+      : input.action==='pay'?await request(API+'/pay-quote',{...input,wallet})
+      : await quoteSubscription(wallet,{...input,merchantId:input.shop,offerId:input.tier},location.origin);
     if (!await recheck(active)) return;
     if (!hash32.test(result.txHash)||typeof result.unsignedCbor!=='string') throw Error();
     if(input.action==='pay'&&result.lovelace!==input.lovelace||input.action==='join'&&result.principalLovelace!==input.lovelace)throw Object.assign(Error('quote amount'),{code:'price-changed'});
@@ -2121,7 +2124,7 @@ async function prepare(input) {
       try{assertAutopayWalletIntent(result,autopayConfig,input,wallet,displayWalletAddress(wallet.changeAddress));}catch{throw Object.assign(Error('autopay transaction intent'),{code:'witness-mismatch'});}
       if(input.action==='autopay-cancel'&&(result.vaultId!==input.vaultId||result.refundLovelace!==input.refundLovelace||memberFeeTerms(autopayConfig)&&!validMemberFeeCancelQuote(result)))throw Object.assign(Error('quote amount'),{code:'autopay-state-changed'});
     }
-    quote={...result,action:input.action,shop:input.shop,tier:input.tier,...(input.action==='exit'?{positionInput:{txHash:input.txHash,outputIndex:input.outputIndex,principalLovelace:result.principalLovelace}}:{})};
+    quote={...result,action:input.action,shop:input.shop??result.merchantId,tier:input.tier??result.offerId,...(input.action==='exit'?{positionInput:{txHash:input.txHash,outputIndex:input.outputIndex,principalLovelace:result.principalLovelace}}:{})};
     render();
     // The modal remains focus-trapped; the grip becomes enabled when preparation completes.
   });
@@ -2136,14 +2139,21 @@ async function sign() {
   if (!prepared || receiptState==='awaiting') return;
   if(prepared.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true||!memberFeeRecord(prepared))){feedback='autopay-enrollment-paused';render();return;}
   return run(async active=>{
-    const witness=await session.sign(prepared.unsignedCbor,{identityOnly:true});
+    let witness;
+    try{witness=await session.sign(prepared.unsignedCbor,{identityOnly:true});}
+    catch(error){
+      if(['join','exit'].includes(prepared.action)&&error?.code===2)
+        throw Object.assign(Error('declined'),{code:'subscription-declined'});
+      throw error;
+    }
     const ordinaryExit=prepared.action==='exit';
     const sameWallet=()=>ordinaryExit?ordinaryExitDeadline(()=>recheck(active)):recheck(active);
     if (!await sameWallet()) return;
     const automatic=isAutoAction(prepared.action);
     const result=automatic?await request(AUTO+'/assemble',{ticket:prepared.ticket,witness}):prepared.action==='stake'
       ? {txHash:prepared.txHash,signedCbor:mergeWitness(prepared.unsignedCbor,witness,prepared.txHash)}
-      : await request(API+(prepared.action==='pay'?'/pay-assemble':'/assemble'),{ticket:prepared.ticket,witness});
+      : prepared.action==='pay'?await request(API+'/pay-assemble',{ticket:prepared.ticket,witness})
+      : await assembleSubscription(prepared,witness,location.origin);
     if (result.txHash!==prepared.txHash || (automatic&&result.vaultId!==prepared.vaultId) || !await sameWallet()) return;
     if(automatic)try {assertAssembledPreview(prepared.unsignedCbor,result.signedCbor,prepared.txHash);}
     catch {throw Object.assign(Error('assembled transaction differs from wallet preview'),{code:'witness-mismatch'});}
@@ -2159,7 +2169,7 @@ async function sign() {
     if (tx.action==='join') $('outpoint').value=tx.txHash+'#'+tx.outputIndex;
     quote=null;
     render();
-    if(ordinaryExit){
+    if(ordinaryExit||tx.action==='join'){
       // Receipt is already durable. Invoke the wallet exactly once, but
       // never hold the UI/receipt polling hostage to its submit response.
       // Success or expiry comes only from the exact public chain receipt.
@@ -2192,7 +2202,8 @@ async function checkReceipt({publicOnly=false}={}) {
      if(token!==generation||session.current!==active||receipt!==tx||active.address!==owner)return;
      if(!result){result=await readKnownNativeStpReceipt(active,tx);publicEvidence=!!result;}
      if(!result)return;
-    }else result=automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):await request('/api/demo-receipt/'+tx.txHash+query);
+    }else result=automatic?await request(AUTO+'/status',{vaultId:tx.vaultId}):tx.action==='pay'?await request(API+'/pay-confirm',{txHash:tx.txHash,shop:tx.shop,wallet:await session.snapshot({identityOnly:true})}):
+      ['join','exit'].includes(tx.action)&&tx.expiresAtSlot?await subscriptionReceipt(tx,location.origin):await request('/api/demo-receipt/'+tx.txHash+query);
     if(ordinaryExit){
      // Strict exact response, then use only the durable owner-bound local
      // receipt or the original (now bounded) identity check for older records.

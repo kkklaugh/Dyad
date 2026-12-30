@@ -1,7 +1,7 @@
 import {Serialization} from '@cardano-sdk/core';
 import {TxBuilder,cst,message,output,spend,validity} from '@meshsdk/core';
 import {assertCoinOnly,chainCoin,decimal,decodeWallet,fail,hash28,hash32,integer,
- parsePreprodKey,record,verifiedJoinInputs,type PreprodReads,type Preview} from './unsigned-preprod.js';
+ record,verifiedJoinInputs,type PreprodReads,type Preview} from './unsigned-preprod.js';
 
 /** The evergreen path has no plan dates, validator or platform signing authority. */
 export async function buildEvergreenJoin(chain:PreprodReads,wallet:unknown,creator:string,stake:string,
@@ -14,15 +14,18 @@ export async function buildEvergreenJoin(chain:PreprodReads,wallet:unknown,creat
  const recipient=cst.serializeAddress({pubKeyHash:creator,stakeCredentialHash:stake},0);
  const activation=BigInt(activationLovelace);
  const tip=await chain.tip();
- const [params,verified]=await Promise.all([chain.protocol(tip.epoch),verifiedJoinInputs(chain,payer,hybrid)]);
- const inputs=verified.filter(u=>parsePreprodKey(u.output.address).paymentHash===payer.paymentHash);
- if(!inputs.length)fail("no-funds","Use a confirmed plain tADA output held by this payment key.");
+ const [params,inputs]=await Promise.all([chain.protocol(tip.epoch),verifiedJoinInputs(chain,payer,hybrid,true)]);
+ if(inputs.reduce((sum,u)=>sum+chainCoin(u),0n)<=BigInt(principal)+activation)
+  fail("no-funds","Insufficient confirmed ordinary funds for principal and fees.");
  const builder=new TxBuilder({network:"preprod",params,evaluator:null});
  const expires=tip.slot+validitySlots;
  const built=await builder.build([validity({invalidHereafter:expires}),message({text:marker}),
   output({address:hybrid,value:{lovelace:BigInt(principal)}}),
   ...(activation>0n?[output({address:recipient,value:{lovelace:activation}})]:[])],
-  {payer:{changeAddress:payer.address,utxos:inputs}});
+  {payer:{changeAddress:payer.address,utxos:inputs}}).catch(error=>{
+    if(error?.code==="INSUFFICIENT_FUNDS")fail("no-funds","Insufficient ordinary funds for fees or change.");
+    throw error;
+  });
  if(built.outputs.filter(o=>o.address===hybrid).length!==1||
     built.outputs.some(o=>o.address!==payer.address&&o.address!==hybrid&&!(activation>0n&&o.address===recipient)))
   fail("join-output","Could not prepare the verified membership output.");

@@ -27,7 +27,7 @@ import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
-import {protocolPath,protocolPrecheck,merchantAction,merchantReject} from './protocol-api.mjs';
+import {protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
 import {verifyWalletProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
 import {privateStore} from './shared-directory.mjs';
@@ -70,8 +70,8 @@ export async function evergreen(req) {
   const v3Preview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-pay-wallet-v3';
   const feePreview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-member-fee';
   const {origin,protocol,pathname:requestPath}=new URL(req.url);
-  const merchant=merchantAction.exec(requestPath)?.[1];
-  const unavailable=(code='directory-unavailable')=>merchant?merchantReject(code,503):
+  const protocolAction=merchantAction.exec(requestPath)?.[1]??subscriptionAction.exec(requestPath)?.[1];
+  const unavailable=(code='directory-unavailable')=>protocolAction?merchantReject(code,503):
     Response.json({code},{status:503,headers:{'cache-control':'no-store'}});
   const scope=evergreenAutopayScope(env,origin);if(!scope.allowed)return unavailable();
   const finitePublic=live&&origin===canonical&&env.VERCEL_PROJECT_ID==='prj_EYivUZaVUygMTVNrrihY5OFMLzhj'&&env.VERCEL_GIT_COMMIT_REF==='main'&&scope.migrated&&!scope.readOnly&&
@@ -103,7 +103,7 @@ export async function evergreen(req) {
     if(early.response)return early.response;
   }
   try {
-    const oidc = merchant!=='challenge' && productionId && id && !other.includes(id) && await getVercelOidcToken();
+    const oidc = protocolAction!=='challenge' && productionId && id && !other.includes(id) && await getVercelOidcToken();
     // The first signed write can create the path with allowOverwrite:false.
     // Once present, privateStore updates it only with the observed ETag.
     const store = oidc ? privateStore(id,oidc,{path:scope.path,

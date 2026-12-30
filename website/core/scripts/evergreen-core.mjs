@@ -13,7 +13,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction,merchantReject} from './protocol-api.mjs';
+import {createProtocolApi,protocolPath,protocolPrecheck,merchantAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {evaluateAccess,evaluateEligibility, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -348,7 +348,8 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
   return async function evergreen(req) {
     const url = new URL(req.url);
     const merchant=merchantAction.test(url.pathname);
-    const reject=merchant?merchantReject:legacyReject;
+    const subscription=subscriptionAction.test(url.pathname),protocolPost=merchant||subscription;
+    const reject=protocolPost?merchantReject:legacyReject;
     if(url.pathname===productPath)return productEndpoint?productEndpoint(req):reject('native-pay-product-paused',404);
     if(url.pathname!==nativeManualPath&&productIsolation(url,req.method,nativeProduct))return reject('native-pay-product-isolation',503);
     if(url.pathname===nativeManualPath)return manualEndpoint?manualEndpoint(req):reject('native-manual-paused',503);
@@ -431,13 +432,13 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if(handoffReadOnly(input,url.origin)&&!['positions','status'].includes(action))return reject('native-handoff-read-only',403);
       return autopay(action,input,url.origin);
     }
-    if(merchant){
+    if(protocolPost){
       const checked=protocolPrecheck(req);
       if(checked.response)return checked.response;
       if(productReadIdentity)return reject('proof',403);
     }else if(protocolPath.test(url.pathname))return protocolApi(req);
     if(partnerPath.test(url.pathname))return partnerApi(req);
-    const action = merchant ? url.pathname.split('/').at(-1) : url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
+    const action = protocolPost ? url.pathname.split('/').at(-1) : url.pathname.slice(path.length).replace(/^\//,'') || 'directory';
     if (req.method==='GET'&&action==='native-terms') {
       if(typeof nativeTermsAccess!=='function'||!nativeTermsAccess(req,url.origin)||(!walletConfig?.uiEnabled&&!(nativeProductConfig?.stpOnly===true&&productTermsGuard))||(productTermsGuard&&!await productTermsGuard()))return reject('native-terms-disabled',403);
       try{
@@ -452,7 +453,7 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         return reply({tiers,listings:state.shops.filter(listed).map(shop=>publicShop(shop))});
       } catch { return reject('directory-unavailable',503); }
     }
-    if (req.method !== 'POST' || !merchant && req.headers.get('origin') !== url.origin) return reject('origin',403);
+    if (req.method !== 'POST' || !protocolPost && req.headers.get('origin') !== url.origin) return reject('origin',403);
     let input;
     try { input = await jsonBody(req,merchant?20000:maxBody); } catch { return reject('bad-request'); }
     try {
@@ -682,9 +683,24 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         }
         return reply({groups});
       }
+      const purpose=subscription?'protocol-v1-subscription':'transaction';
+      const caller=req.headers.get('origin');
+      if(subscription){
+        if(input.network!==network)return reject('network');
+        if(action==='quote'){
+          input.shop=input.merchantId;
+          input.tier=input.offerId;
+          if(input.action==='join'&&typeof input.lovelace!=='string')return reject('bad-request');
+        }
+      }
       if (action === 'assemble') {
-        const prepared = open('transaction',input.ticket,url.origin);
+        const prepared = open(purpose,input.ticket,url.origin);
         if (!prepared || (await chain.tip()).slot>=prepared.preview.expiresAtSlot) return reject('preview-expired',409);
+        const binding=prepared.binding;
+        if(subscription&&(prepared.caller!==caller||input.txHash!==prepared.preview.txHash||
+          input.merchantId!==binding.merchantId||input.position?.txHash!==binding.position.txHash||
+          input.position?.outputIndex!==binding.position.outputIndex))return reject('quote-mismatch',409);
+        const assembled=signed=>reply({...binding,...signed});
         if (prepared.action==='join') {
           const {state} = await read();
           const shop = state.shops.find(s=>s.id===prepared.shop && s.public && stakeOffer(s.offers,prepared.tier));
@@ -695,11 +711,11 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
           if(signed.txHash!==prepared.preview.txHash)return reject('witness-mismatch',409);
           const blocked=await reserveJoin(prepared,member,owner);
           if(blocked)return reject(blocked,409);
-          return reply(signed);
+          return assembled(signed);
         }
         if(prepared.action==='exit'&&prepared.member){const {state}=await read();if(nativeProductBlocks(state,walletAccounting.ownerKey(prepared.member)))return reject('wallet-state-changed',409);}
         else if(prepared.action==='exit'&&nativeProductConfig)return reject('preview-expired',409);
-        return reply(await chain.assemble(prepared.preview,input.witness));
+        return assembled(await chain.assemble(prepared.preview,input.witness));
       }
       if(action==='native-stake-quote'){
         if(nativeStakeQuoteAllowed!==true||walletConfig?.mode!=='preview'||walletConfig?.uiEnabled!==true||walletConfig?.writesEnabled!==true||!['register','delegate'].includes(input.creatorAction)||input.wallet?.networkId!==0||!walletIdentity(input.wallet.changeAddress))return reject('wallet-disabled',503);
@@ -712,7 +728,18 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
       if (action==='quote' && input.action==='exit') {
         if (!hash32.test(input.txHash??'') || !index(input.outputIndex) || input.outputIndex>65535) return reject('outpoint');
         const {state}=await read();if(nativeProductBlocks(state,walletAccounting.ownerKey(walletIdentity(wallet.changeAddress))))return reject('wallet-state-changed',409);
-        preview = await chain.exit(wallet,input.txHash,input.outputIndex);
+        preview = await chain.exit(wallet,input.txHash,input.outputIndex,false,subscription);
+        if(subscription){
+          const {sourceOwner,sourceTier,...transaction}=preview;
+          preview=transaction;
+          const shop=state.shops.find(s=>{
+            const owner=walletIdentity(s.address);
+            return owner.payment===sourceOwner.payment&&owner.stake===sourceOwner.stake;
+          });
+          if(input.merchantId!==undefined&&input.merchantId!==shop?.id)return reject('exit-output',409);
+          input.shop=shop?.id??null;
+          input.tier=sourceTier;
+        }
       } else {
         if (!merchantId.test(input.shop)) return reject('bad-request');
         const {state} = await read();
@@ -739,7 +766,10 @@ export function createEvergreen({store,secret,verifyProof,chain,clock=Date.now,p
         preview = await chain.join(wallet,owner,{...getTier(input.tier),lovelace:requestedStake},activationFee);
       }
       const {previewRecord,...summary} = preview;
-      return reply({...summary,ticket:seal('transaction',{origin:url.origin,expires:clock()+120000,action:input.action,
+      const source=input.action==='join'?summary:input;
+      const binding=subscription?{apiVersion:'1',merchantId:input.shop,offerId:input.tier,action:input.action,
+        position:{txHash:source.txHash,outputIndex:source.outputIndex}}:undefined;
+      return reply({...summary,...binding,ticket:seal(purpose,{...(subscription?{binding,caller}:{}),origin:url.origin,expires:clock()+120000,action:input.action,
         shop:input.shop,tier:input.tier,activationFee,stakeLovelace:requestedStake,member:walletIdentity(wallet.changeAddress),preview:{network,txHash:summary.txHash,expiresAtSlot:summary.expiresAtSlot,previewRecord}})});
     } catch (e) {
       const safe = new Set(['no-funds','same-role','unverified-wallet','wallet-size','wallet-address','no-stake','exit-output','witness-format','witness-mismatch','witness-incomplete','activation-unavailable','epoch-transition','pay-amount','directory-full']);

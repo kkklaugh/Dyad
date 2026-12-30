@@ -1,0 +1,156 @@
+// From website/ after bootstrap, build the worker fixture with:
+// ../off-chain/node_modules/.bin/esbuild .work/off-chain/scripts/evergreen-chain.mjs --bundle --platform=node --packages=external --format=esm --outfile=.work/off-chain/evergreen-chain.mjs
+// node checks/subscription-protocol.mjs
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {emptyEvergreen,checkEvergreenState} from '../core/scripts/evergreen-core.mjs';
+import {canonicalPreprod,legacyCatalogPath,normalPeriodMs} from '../core/scripts/autopay-scope.mjs';
+import {evergreenChain} from '../.work/off-chain/evergreen-chain.mjs';
+import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '../public/v2.subscription.mjs';
+import {gateway} from './protocol-gateway.mjs';
+const require=createRequire(new URL('../../off-chain/package.json',import.meta.url));
+const {cst}=require('@meshsdk/core'),{Serialization,Cardano}=require('@cardano-sdk/core'),cbor=require('cbor');
+const memberPayment='44'.repeat(28),base='00'+memberPayment+'33'.repeat(28);
+const ordinary=cst.serializeAddress({pubKeyHash:memberPayment,stakeCredentialHash:base.slice(58)},0);
+const now=Math.floor(Date.now()/1000),blockHash='56'.repeat(32),pool='pool1'+'q'.repeat(51);
+const row=(address,value,tx_hash='45'.repeat(32),tx_index=0)=>({tx_hash,tx_index,value:String(value),address,asset_list:[],is_spent:false});
+const encode=u=>cbor.encode([[Buffer.from(u.tx_hash,'hex'),u.tx_index],
+  [Buffer.from(cstAddress(u.address),'hex'),Number(u.value)]]).toString('hex');
+const cstAddress=address=>Cardano.Address.fromBech32(address).toBytes();
+const protocol={epoch_no:10,min_fee_a:44,min_fee_b:155381,coins_per_utxo_size:4310,max_tx_size:16384,max_val_size:5000,
+  max_block_size:90112,max_bh_size:1100,key_deposit:'2000000',pool_deposit:'500000000',min_pool_cost:'170000000',
+  decentralisation:0,price_mem:0.0577,price_step:0.0000721,max_tx_ex_mem:14000000,max_tx_ex_steps:10000000000,
+  max_block_ex_mem:62000000,max_block_ex_steps:20000000000,collateral_percent:150,max_collateral_inputs:3,
+  min_fee_ref_script_cost_per_byte:15};
+let head,live,transactions;
+const provider=async(url,init)=>{
+  assert.match(url,/^https:\/\/preprod\.koios\.rest\/api\/v1\//);
+  const path=new URL(url).pathname.split('/').at(-1);
+  const input=init?.body?JSON.parse(init.body):null;
+  if(path==='tip')return Response.json([head]);
+  if(path==='epoch_params')return Response.json([{...protocol,epoch_no:head.epoch_no}]);
+  if(path==='address_info'){
+   return Response.json(input._addresses.map(address=>{
+     const utxo_set=live.filter(u=>u.address===address);
+     return {address,utxo_set,script_address:false,balance:String(utxo_set.reduce((sum,u)=>sum+Number(u.value),0))};
+   }));
+  }
+  if(path==='address_utxos')return Response.json(live.filter(u=>input._addresses.includes(u.address)));
+  if(path==='tx_info')return Response.json(input._tx_hashes.map(h=>transactions.get(h)).filter(Boolean));
+  if(path==='account_info')return Response.json(input._stake_addresses.map(stake_address=>({stake_address,status:'registered',delegated_pool:pool})));
+  throw Error(path);
+};
+const ns='1'.repeat(32),caller='https://shop.example',prefix='/api/protocol/v1/subscriptions/';
+globalThis.oidcCalls=0;
+for(const production of [true,false]){
+  const host=production?canonicalPreprod:'https://fixture.invalid';
+  process.env={VERCEL_URL:new URL(host).host,DYAD_CATALOG_STORE_ID:'fixtureCatalog',...(production?
+    {VERCEL_ENV:'production',VERCEL_GIT_COMMIT_REF:'main',DYAD_AUTOPAY_RELEASE_MODE:'monthly',DYAD_AUTOPAY_ENABLED:'1',
+     DYAD_AUTOPAY_CATALOG_NAMESPACE:ns,DYAD_EVERGREEN_SECRET:'a'.repeat(64)}:
+    {VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'staging',DYAD_EVERGREEN_PREVIEW_SECRET:'b'.repeat(64),DYAD_EVERGREEN_PREVIEW_STORE_ID:'fixturePreview'})};
+  let state=emptyEvergreen(),version=0;
+  if(production)state.releaseMigration={version:1,network:'preprod',namespace:ns,periodMs:normalPeriodMs,sourcePath:legacyCatalogPath,sourceSha256:'a'.repeat(64),sourceETag:'abc'};
+  globalThis.fixtureStore={read:async()=>({state:structuredClone(state),version}),write:async(v,next)=>{
+    if(v!==version)return false;
+    state=checkEvergreenState(structuredClone(next));version++;return true;
+  }};
+  const [A,B]=state.shops=['1','2'].map((k,i)=>({id:k.repeat(32),address:'00'+k.repeat(56)+(i?'6':'5').repeat(56),
+    name:'Studio '+k,public:true,offers:[{id:'sPlus',perks:'Access'}]}));
+  head={block_no:1000,epoch_no:10,abs_slot:500000,block_time:now,hash:blockHash};
+  live=[row(ordinary,30000000)],transactions=new Map();
+  const chain=globalThis.fixtureChain=evergreenChain(provider,Date.now,Buffer.alloc(32,1));
+  const send=(url,init={},origin=caller)=>{
+    const target=new URL(url,host);
+    target.searchParams.append('__dyad_path',target.pathname);
+    return gateway.fetch(new Request(target,{...init,headers:{origin,...init.headers}}));
+  };
+  globalThis.fetch=async(url,init)=>{
+    if(String(url).startsWith('https://preprod.koios.rest/'))return provider(url,init);
+    const res=await send(url,init);
+    assert.equal(res.headers.get('access-control-allow-origin'),'*');
+    assert.match(res.headers.get('cache-control'),/no-store/);
+    return res;
+  };
+  for(const path of ['quote','assemble']){
+    const res=await send(prefix+path,{method:'OPTIONS'});
+    assert.equal(res.status,204);
+    assert.match(res.headers.get('access-control-allow-methods'),/POST/);
+  }
+  const wallet=rows=>({changeAddress:base,networkId:0,utxos:rows.map(encode)});
+  const join=(shop,rows)=>quoteSubscription(wallet(rows),{action:'join',merchantId:shop.id,offerId:'sPlus',lovelace:'10000000'},host);
+  const decode=q=>Serialization.Transaction.fromCbor(q.unsignedCbor);
+  function confirm(q){
+    const tx=decode(q),body=tx.body();
+    const inputs=body.inputs().values().map(i=>{
+      const index=live.findIndex(u=>u.tx_hash===i.transactionId()&&u.tx_index===Number(i.index()));
+      assert.ok(index>=0);
+      return live.splice(index,1)[0];
+    });
+    const outputs=body.outputs().map((o,i)=>row(o.address().toBech32(),o.amount().coin(),q.txHash,i));
+    const sum=rows=>rows.reduce((n,u)=>n+BigInt(u.value),0n);
+    assert.equal(sum(inputs)-sum(outputs),BigInt(q.feeLovelace));
+    const expand=u=>({...u,payment_addr:{bech32:u.address}});
+    transactions.set(q.txHash,{tx_hash:q.txHash,block_height:999,epoch_no:10,block_hash:blockHash,tx_timestamp:now,
+      inputs:inputs.map(expand),outputs:outputs.map(expand),metadata:{674:{msg:tx.toCore().auxiliaryData?.blob?.get(674n)?.get('msg')}}});
+    live.push(...outputs);
+    return outputs[q.outputIndex];
+  }
+  await assert.rejects(join(A,[]),{code:'no-funds'});
+  const a=await join(A,live),positionA=confirm(a);
+  const change=live.find(u=>u.address===ordinary);
+  await assert.rejects(join(B,[positionA]),{code:'no-funds'});
+  const enterprise=row(cst.serializeAddress({pubKeyHash:memberPayment},0),10000001,'87'.repeat(32));
+  live.push(enterprise);
+  await assert.rejects(join(B,[positionA,enterprise]),{code:'no-funds'});
+  enterprise.value='20000000';
+  await join(B,[enterprise]);
+  live.pop();
+  const b=await join(B,live);
+  const selected=decode(b).body().inputs().values();
+  assert.equal(selected.length,1);
+  assert.equal(selected[0].transactionId(),a.txHash);
+  assert.equal(Number(selected[0].index()),change.tx_index);
+  assert.notEqual(change.tx_index,a.outputIndex);
+  const witness=cbor.encode(new Map([[0,[[Buffer.alloc(32,1),Buffer.alloc(64,2)]]]])).toString('hex');
+  const assemble=q=>assembleSubscription(q,witness,host);
+  await assert.rejects(assemble({...b,merchantId:A.id}),{code:'quote-mismatch'});
+  await assert.rejects(assemble({...b,txHash:a.txHash}),{code:'quote-mismatch'});
+  await assert.rejects(assemble({...b,position:a.position}),{code:'quote-mismatch'});
+  const otherOrigin=await send(prefix+'assemble',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({...b,witness})},'https://other.example');
+  assert.equal((await otherOrigin.json()).code,'quote-mismatch');
+  await assert.rejects(assemble(b),{code:'witness-mismatch'});
+  // Positive wallet transport only. No key material, valid signatures or broadcast.
+  const quotes=new Map();
+  chain.assemble=async({txHash},w)=>{
+    const tx=decode(quotes.get(txHash));
+    tx.setWitnessSet(Serialization.TransactionWitnessSet.fromCbor(w));
+    return {signedCbor:tx.toCbor(),txHash};
+  };
+  const simulate=async q=>{
+    quotes.set(q.txHash,q);
+    const result=await assemble(q);
+    assert.equal((await subscriptionReceipt(q,host)).status,'awaiting-index');
+    confirm(q);
+    assert.equal((await subscriptionReceipt(q,host)).status,'included');
+    assert.ok(live.includes(positionA));
+    return result;
+  };
+  await simulate(b);
+  const exit=(merchantId,position)=>quoteSubscription(wallet([]),{action:'exit',merchantId,...position},host);
+  await assert.rejects(exit(A.id,b.position),{code:'exit-output'});
+  const e=await exit(B.id,b.position);
+  assert.deepEqual(e.position,b.position);
+  await simulate(e);
+  assert.ok(!live.some(u=>u.tx_hash===b.txHash&&u.tx_index===b.outputIndex));
+  head.abs_slot=e.expiresAtSlot+120;
+  await assert.rejects(assemble(e),{code:'preview-expired'});
+  assert.equal((await subscriptionReceipt({...e,txHash:'f'.repeat(64)},host)).status,'expired');
+  if(production){
+    process.env.DYAD_AUTOPAY_RELEASE_MODE='freeze';
+    delete process.env.DYAD_AUTOPAY_ENABLED;
+    delete process.env.DYAD_AUTOPAY_CATALOG_NAMESPACE;
+    await assert.rejects(join(B,live),{code:'maintenance',status:503});
+  }
+  console.log({production,joinFee:b.feeLovelace,exitFee:e.feeLovelace,retained:a.outputIndex,spent:change.tx_index});
+}

@@ -131,3 +131,43 @@ export function assertAutopayWalletIntent(quote,terms,intent,wallet,payerAddress
  }else throw Error("Unknown autopay action");
  return true;
 }
+
+// Stake subscriptions use plain key inputs. Check the wallet-visible transaction
+// against the requested position and the quoted costs before opening signTx.
+export function assertSubscriptionPreview(q,wallet){
+ const tx=Serialization.Transaction.fromCbor(q.unsignedCbor),body=tx.body();
+ const check=ok=>{if(!ok)throw Error('Subscription transaction differs from preview');};
+ const addr=wallet.changeAddress.toLowerCase(),payment=addr.slice(2,58);
+ const ref=i=>i.transactionId()+'#'+i.index();
+ const principal=BigInt(q.principalLovelace),fee=BigInt(q.feeLovelace);
+ const inputs=body.inputs().values(),outputs=body.outputs();
+ check(tx.getId()===q.txHash&&body.fee()===fee&&Number(body.ttl())===q.expiresAtSlot&&q.paymentHash===payment);
+ check(!body.mint()?.size&&!body.withdrawals()?.size&&!body.certs()?.size()&&!body.collateral()?.size()&&
+       !body.update()&&!body.votingProcedures()&&!body.proposalProcedures()?.size()&&!body.donation());
+ check(outputs.every(o=>!o.amount().multiasset()?.size&&!o.datum()&&!o.scriptRef()));
+ if(q.action==='exit'){
+   check(inputs.length===1&&ref(inputs[0])===q.position.txHash+'#'+q.position.outputIndex);
+   check(outputs.length===1&&outputs[0].address().toBytes()===addr&&outputs[0].amount().coin()===principal-fee);
+   return;
+ }
+ const funds=new Map();
+ for(const raw of wallet.utxos){
+   const u=Serialization.TransactionUnspentOutput.fromCbor(raw),o=u.output();
+   if([addr,'60'+payment].includes(o.address().toBytes())&&!o.amount().multiasset()?.size)
+     funds.set(ref(u.input()),o.amount().coin());
+ }
+ let total=0n;
+ for(const i of inputs){check(funds.has(ref(i)));total+=funds.get(ref(i));funds.delete(ref(i));}
+ const mark=tx.toCore().auxiliaryData?.blob?.get(674n)?.get('msg');
+ check(mark?.[0]==='dyad-evergreen-v1'&&mark[1]==='preprod'&&mark[4]===q.offerId);
+ const position=outputs[q.outputIndex];
+ check(position&&position.address().toBytes()==='00'+payment+mark[3]&&position.address().toBech32()===q.hybridAddress&&position.amount().coin()===principal);
+ let activation=0n;
+ for(const o of outputs){
+   total-=o.amount().coin();
+   if(o===position||o.address().toBytes()===addr)continue;
+   check(o.address().toBytes()==='00'+mark[2]+mark[3]);
+   activation+=o.amount().coin();
+ }
+ check(total===fee&&activation===BigInt(q.activationLovelace));
+}

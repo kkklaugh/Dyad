@@ -6,6 +6,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog)
 | --- | --- | --- |
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
+| Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
 | Decide whether to unlock a perk | Provisioned partner backend | [Membership guide](PARTNER-MEMBERSHIP-API.md) |
 
 ## First request
@@ -67,6 +68,77 @@ On 400 correct the input. On 403 check wallet, origin and expiry. On 409
 inspect `code` and refresh the signed profile before retrying a stale or
 replayed edit. On 429 or 503 wait and recheck state before signing again.
 
+### Stake subscriptions
+
+Candidate for Preprod. Serve the built `public/v2.subscription.mjs` and
+`public/autopay-assemble-guard.mjs` together from your HTTPS site. The
+[SDK](extras/v2.subscription.mjs) defaults to the API host above. No redirect,
+account, API key or server signer. Use a CIP-30 wallet set to **Preprod**
+(network ID 0 alone cannot distinguish Preview). The API receives wallet
+addresses and, on join, the selected UTxO snapshot. Never log tickets or
+send seed phrases, tokens, cookies or private keys.
+
+All routes below use `/api/protocol/v1/subscriptions`. POST JSON with
+`network: "preprod"` from the same HTTPS origin for both steps.
+
+| Route | Request | HTTP 200 |
+| --- | --- | --- |
+| POST `/quote` | `wallet` plus join or exit intent below | `unsignedCbor`, `ticket`, `txHash`, `expiresAtSlot`, `merchantId`, `offerId`, `position`, principal and fees |
+| POST `/assemble` | Echo `ticket`, `txHash`, `merchantId`, `position` plus CIP-30 `witness` | `signedCbor`, `txHash` and bound position |
+| GET `/receipts/{txHash}/{expiresAtSlot}` | Transaction hash and slot from quote | `txHash`, `status`, `block` when included |
+
+Use the selected merchant and offer from public reads. Lovelace values are
+decimal strings. Request the listed amount exactly. The SDK checks transaction
+inputs, outputs and fees against the preview and compares the assembled body.
+
+```js
+import {quoteSubscription, assembleSubscription, subscriptionReceipt} from './v2.subscription.mjs';
+
+const api = await window.cardano.utxos.enable(); // or selected CIP-30 provider
+const identity = {networkId: await api.getNetworkId(),
+                  changeAddress: (await api.getChangeAddress()).toLowerCase()};
+const q = await quoteSubscription({...identity, utxos: await api.getUtxos() ?? []},
+  {action: 'join', merchantId: merchant.merchantId, offerId: offer.offerId,
+   lovelace: offer.minimumLovelace});
+
+// Call only after showing the quote and obtaining explicit confirmation.
+async function confirmQuote(q) {
+  const witness = await api.signTx(q.unsignedCbor, true);
+  const tx = await assembleSubscription(q, witness);
+  const receipt = {txHash: q.txHash, expiresAtSlot: q.expiresAtSlot,
+                   merchantId: q.merchantId, position: q.position};
+  saveReceipt(receipt); // your durable storage, before submission
+  void Promise.resolve().then(() => api.submitTx(tx.signedCbor)).catch(showSubmitWarning);
+  return receipt; // close preview, poll subscriptionReceipt(receipt) in background
+}
+
+// Later, using a saved, included join and a fresh snapshot of the same identity
+const exitQuote = await quoteSubscription(identity,
+  {action: 'exit', merchantId: savedJoin.merchantId, ...savedJoin.position});
+// Review again, then use confirmQuote(exitQuote).
+```
+
+Display `principalLovelace`, network `feeLovelace` and join
+`activationLovelace` (zero when disabled or waived). A join uses confirmed
+plain tADA at the wallet's ordinary base change address or the same payment
+key's enterprise address. Supply at most 32 CIP-30 CBOR hex UTxOs (64,000
+bytes total). Another merchant's stake credential is excluded even when the
+payment key matches. An exit spends only the named `position` (`txHash`
+and integer `outputIndex`) and returns principal less network fee. Recovery
+can omit merchantId when only the outpoint is known. The server resolves
+both merchant credentials against the catalog or returns null. The exit
+transaction has its own hash for receipt polling.
+
+A ticket expires after 120 seconds or at the quoted slot, whichever comes
+first. On 409 `no-funds`, refresh ordinary funds. On `price-changed`,
+`quote-mismatch`, `preview-expired` or a failed signature, stop and review
+a new quote. Do not submit on wallet refusal. After submission, poll about
+every 12 seconds. Keep waiting on `awaiting-index`, provider failure (503)
+or uncertain submission. Never automatically resubmit. `included` means
+indexed in a block. `expired` requires an empty lookup and a fresh tip at
+least 120 slots beyond the supplied expiry. Use the original slot. Receipts
+alone do not prove ownership, current membership or rewards.
+
 ### Partner access
 
 Use HTTPS POST under `/api/partner/v1` with a provisioned server-side bearer
@@ -79,6 +151,11 @@ only `snapshot` or `activation-paid` as `accessBasis`. Deny new access on
 errors or missing evidence. HTTP 200 alone does not grant membership.
 
 ## Daily changelog
+
+### 2026-12-30
+
+- [Candidate changes from cd16b89](https://github.com/kkklaugh/Dyad/compare/cd16b89...feat/protocol-subscription-v1) · [Stake subscriptions](#stake-subscriptions) adds v1 quote, assemble and receipt routes. The existing Stake page uses the same SDK for ordinary CIP-30 wallets. Legacy V2 routes remain available. Pay, Yield and native wallet flows retain their existing APIs.
+- Local gateway fixtures used matching Vercel rewrite parameters, two merchants and real transaction construction. Joining B used only A's change. Exiting B preserved A. Invalid witnesses were rejected. Chromium exercised both sliders, refusal, expiry and a separate HTTPS origin with a simulated wallet and API. Positive signatures, submission and chain inclusion were simulated. No live transaction or deployment.
 
 ### 2026-12-29
 

@@ -1,4 +1,4 @@
-import {merchantAction,merchantReject} from '../core/scripts/protocol-api.mjs';
+import {merchantAction,subscriptionAction,merchantReject} from '../core/scripts/protocol-api.mjs';
 import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {firstChargeRoute} from '../core/scripts/native-pay-first-charge.mjs';
 import {productPath,productParent} from '../core/scripts/native-pay-product-rail.mjs';
@@ -24,8 +24,8 @@ export default {async fetch(req){
   url.pathname=path;
  }else if(rawPaths.length>1||(rawPaths.length===1&&rawPaths[0]!==url.pathname)){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
- const merchant=merchantAction.test(url.pathname);
- if(merchant&&req.headers.has('authorization'))return merchantReject('authorization',403);
+ const protocolPost=merchantAction.test(url.pathname)||subscriptionAction.test(url.pathname);
+ if(protocolPost&&req.headers.has('authorization'))return merchantReject('authorization',403);
  const manualMode=nativeManualDeploymentScope(process.env);
  // Detached direct route is explicitly paused until actual reviewed
  // signer/issuer/catalog adapter is mounted. No browser fallback.
@@ -41,7 +41,7 @@ export default {async fetch(req){
  if(manual&&(url.origin!==nativeManualParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-manual-denied'},{status:403});
  if(product&&(url.origin!==productParent||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403});
  if(probe&&(url.origin!==probeOrigin||req.method!=='POST'||url.search||[...req.headers.keys()].some(k=>k==='origin'||k==='cookie'||k==='referer'||k.startsWith('sec-fetch-'))))return Response.json({error:'Untrusted origin'},{status:403});
- if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&!merchant&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return merchant?merchantReject('origin',403):partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
+ if(url.pathname.startsWith('/api/')&&(!allowed.includes(url.host)||url.protocol!=='https:'||req.method==='POST'&&!protocolPost&&((partner||probe||manual||product)?req.headers.has('origin'):req.headers.get('origin')!==url.origin)))return protocolPost?merchantReject('origin',403):partner?partnerServerOnly():Response.json({error:'Untrusted origin'},{status:403});
  if(url.pathname.startsWith('/api/member-gate/')){
    const h={'cache-control':'no-store, private','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
    const origin=url.origin;
@@ -68,7 +68,7 @@ export default {async fetch(req){
  if(!partner)headers.delete('authorization');
  const request=new Request(url,{method:req.method,headers,...(req.body?{body:req.body,duplex:'half'}:{})});
  const r=await app.fetch(request,{DYAD_BETA_PREVIEW_SECRET:process.env.DYAD_ISOLATED_BETA_SECRET});
- if(merchant){
+ if(protocolPost){
    r.headers.set('access-control-allow-origin','*');
    r.headers.set('referrer-policy','no-referrer');
    if(req.method!=='OPTIONS')r.headers.set('cache-control','no-store, private');
