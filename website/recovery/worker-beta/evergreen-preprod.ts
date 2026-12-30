@@ -14,7 +14,10 @@ export async function buildEvergreenJoin(chain:PreprodReads,wallet:unknown,creat
  const recipient=cst.serializeAddress({pubKeyHash:creator,stakeCredentialHash:stake},0);
  const activation=BigInt(activationLovelace);
  const tip=await chain.tip();
- const [params,inputs]=await Promise.all([chain.protocol(tip.epoch),verifiedJoinInputs(chain,payer,hybrid,true)]);
+ // Restrict only Evergreen joins. A different merchant's hybrid can share the payment key.
+ const enterprise=cst.serializeAddress({pubKeyHash:payer.paymentHash},0);
+ const utxos=payer.utxos.filter(u=>u.address===payer.address||u.address===enterprise);
+ const [params,inputs]=await Promise.all([chain.protocol(tip.epoch),verifiedJoinInputs(chain,{...payer,utxos},hybrid)]);
  if(inputs.reduce((sum,u)=>sum+chainCoin(u),0n)<=BigInt(principal)+activation)
   fail("no-funds","Insufficient confirmed ordinary funds for principal and fees.");
  const builder=new TxBuilder({network:"preprod",params,evaluator:null});

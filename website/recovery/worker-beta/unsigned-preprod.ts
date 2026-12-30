@@ -167,14 +167,10 @@ function assertCoinOnly(u:UTxO){
 }
 function chainCoin(u:UTxO){return BigInt(u.output.amount.find(x=>x.unit==="lovelace")!.quantity);}
 
-async function verifiedJoinInputs(chain:PreprodReads,payer:Awaited<ReturnType<typeof decodeWallet>>,hybrid:string,ordinaryOnly=false){
+async function verifiedJoinInputs(chain:PreprodReads,payer:Awaited<ReturnType<typeof decodeWallet>>,hybrid:string){
  if(!payer.utxos.length)fail("no-funds","The wallet has no test ADA.");
- // An STP output can share the member payment key with every other merchant.
- // Match exact key addresses before fetching balances or selecting transaction inputs.
- const enterprise=ordinaryOnly?cst.serializeAddress({pubKeyHash:payer.paymentHash},0):null;
  const inputs=payer.utxos.filter((u)=>{
   if(u.address===hybrid)return false;
-  if(ordinaryOnly)return u.address===payer.address||u.address===enterprise;
   const x=parsePreprodKey(u.address);
   return x.paymentHash===payer.paymentHash||Boolean(payer.stakeHash&&x.stakeHash===payer.stakeHash);
  });
