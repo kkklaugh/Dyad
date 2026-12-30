@@ -85,14 +85,16 @@ function validShop(shop) {
     (shop.payOffers===undefined || JSON.stringify(payOffers)===JSON.stringify(shop.payOffers));
 }
 export const emptyEvergreen = () => ({version,shops:[],consumed:[],joins:[]});
+const validNonces=rows=>Array.isArray(rows)&&rows.length<=80&&rows.every(r=>
+  Array.isArray(r)&&r.length===2&&/^[A-Za-z0-9_-]{22}$/.test(r[0])&&index(r[1]));
 export function checkEvergreenState(state) {
   if (state?.version !== version || !Array.isArray(state.shops) || state.shops.length > maxOffers ||
       !state.shops.every(validShop) || new Set(state.shops.map(s=>s.id)).size !== state.shops.length ||
       new Set(state.shops.map(s=>walletIdentity(s.address).payment)).size !== state.shops.length ||
       new Set(state.shops.map(s=>walletIdentity(s.address).stake)).size !== state.shops.length ||
       (state.joins!=null && (!Array.isArray(state.joins)||state.joins.length>240||!state.joins.every(row=>hash32.test(row?.key)&&hash32.test(row?.txHash)&&index(row.until))||new Set(state.joins.map(row=>row.key)).size!==state.joins.length))||
-      !validProductReleaseCatalog(state) || !validNativeManualCatalog(state) || !validNativeProductRows(state) || !validFirstChargeState(state) || !validPreparationRows(state.walletPreparations) || !validPayWalletRows(state.payWallets) || !validAutopayRows(state.autopayVaults) || !validAutopayRevenue(state.autopayRevenue) || !validPaySessions(state.paySessions) || !validNativeReadSessions(state.nativeReadSessions) || !validNativeReadConsumed(state.nativeReadConsumed) || !validPayments(state.payments) || !validPayRevenue(state.payRevenue) || !Array.isArray(state.consumed) || state.consumed.length > 80 ||
-      !state.consumed.every(r=>Array.isArray(r) && r.length===2 && /^[A-Za-z0-9_-]{22}$/.test(r[0]) && index(r[1]))) throw Error('state');
+      !validProductReleaseCatalog(state) || !validNativeManualCatalog(state) || !validNativeProductRows(state) || !validFirstChargeState(state) || !validPreparationRows(state.walletPreparations) || !validPayWalletRows(state.payWallets) || !validAutopayRows(state.autopayVaults) || !validAutopayRevenue(state.autopayRevenue) || !validPaySessions(state.paySessions) || !validNativeReadSessions(state.nativeReadSessions) || !validNativeReadConsumed(state.nativeReadConsumed) || !validPayments(state.payments) || !validPayRevenue(state.payRevenue) || !validNonces(state.consumed) ||
+      (state.evidenceConsumed!==undefined&&!validNonces(state.evidenceConsumed))) throw Error('state');
   return state;
 }
 
@@ -142,20 +144,20 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
   };
   const listed=shop=>shop.public && [...shop.offers,...(shop.payOffers??[])].some(o=>o.enabled!==false);
   const retryDelay=attempt=>new Promise(resolve=>setTimeout(resolve,Math.min(1400,120*2**attempt)+Math.floor(Math.random()*80)));
-  async function consume(claim,update,onReject=reject) {
+  async function consume(claim,update,onReject=reject,nonceField='consumed') {
     for (let attempt=0;attempt<6;attempt++) {
       if(attempt)await retryDelay(attempt-1);
       let record;
       try{record=await read(true);}catch(error){if(error?.code==='catalog-conflict')continue;throw error;}
       if (clock() >= claim.expires) return onReject('expired',409);
-      const consumed = record.state.consumed.filter(([,expires])=>expires>clock());
+      const consumed = (record.state[nonceField]??[]).filter(([,expires])=>expires>clock());
       if (consumed.some(([nonce])=>nonce===claim.nonce)) return onReject('used',409);
       if(consumed.length>=80){console.warn('[evergreen] catalog nonce rate limit');return onReject('directory-rate-limit',429);}
       const result = await update(record.state.shops,record.state);
       if (result.error) return onReject(result.error,result.status??409);
       const shops = result.shops ?? record.state.shops;
       if (shops.length > maxOffers) return onReject('directory-full',409);
-      if (await write(record.version,{...record.state,version,shops,...(result.paySessions ? {paySessions:result.paySessions} : {}),...(result.nativeReadSessions?{nativeReadSessions:result.nativeReadSessions}:{}),consumed:[...consumed,[claim.nonce,claim.expires]]})) return result.reply;
+      if (await write(record.version,{...record.state,version,shops,...(result.paySessions ? {paySessions:result.paySessions} : {}),...(result.nativeReadSessions?{nativeReadSessions:result.nativeReadSessions}:{}),[nonceField]:[...consumed,[claim.nonce,claim.expires]]})) return result.reply;
     }
     console.warn('[evergreen] catalog compare-and-swap retries exhausted');
     return onReject('busy',409);
@@ -457,7 +459,7 @@ export function createEvergreen({store,secret,verifyProof,verifyStakeProof,chain
     }
     if (req.method !== 'POST' || !protocolPost && req.headers.get('origin') !== url.origin) return reject('origin',403);
     let input;
-    try { input = await jsonBody(req,merchant?20000:maxBody); } catch { return reject('bad-request'); }
+    try { input = await jsonBody(req,(merchant||evidence)?20000:maxBody); } catch { return reject('bad-request'); }
     try {
       if(handoffReadOnly(input,url.origin)&&!['pay-positions','pay-status','pay-access-check','positions','position','public-profile','merchant-revenue','access-check','pay-portfolio-revoke'].includes(action))return reject('native-handoff-read-only',403);
       if(evidence)return await evidenceApi(action,input,{origin:url.origin,caller:req.headers.get('origin'),

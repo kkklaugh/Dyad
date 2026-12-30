@@ -232,8 +232,10 @@ console.log(result.epoch, result.totals);
    from issue. Sign the same bytes at the base and `e0 + stake hash` addresses.
 3. POST `{challenge,paymentProof,stakeProof}` to
    `/api/protocol/v1/evidence/verify` with the same caller origin. Each
-   proof is a CIP-8 COSE key and signature in hex. Successful verification
-   consumes the nonce once. Keep proofs and credential hashes private.
+   proof is a CIP-8 COSE key and signature in hex. Both POST bodies are limited to
+   20,000 bytes. After proof and listing checks, a separate evidence quota
+   (80 live nonces) records the nonce before any ledger reads. Obtain a new
+   challenge and signatures after an upstream failure. Keep proofs and credential hashes private.
    Responses are no-store. Do not trust forwarded browser JSON for
    authorization. A relying backend must obtain its own response directly
    and bind the expected subject, nonce, pool and merchant to its session.
@@ -248,7 +250,8 @@ Successful example, totals only, in decimal Lovelace strings:
 - `direct` is a plain ADA output to the proved base address. `assigned`
   is a validated hybrid position with the same payment key, funding linked
   to the proved base address and a listed catalog merchant's stake key.
-  Pure enterprise funding lacks this link. No whole-account balance is
+  At least one input must use the proved base address. Other inputs may
+  use only that address or its payment key's enterprise address. No whole-account balance is
   added. This excludes rewards, other addresses and omitted outputs.
 - `active` requires an unspent outpoint with at least two blocks of depth,
   created before the start of epoch E−1, where E is the current active
@@ -275,7 +278,7 @@ Successful example, totals only, in decimal Lovelace strings:
 
 ### 2026-12-30
 
-- [Evidence candidate](https://github.com/kkklaugh/Dyad/compare/41b498c...feat/membership-evidence) · [Challenge, verification and SDK](#two-level-evidence-candidate). Local CIP-8 and simulated provider fixtures only. Partner v1 and public GET contracts unchanged.
+- [Evidence candidate](https://github.com/kkklaugh/Dyad/compare/41b498c...feat/membership-evidence) · [Challenge, verification and SDK](#two-level-evidence-candidate). Local CIP-8 and simulated provider fixtures only. Partner v1 and public GET contracts unchanged. Evidence nonces are isolated and the SDK checks the exact ordered, deduplicated references.
 - [Deployed 41b498c](https://github.com/kkklaugh/Dyad/commit/41b498c50bb3d772ef2ae403d9415a04c1b54e97) · JIM sPlus, minimum 10 tADA, principal 12,345,678 Lovelace. Join `5209146b007ca5d77b69785222a89173f414ee3727df5190c75f3b87c021e566#0` in block 5591662 cost 181,957. Exit `70e048801fef211025dc3fe38e3570548d3d9c0a984317ff917fe16fe4bcd1ac` in block 5591668 spent only that output, cost 165,545 and returned 12,180,133 Lovelace. Both receipts reached `included` in epoch 334. Bob's 10 tADA remained unspent. No active snapshot or reward acceptance was tested.
 - [STP slot fix](https://github.com/kkklaugh/Dyad/compare/83a03ae...41b498c) · Ordinary join and exit quotes use the latest validated block slot plus elapsed whole seconds on Preprod, then the existing 120-slot validity window. Assembly checks the same clock. Receipt expiry still requires indexed chain evidence. On expiry, check the original receipt before requesting a new quote and signature.
 - [Deployed 83a03ae](https://github.com/kkklaugh/Dyad/commit/83a03aec58c8c5ee984a0c5e32d6a41bf43008f9) · The 12.345678 tADA join was rejected outside its validity interval (expiry slot 142949555). Receipt reached `expired`. No inclusion, fee or exit.

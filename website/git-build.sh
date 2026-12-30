@@ -18,6 +18,7 @@ node checks/protocol-api.mjs
 node checks/merchant-protocol.mjs
 google-src/node_modules/.bin/esbuild .work/off-chain/scripts/evergreen-chain.mjs --bundle --platform=node --packages=external --format=esm --outfile=.work/off-chain/evergreen-chain.mjs
 node checks/subscription-protocol.mjs
+node checks/membership-evidence.mjs
 node checks/evergreen-pay.mjs
 node checks/native-handoff-parent.mjs
 node checks/native-public-read-ledger.mjs

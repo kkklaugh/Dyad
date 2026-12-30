@@ -4,6 +4,7 @@ export async function membershipEvidence(wallet,{address,poolId,merchantId,outpo
   if(!origin.startsWith('https://')||await wallet.getNetworkId()!==0||!/^00[a-f0-9]{112}$/.test(address))throw Error('network or address');
   async function post(action,data){
     const r=await fetch(origin+'/api/protocol/v1/evidence/'+action,{method:'POST',redirect:'error',credentials:'omit',
+      referrerPolicy:'no-referrer',signal:AbortSignal.timeout(24000),
       cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
     const result=await r.json();
     if(!r.ok||result.network!=='preprod'||result.apiVersion!=='1')throw Error(result.code??'invalid-response');
@@ -19,7 +20,9 @@ export async function membershipEvidence(wallet,{address,poolId,merchantId,outpo
   const paymentProof=await wallet.signData(address,message);
   const stakeProof=await wallet.signData('e0'+address.slice(58),message);
   const result=await post('verify',{challenge,paymentProof,stakeProof});
-  if(result.nonce!==nonce||result.poolId!==poolId||result.merchantId!==merchantId||
+  if(result.scope!=='selected-outpoints'||!Array.isArray(result.positions)||result.positions.length!==claim.outpoints.length||
+     !claim.outpoints.every(({txHash,outputIndex},i)=>result.positions[i]?.txHash===txHash&&result.positions[i].outputIndex===outputIndex)||
+     result.nonce!==nonce||result.poolId!==poolId||result.merchantId!==merchantId||
      result.subject?.payment!==address.slice(2,58)||result.subject.stake!==address.slice(58)||
      result.ownershipVerified!==true)throw Error('evidence-mismatch');
   return result;

@@ -1,5 +1,5 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {deserializeAddress,TxBuilder,certificate,validity} from '@meshsdk/core';
+import {cst,deserializeAddress,TxBuilder,certificate,validity} from '@meshsdk/core';
 import {hybridAddress,stakeAddress} from '../src/subscription.ts';
 import {assembleWalletWitness,createKoiosPreprodReads,decodeWallet,verifiedJoinInputs} from '../worker-beta/unsigned-preprod.ts';
 import {buildPay} from '../worker-beta/pay-preprod.ts';
@@ -224,6 +224,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       spent.set(key,row.is_spent);
     }
     const groups=new Map(),baseAddress=hybridAddress(member.payment,member.stake);
+    const enterprise=cst.serializeAddress({pubKeyHash:member.payment},0);
     const positions=refs.map(({txHash,outputIndex},i)=>{
       const tx=txs.get(txHash),out=tx?.outputs?.find(o=>o.tx_index===outputIndex);
       const unknown={txHash,outputIndex,status:'unknown'};
@@ -237,9 +238,9 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!p||direct&&mark?.[0]===version&&mark[3]===member.stake)return unknown;
       // Payment-only enterprise funding cannot bind an assignment to this stake key.
       if(!direct&&(!tx.inputs.some(r=>r.payment_addr?.bech32===baseAddress)||
-          tx.inputs.some(r=>r.payment_addr?.bech32!==baseAddress&&stakeAt(r.payment_addr?.bech32))))return unknown;
+          tx.inputs.some(r=>r.payment_addr?.bech32!==baseAddress&&r.payment_addr?.bech32!==enterprise)))return unknown;
       const stake=direct?member.stake:p.owner.stake;
-      const row={...unknown,kind:direct?'direct':'assigned',owner:p.owner,offerId:p.tier,
+      const row={...unknown,kind:direct?'direct':'assigned',owner:p.owner,
         principalLovelace:out.value,stakeCredential:stake,creationEpoch:p.epoch,confirmedBlock:tx.block_height,
         snapshotEpoch:null,snapshotPoolId:null};
       if(spent.get(keys[i]))row.status='exited';

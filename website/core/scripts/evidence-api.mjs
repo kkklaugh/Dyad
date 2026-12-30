@@ -23,27 +23,30 @@ export async function evidenceApi(action,input,{origin,caller,clock,seal,open,co
       nonce:randomBytes(16).toString('base64url'),expires:clock()+90000};
     return reply({challenge:seal(purpose,claim),message:message(claim).toString('hex'),nonce:claim.nonce,expires:claim.expires});
   }
-  if(Object.keys(input).length!==3)return reject('invalid-evidence');
+  if(Object.keys(input).length!==3||!['challenge','paymentProof','stakeProof'].every(k=>Object.hasOwn(input,k)))return reject('invalid-evidence');
   const claim=open(purpose,input.challenge,origin);
   if(!claim||claim.caller!==caller)return reject('invalid-challenge',403);
   const member=walletIdentity(claim.address),payload=message(claim);
   if(await verifyProof(input.paymentProof,claim.address,payload)!==true||
      await verifyStakeProof(input.stakeProof,'e0'+member.stake,payload)!==true)return reject('proof',403);
-  return consume(claim,async shops=>{
-    const listed=shops.filter(listedStake);
-    if(!listed.some(s=>s.id===claim.merchantId))return {error:'not-listed'};
-    const {epoch,observedTipBlock,positions}=await chain.membershipEvidence(member,claim.outpoints);
-    if(clock()>=claim.expires)return {error:'expired'};
-    const rows=positions.map(({owner,...row})=>{
-      if(!owner)return row;
-      const matches=listed.filter(s=>{
-        const id=walletIdentity(s.address);
-        return id?.payment===owner.payment&&id.stake===owner.stake;
-      });
-      return matches.length===1?{...row,merchantId:matches[0].id}:{...row,status:'unknown'};
+  // Commit the single-use nonce before provider work. Only metadata can retry.
+  const listed=await consume(claim,shops=>{
+    const snapshot=shops.filter(listedStake);
+    if(!snapshot.some(s=>s.id===claim.merchantId))return {error:'not-listed'};
+    return {reply:snapshot};
+  },reject,'evidenceConsumed');
+  if(!Array.isArray(listed))return listed;
+  const {epoch,observedTipBlock,positions}=await chain.membershipEvidence(member,claim.outpoints);
+  if(clock()>=claim.expires)return reject('expired',409);
+  const rows=positions.map(({owner,...row})=>{
+    if(!owner)return row;
+    const matches=listed.filter(s=>{
+      const id=walletIdentity(s.address);
+      return id?.payment===owner.payment&&id.stake===owner.stake;
     });
-    return {reply:reply({scope:'selected-outpoints',ownershipVerified:true,subject:member,
-      nonce:claim.nonce,poolId:claim.poolId,merchantId:claim.merchantId,epoch,observedTipBlock,
-      positions:rows,...aggregateEvidence(claim,epoch,rows)})};
-  },reject);
+    return matches.length===1?{...row,merchantId:matches[0].id}:{...row,status:'unknown'};
+  });
+  return reply({scope:'selected-outpoints',ownershipVerified:true,subject:member,
+    nonce:claim.nonce,poolId:claim.poolId,merchantId:claim.merchantId,epoch,observedTipBlock,
+    positions:rows,...aggregateEvidence(claim,epoch,rows)});
 }
