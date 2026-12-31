@@ -79,9 +79,14 @@ assert.equal(open.value[policy+name],1n)
 const seed=fund('44',wallet)
 const route=script('routing.publish',[C([terms,member,C([base]),C([seed.txHash,0])])])
 const principal=addr('20'+member+hash(route))
+const receiptUnit=hash(route)+hash(route)
+const receiptData=C([1,1,C([seed.txHash,0]),hash(route),member,member,C([base]),2000000n])
+const proof=output({address:builder.scriptAddress(route),value:{lovelace:3000000n,[receiptUnit]:1n},
+  datum:{type:'inline',data:receiptData}})
 const join=await build('join',[ref(entry),ref(open),sign(member),
   certificate.stakeVoteRegistrationAndDelegation({stake:'f0'+hash(route),pool,drep:'alwaysAbstain',
-    deposit:2000000n,witness:{plutus:route,redeemer}}),coin(principal,12345678n)],seed)
+    deposit:2000000n,witness:{plutus:route,redeemer}}),coin(principal,12345678n),
+  mint.plutus({script:route,redeemer,assets:{[hash(route)]:1n}}),proof],seed)
 const close=await build('close',[spend.plutus({utxo:open,script:life,redeemer}),sign(admin),state(true)],fund('55',shop))
 const [closed]=close.outputs
 const drain=(label,utxo,id,final)=>build(label,[ref(utxo),
@@ -108,9 +113,10 @@ const taken=Emulator.create(CardanoInfo.preprod(),{utxos:initial,slot:100000000,
 apply(taken,paired)
 assert(taken.ledgerFailures(join.signed).includes('StakeKeyRegisteredDELEG'))
 apply(ledger,join)
+assert(ledger.ledgerFailures(join.signed).includes('BadInputsUTxO'))
 const reward=addr('f0'+hash(route))
 assert.equal(ledger.getAccount(reward).deposit,2000000n)
-assert.equal(seed.value.lovelace-join.outputs[0].value.lovelace-join.outputs[1].value.lovelace-join.body.fee(),2000000n)
+assert.equal(seed.value.lovelace-join.outputs[0].value.lovelace-join.outputs[1].value.lovelace-join.outputs[2].value.lovelace-join.body.fee(),2000000n)
 const small=ledger.snapshot()
 ledger.addRewards(reward,150000001n)
 const race=ledger.snapshot()
@@ -136,10 +142,13 @@ function check(tx,index,address,amount){
   assert.equal(u.value.coin,amount)
 }
 check(join,0,principal,12345678n)
+check(join,1,builder.scriptAddress(route),3000000n)
+assert.equal(Buffer.from(live.find(u=>u.txHash===join.id&&u.outputIndex===1).inlineDatum).toString('hex'),
+  join.outputs[1].datum.data.content)
 check(before,0,addr('60'+merchant),145500001n)
 check(before,1,addr('60'+treasury),4500000n)
 check(after,0,wallet,150000001n)
-for(const [unit,id] of [[policy+name,close.id],[registry.policyId+name,paired.id]]){
+for(const [unit,id] of [[receiptUnit,join.id],[policy+name,close.id],[registry.policyId+name,paired.id]]){
   const holders=live.filter(u=>u.value.assets.some(a=>a.unit===unit))
   assert.equal(holders.length,1)
   assert.equal(holders[0].txHash,id)
@@ -170,7 +179,7 @@ for(const final of [false,true]){
 // Even the deposit payer cannot deregister at zero balance after closure.
 assert.equal(small.getAccount(reward).deposit,2000000n)
 await assert.rejects(build('refund',[ref(closed),sign(member),certificate.stakeDeregistration({
-  stake:'f0'+hash(route),refund:2000000n,witness:{plutus:route,redeemer}})],join.outputs[1]),
+  stake:'f0'+hash(route),refund:2000000n,witness:{plutus:route,redeemer}})],join.outputs[2]),
   e=>e.code==='EVALUATION_FAILED' && e.message.includes('Cert[0] failed'))
 small.addRewards(reward,1n)
 assert.equal(small.getStakeReward(reward),1n)

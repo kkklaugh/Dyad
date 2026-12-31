@@ -232,7 +232,44 @@ fn payouts(
   }
 }
 
+pub type Receipt {
+  magic: Int,
+  version: Int,
+  enrollment: OutputReference,
+  stake_script: ByteArray,
+  payer: ByteArray,
+  refund_payment: ByteArray,
+  refund_stake: Option<ByteArray>,
+  deposit: Int,
+}
+
+fn receipt(e: Enrollment, hash: PolicyId, deposit: Int) -> Output {
+  Output {
+    address: from_script(hash),
+    value: assets.add(from_lovelace(3000000), hash, hash, 1),
+    datum: InlineDatum(
+      Receipt {
+        magic: 1,
+        version: 1,
+        enrollment: e.seed,
+        stake_script: hash,
+        payer: e.member,
+        refund_payment: e.member,
+        refund_stake: e.base_stake,
+        deposit,
+      },
+    ),
+    reference_script: None,
+  }
+}
+
 validator routing(e: Enrollment) {
+  // A combined certificate for this very policy forces the publish witness.
+  mint(_redeemer: Void, policy: PolicyId, tx: Transaction) {
+    expect [RegisterAndDelegateCredential { credential: Script(hash), .. }] = tx.certificates
+    hash == policy && tx.mint == from_asset(policy, policy, 1)
+  }
+
   publish(_redeemer: Void, cert: Certificate, tx: Transaction) {
     expect
         RegisterAndDelegateCredential {
@@ -242,7 +279,7 @@ validator routing(e: Enrollment) {
         }
       = cert
     expect [seed] = tx.inputs
-    expect [position, change] = tx.outputs
+    expect [position, proof, change] = tx.outputs
     expect [a, b] = tx.reference_inputs
     let (state, shop) = if a.output.address == from_script(policy_id) {
       (a.output, b.output)
@@ -251,9 +288,11 @@ validator routing(e: Enrollment) {
     }
     let funds = lovelace_of(seed.output.value)
     let principal = lovelace_of(position.value)
-    let left = funds - principal - deposit - tx.fee
+    let left = funds - principal - deposit - tx.fee - lovelace_of(proof.value)
     and {
-      clean(tx),
+      clean(Transaction { ..tx, mint: zero }),
+      tx.mint == from_asset(hash, hash, 1),
+      proof == receipt(e, hash, deposit),
       tx.certificates == [cert],
       tx.withdrawals == [],
       !closed(state, e),
@@ -492,15 +531,17 @@ fn join() -> Transaction {
     ..placeholder,
     reference_inputs: [at(record(True), 0), at(status(False), 1)],
     inputs: [
-      Input { output_reference: seed_ref, output: coin(member, 15000000) },
+      Input { output_reference: seed_ref, output: coin(member, 18000000) },
     ],
     outputs: [
       Output {
         ..coin(member, 10000000),
         address: with_delegation_script(from_verification_key(member), stake),
       },
+      receipt(e1, stake, 2000000),
       coin(member, 2700000),
     ],
+    mint: from_asset(stake, stake, 1),
     certificates: [cert],
     extra_signatories: [member],
     fee: 300000,
@@ -511,6 +552,35 @@ test enrollment_requires_both_open_and_listed() {
   let tx = join()
   and {
     routing.publish(e1, Void, cert, tx),
+    routing.mint(e1, Void, stake, tx),
+    !routing.mint(e1, Void, member, tx),
+    !routing.publish(e1, Void, cert, Transaction { ..tx, mint: zero }),
+    !routing.publish(
+      e1,
+      Void,
+      cert,
+      Transaction {
+        ..tx,
+        outputs: [
+          join_position(),
+          receipt(Enrollment { ..e1, member: treasury }, stake, 2000000),
+          coin(member, 2700000),
+        ],
+      },
+    ),
+    !routing.publish(
+      e1,
+      Void,
+      cert,
+      Transaction {
+        ..tx,
+        outputs: [
+          join_position(),
+          receipt(e1, stake, 2000001),
+          coin(member, 2700000),
+        ],
+      },
+    ),
     !routing.publish(
       e1,
       Void,
@@ -541,7 +611,11 @@ test enrollment_requires_both_open_and_listed() {
       cert,
       Transaction {
         ..tx,
-        outputs: [coin(terms.merchant, 10000000), coin(member, 2700000)],
+        outputs: [
+          coin(terms.merchant, 10000000),
+          receipt(e1, stake, 2000000),
+          coin(member, 2700000),
+        ],
       },
     ),
     !routing.publish(
@@ -623,7 +697,7 @@ test unlist_keeps_split_terminal_returns_everything() {
 }
 
 fn join_position() -> Output {
-  expect [o, _] = join().outputs
+  expect [o, _, _] = join().outputs
   o
 }
 
@@ -746,4 +820,39 @@ test deny_refund() fail {
     },
     join(),
   )
+}
+
+test sponsor_edges() {
+  let tx = Transaction {
+    ..drain(False),
+    extra_signatories: [terms.admin, member],
+  }
+  let base = member_coin(Enrollment { ..e1, base_stake: Some(stake) }, 2000000)
+  and {
+    !routing.withdraw(e1, TopUp(0, 0), Script(stake), tx),
+    !routing.withdraw(
+      e1,
+      TopUp(0, 1),
+      Script(stake),
+      Transaction {
+        ..tx,
+        withdrawals: [Pair(Script(stake), 1)],
+        outputs: [coin(terms.merchant, 1), coin(member, 1699999)],
+      },
+    ),
+    !routing.withdraw(
+      e1,
+      TopUp(1, 0),
+      Script(stake),
+      Transaction {
+        ..tx,
+        inputs: [at(base, 2)],
+        outputs: [
+          coin(terms.merchant, 145500002),
+          coin(treasury, 4500000),
+          Output { ..base, value: from_lovelace(1699999) },
+        ],
+      },
+    ),
+  }
 }

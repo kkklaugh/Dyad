@@ -233,7 +233,7 @@ Pin the exact applied script before enrollment. No migration or live API.
   The sponsor chooses the gift. The script enforces exact accounting,
   not minimality. Compute only the shortfall locally using current parameters
   and final output encoding, including change. Defer if no volunteer.
-- Scalus example with W = 100000 and fixture floors 849070 (enterprise)
+- Scalus example at `5ead449` with W = 100000 and fixture floors 849070 (enterprise)
   and 969750 (base). Before closure the shares are 97000 and 3000.
   Gifts of 752070 and 846070 plus fee 387064 cost the sponsor 1985204.
   After closure the gift is 869750 plus fee 378318, total 1248068.
@@ -241,7 +241,7 @@ Pin the exact applied script before enrollment. No migration or live API.
   uneconomic. No production budget or fee change is approved.
 
 **Deregistration remains forbidden.** The signed enrollment checks one
-member seed minus principal, change and fee equals the 2000000 deposit.
+member seed minus principal, receipt ADA, change and fee equals the 2000000 deposit.
 Scalus checks the registered deposit and rejects an already registered
 credential. That transaction identifies a payer locally. A later certificate
 cannot infer registration history from script parameters or account balance.
@@ -254,3 +254,30 @@ The fixture rejects deregistration at script evaluation after closure and
 a full drain, then injects another Lovelace. A cutoff by elapsed time or
 indexer assertion would require a separate trust or loss policy. No such
 policy is assumed. Keep funds off this script.
+
+### Deposit receipt
+
+Offline only. The enrollment script now also serves as its own minting
+policy. Recompute H from the pinned routing build applied to the full terms,
+member payment and optional stake key, and unique funding outpoint. Require
+one unit H.H at script H with inline constructor 0 fields in this order:
+`[1, 1, seed, H, member, member, base_stake, deposit]` (network magic,
+schema version, enrollment ID, script stake credential, payer, refund payment
+key, optional refund stake key and Lovelace). The intended refund address
+is the full member seed address. Magic 1 is a domain label. Plutus cannot
+authenticate the network from that integer. Independently pin the Preprod
+chain and verify address network, unspent unit and datum. Never accept an
+arbitrary self-issued policy or a datum alone.
+
+Mint requires the same script's combined registration and delegation.
+The certificate witness requires exactly this mint, signed seed and outputs
+in order (principal, receipt, change). The deposit equals seed value less
+those outputs and fee. The fixture locks **3 additional ADA** at the receipt
+besides the 2 ADA deposit. No spend, burn or redemption path exists.
+The ledger rejects seed replay and prior registration. A third party can
+still pre-register and block enrollment. Do not adopt that account.
+
+Scalus checked the mint and certificate together, receipt persistence and
+principal isolation. This proves issuance only in the emulator. A future
+version needs a separately reviewed single-use redemption design, verified
+final reward evidence or an agreed loss policy. No timeout is enabled.

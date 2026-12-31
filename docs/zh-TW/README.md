@@ -1,5 +1,7 @@
 # 共同協議討論入口｜繁體中文
 
+[共同會議草案與待決議事項](meeting-discussion.md)
+
 給祐韶、Leo、Martin 與開發者。Dyad 與 Ouro Pass 的共同介面仍待討論，沒有預設對方的程式架構。先讀[永久終止與結算](reward-settlement.md)，再看[收益權與押金](reward-rights.md)、[經濟試算](reward-economics.md)與[Preprod API 操作手冊](API.md)。
 
 **會議先決定兩件事**。商家是否接受正式終止後放棄所有未結算收益？商家失聯時，誰有權在何種公開條件下終止？A 是祐韶的首版提案，待 Leo、Martin 確認。現行官網尚未啟用此規則。
