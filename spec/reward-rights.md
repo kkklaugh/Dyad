@@ -1,5 +1,7 @@
 # Reward Rights v1 · isolated withdrawal experiment
 
+[繁體中文](../docs/zh-TW/reward-rights.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 [Economics and decisions](reward-economics.md) · [Aiken validator and fixtures](../experiments/reward-rights/validators/rights.ak)
 
 Local tests only. **Do not register or fund this script.** Certificate
@@ -137,25 +139,12 @@ minimum ADA. Prove the ledger reward balance is empty and all delayed
 credits are final under the evidence model below. No receipt, finality
 proof or live refund capability exists here. Keep close disabled.
 
-## Termination remains unsolved
+## Permanent closure remains experimental
 
-See the [Conway evidence and settlement choices](reward-settlement.md).
-
-Unlisting stops new joins. Existing terms continue. Registry active=false
-can reverse and cannot establish permanent closure. A proposed terminal
-record must consume the unique prior terms state, preserve its identity,
-commit the immutable offer/version, last eligible earning epoch and member
-refund key, prove the agreed closing authority and forbid reopening. Verify
-a canonical continuation by token, validator, reference and monotonic state.
-A transaction slot bounds publication time only.
-
-Allocate by earning snapshot and pool, including delayed credits earned
-through the cutoff under old terms. Later earnings belong entirely to the
-member. The ledger withdrawal map exposes a total without epoch provenance.
-A production verifier would need authenticated per-epoch credits, proof of
-completeness, a consumed settlement cursor preventing replay and reconciliation
-to W. An ordinary indexer response, elapsed epochs or snapshot membership
-alone cannot prove this. No such proof or trusted checkpoint agreement exists
-here. V1 has no terminal mode. Keep it offline. Prototype delayed, mixed and
-missing-credit cases locally before choosing an evidence model. If attribution
-is unknown, block settlement while keeping member principal freely spendable.
+[Option A](reward-settlement.md) is Yu-Shao's first-release proposal pending
+joint agreement. Keep ordinary unlisting reversible. A permanent tombstone
+must freeze merchant withdrawals without member signatures. Only previously
+settled balances keep their original split. All unpaid or delayed credits
+go to the member. Exact earning attribution (C) requires authenticated
+complete history and replay protection. B is an optional dispute path.
+Neither validator implements closure. Never fund these experiments.

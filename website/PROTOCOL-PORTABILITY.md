@@ -1,5 +1,7 @@
 # Protocol portability inventory · v1
 
+[繁體中文](../docs/zh-TW/README.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 Dyad and Ouro Pass are intended as core modules of one open protocol.
 This inventory covers the Dyad implementation visible here. Ouro Pass
 interfaces, implementation choices and repository layout remain open for

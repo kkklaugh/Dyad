@@ -1,5 +1,7 @@
 # Merchant Registry v1 · Preprod PoC
 
+[繁體中文](../docs/zh-TW/API.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 A merchant can publish without a shared writer, database secret or approval.
 The registry authenticates control of keys and declared rules. Brand rights,
 KYB, actual pool delegation, membership and rewards require separate evidence.

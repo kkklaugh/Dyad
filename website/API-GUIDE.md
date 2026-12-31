@@ -1,5 +1,7 @@
 # Dyad API guide and daily changelog
 
+[繁體中文](../docs/zh-TW/API.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol portability](PROTOCOL-PORTABILITY.md)
 
 | Goal | Who calls | Reference |
@@ -417,6 +419,8 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 ## Daily changelog
 
 ### 2026-12-31
+
+- Bilingual review draft · [Option A](../spec/reward-settlement.md) proposed for new terms only. No runtime changes. Keep translations and wire examples in the same commit.
 
 - [c82626d](https://github.com/kkklaugh/Dyad/commit/c82626de99aaf716d5cf59b775be57106461ac45) · Isolated certificate experiment merged. [Permanent closure and settlement choices](../spec/reward-settlement.md) · Research only. No live reward collection or change to existing rights.
 

@@ -1,14 +1,14 @@
 # Permanent closure and reward settlement · decision note
 
+[繁體中文](../docs/zh-TW/reward-settlement.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 Research only. No new terms, endpoint or authority. See [Reward Rights](reward-rights.md),
 [economics](reward-economics.md), [API scope](../website/API-GUIDE.md)
 and [portable components](../website/PROTOCOL-PORTABILITY.md).
 
-**Recommendation:** preserve earning-period rights as the target. Prototype
-independent reconciliation and bilateral confirmation (B) offline. Keep
-disputed or unproved rewards unsettled. If guaranteed unilateral finality is
-essential, obtain explicit consent to a different rule (A) for new positions
-or agree a proof trust model (C) before accepting funds.
+**Proposed first release: A.** Yu-Shao's proposal awaits Leo and Martin's
+agreement. C is future research. B is an optional dispute mechanism only.
+Per-member countersigning does not scale. No change to existing contracts.
 
 ## What the ledger proves
 
@@ -41,7 +41,7 @@ protocol version and decoder before implementation.
 
 Use ADA units, round in Lovelace. Suppose an earlier drain at closure
 left zero. Before-cutoff earnings of 100 arrive late alongside 50 earned
-after closure. A later W of 150 should pay merchant 97, treasury 3 and
+after closure. Under exact earning attribution (C), a later W of 150 would pay merchant 97, treasury 3 and
 member 50. A different history with all 150 earned later and the same
 visible transaction pays member 150. A deterministic validator given
 identical inputs cannot choose both. Waiting several epochs or reading
@@ -56,18 +56,27 @@ A second 150 credit cannot reuse the first proof.
 
 ## Alternatives for new script positions
 
-**A · Credit cutoff.** Pre-authorize a public boundary and permissionless
-full drain with independent fee funding. If closing and draining together,
-require the exact credential, unique current state and old split, including
-a separately designed zero-balance path. A missing drain must never count
-as paid. For many accounts a single atomic close may exceed transaction
-limits. Freeze merchant draws at the terminal transition even if no drain
-fits. A member-first fallback gives unresolved credits to the member,
-including late historical rewards. A fixed grace window instead risks
-paying the merchant post-close earnings. A merchant choosing the boundary
-could delay closure to capture more. Precommit notice, bounds and fallback.
-This changes economics and requires prior agreement. No automatic settlement
-occurs without someone funding and submitting a transaction.
+**A · Member-first cutoff (proposed).** Only for new, expressly accepted
+terms. Service and ordinary unlisting preserve existing rights. Before
+permanent closure a merchant may settle eligible available balances by
+full drain under the current open state. At 300 bps the treasury takes
+floor(W × 300 / 10000) Lovelace and the merchant receives the remainder.
+The authorized terminal transaction consumes that state. Ledger ordering
+decides: the drain must precede closure, even in the same block. A stale
+pending drain cannot execute afterwards. No final drain in the close itself.
+No per-member signature or successful batch is required to freeze all
+merchant withdrawals in scope.
+
+All unsettled value, including missed drains, dust, delayed pre-close
+earnings and future credits, belongs to the member after closure without
+protocol fee. The merchant expressly waives delayed and unpaid income.
+Both histories above then pay 150 to the member. This is a contractual
+cutoff, not exact earning attribution. Separate batches can fail independently.
+Proposed funding: merchant funds its drains and closure, member or sponsor
+funds later claims separately. No transfer happens until a transaction is
+submitted. Decide fee sponsorship, notice and a public abandonment trigger
+to prevent indefinite merchant delay. Never fund fees from member principal
+without a separate member-authorized spend.
 
 **B · Joint settlement.** Close independently of member signatures. Allow
 anyone to submit a subsequent member-and-merchant signed allocation bound
@@ -86,7 +95,7 @@ the full W and prove position attribution or reject ambiguity. Inclusion
 of selected events alone cannot establish completeness. A signed committee
 adds collusion and availability risk. Full replay plus verifiable proofs
 requires an anchor, proof generation, on-chain verification budgets and
-audit. No such verifier was established here. A/B can be modelled locally
+audit. No such verifier was established here. A can be modelled locally
 first. C needs a separate feasibility benchmark before any delivery date.
 No hosted API is a trusted oracle.
 

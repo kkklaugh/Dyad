@@ -1,5 +1,7 @@
 # Reward economics · discussion draft
 
+[繁體中文](../docs/zh-TW/reward-economics.md) · [Language sync](../docs/zh-TW/README.md#sync)
+
 [Reward Rights experiment](reward-rights.md). Only actual attributable
 second-level merchant-assigned rewards are in scope. Principal and ordinary
 first-level delegation pay no protocol fee. Proposed default 300 bps, ceiling
@@ -65,3 +67,5 @@ a rollout. Small payouts can require long accumulation periods as shown
 in the [output calculations](reward-rights.md#withdrawal-predicate).
 
 [Permanent closure and settlement choices](reward-settlement.md) · Research only. No live reward collection or change to existing rights.
+
+Under proposed [A](reward-settlement.md), only eligible pre-close settlements generate fees. Unsettled and late credits go entirely to members. Model that collection shortfall before budgeting.
