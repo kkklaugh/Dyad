@@ -243,10 +243,10 @@ pub type Receipt {
   deposit: Int,
 }
 
-fn receipt(e: Enrollment, hash: PolicyId, deposit: Int) -> Output {
+fn receipt(e: Enrollment, hash: PolicyId, deposit: Int, locked: Int) -> Output {
   Output {
     address: from_script(hash),
-    value: assets.add(from_lovelace(3000000), hash, hash, 1),
+    value: assets.add(from_lovelace(locked), hash, hash, 1),
     datum: InlineDatum(
       Receipt {
         magic: 1,
@@ -268,6 +268,40 @@ validator routing(e: Enrollment) {
   mint(_redeemer: Void, policy: PolicyId, tx: Transaction) {
     expect [RegisterAndDelegateCredential { credential: Script(hash), .. }] = tx.certificates
     hash == policy && tx.mint == from_asset(policy, policy, 1)
+  }
+
+  // Phase one enforces the current output floor. Only reduce the ADA field.
+  spend(
+    _datum: Option<Receipt>,
+    _redeemer: Void,
+    ref: OutputReference,
+    tx: Transaction,
+  ) {
+    expect [a, b] = tx.inputs
+    let (proof, funds) = if a.output_reference == ref {
+      (a, b)
+    } else {
+      (b, a)
+    }
+    expect Script(h) = proof.output.address.payment_credential
+    expect [next, change] = tx.outputs
+    let old = lovelace_of(proof.output.value)
+    let keep = lovelace_of(next.value)
+    let cash = lovelace_of(funds.output.value)
+    and {
+      proof.output_reference == ref,
+      proof.output == receipt(e, h, 2000000, old),
+      clean(tx),
+      tx.withdrawals == [],
+      tx.certificates == [],
+      list.has(tx.extra_signatories, e.member),
+      funds.output == coin(e.member, cash),
+      cash >= tx.fee,
+      old > keep,
+      keep > 0,
+      next == receipt(e, h, 2000000, keep),
+      change == member_coin(e, cash - tx.fee + old - keep),
+    }
   }
 
   publish(_redeemer: Void, cert: Certificate, tx: Transaction) {
@@ -292,7 +326,7 @@ validator routing(e: Enrollment) {
     and {
       clean(Transaction { ..tx, mint: zero }),
       tx.mint == from_asset(hash, hash, 1),
-      proof == receipt(e, hash, deposit),
+      proof == receipt(e, hash, deposit, lovelace_of(proof.value)),
       tx.certificates == [cert],
       tx.withdrawals == [],
       !closed(state, e),
@@ -538,7 +572,7 @@ fn join() -> Transaction {
         ..coin(member, 10000000),
         address: with_delegation_script(from_verification_key(member), stake),
       },
-      receipt(e1, stake, 2000000),
+      receipt(e1, stake, 2000000, 3000000),
       coin(member, 2700000),
     ],
     mint: from_asset(stake, stake, 1),
@@ -563,7 +597,12 @@ test enrollment_requires_both_open_and_listed() {
         ..tx,
         outputs: [
           join_position(),
-          receipt(Enrollment { ..e1, member: treasury }, stake, 2000000),
+          receipt(
+            Enrollment { ..e1, member: treasury },
+            stake,
+            2000000,
+            3000000,
+          ),
           coin(member, 2700000),
         ],
       },
@@ -576,7 +615,7 @@ test enrollment_requires_both_open_and_listed() {
         ..tx,
         outputs: [
           join_position(),
-          receipt(e1, stake, 2000001),
+          receipt(e1, stake, 2000001, 3000000),
           coin(member, 2700000),
         ],
       },
@@ -613,7 +652,7 @@ test enrollment_requires_both_open_and_listed() {
         ..tx,
         outputs: [
           coin(terms.merchant, 10000000),
-          receipt(e1, stake, 2000000),
+          receipt(e1, stake, 2000000, 3000000),
           coin(member, 2700000),
         ],
       },
@@ -853,6 +892,73 @@ test sponsor_edges() {
           Output { ..base, value: from_lovelace(1699999) },
         ],
       },
+    ),
+  }
+}
+
+test only_surplus_to_payer() {
+  let proof = at(receipt(e1, stake, 2000000, 3000000), 1)
+  let next = receipt(e1, stake, 2000000, 2200000)
+  let change = coin(member, 2300000)
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [proof, at(coin(member, 2000000), 2)],
+    outputs: [next, change],
+    fee: 500000,
+    extra_signatories: [member],
+  }
+  let ref = proof.output_reference
+  expect InlineDatum(raw) = proof.output.datum
+  expect d: Receipt = raw
+  and {
+    routing.spend(e1, Some(d), Void, ref, tx),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction { ..tx, extra_signatories: [terms.admin] },
+    ),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction {
+        ..tx,
+        outputs: [receipt(e1, stake, 2000001, 2200000), change],
+      },
+    ),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction {
+        ..tx,
+        outputs: [receipt(e1, member, 2000000, 2200000), change],
+      },
+    ),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction { ..tx, outputs: [next, coin(terms.admin, 2300000)] },
+    ),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction { ..tx, inputs: [proof, at(join_position(), 2)] },
+    ),
+    !routing.spend(
+      e1,
+      Some(d),
+      Void,
+      ref,
+      Transaction { ..tx, mint: from_asset(stake, stake, -1) },
     ),
   }
 }

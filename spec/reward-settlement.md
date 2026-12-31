@@ -272,8 +272,8 @@ arbitrary self-issued policy or a datum alone.
 Mint requires the same script's combined registration and delegation.
 The certificate witness requires exactly this mint, signed seed and outputs
 in order (principal, receipt, change). The deposit equals seed value less
-those outputs and fee. The fixture locks **3 additional ADA** at the receipt
-besides the 2 ADA deposit. No spend, burn or redemption path exists.
+those outputs and fee. The earlier `6b3e433` script locks 3 ADA
+separately from the 2 ADA deposit. It has no spend path and cannot migrate.
 The ledger rejects seed replay and prior registration. A third party can
 still pre-register and block enrollment. Do not adopt that account.
 
@@ -281,3 +281,29 @@ Scalus checked the mint and certificate together, receipt persistence and
 principal isolation. This proves issuance only in the emulator. A future
 version needs a separately reviewed single-use redemption design, verified
 final reward evidence or an agreed loss policy. No timeout is enabled.
+
+### Receipt surplus
+
+Local experiment only. Recompute the new applied routing hash. At issuance
+use Mesh minCoin with the actual token, inline datum and emulator parameters.
+Check the final serialized output again. At 4310 Lovelace per byte the
+base-address fixture takes (160 + 284) × 4310 = 1913640 Lovelace. The
+ledger enforces the floor. Plutus cannot read the current price per byte.
+One Lovelace less failed with BabbageOutputTooSmallUTxO. Recalculate if
+parameters or encoding change. Funding the floor initially avoids a second fee.
+
+A separate simulated enrollment deliberately places 3000000 under this
+new script. The payer signs a transaction spending exactly the current
+receipt and one ordinary ADA-only enterprise input of their own covering
+the fee. Require separate ordinary collateral. Recreate the same script
+address, H.H token and inline datum with strictly less ADA. Pay the full
+original member address the ordinary input plus surplus minus fee.
+No other outputs, mint, burn, certificates, withdrawals or governance.
+The new outpoint supersedes the old one. Recheck the unique live unit.
+The script checks datum equality as Plutus Data. The fixture additionally
+checks byte equality. Skip uneconomic recovery in the client.
+
+Example in Lovelace: gross 1086360, fee 440136, net 646224. Change from
+30000000 is 30646224. The receipt retains 1913640. The separate 2000000
+stake deposit stays registered and the 12345678 principal stays unspent.
+No deregistration, deposit refund or final reward proof. No live use.

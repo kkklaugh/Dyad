@@ -22,11 +22,14 @@ const hash=s=>resolveScriptHash(s.code,s.version)
 const life=script('lifecycle.mint'),policy=hash(life)
 assert.equal(policy,'301f01562e687c235761f29bf369972c98292108770b9ce3be81b594')
 const mesh=require('@meshsdk/core')
-const builder=new TxBuilder({network:'preprod',params:mesh.DEFAULT_PROTOCOL_PARAMETERS,
+const {Emulator,CardanoInfo,Utxo,Value}=require("scalus")
+const info=CardanoInfo.preprod()
+const byteCost=info.protocolParams.utxoCostPerByte
+const params={...mesh.DEFAULT_PROTOCOL_PARAMETERS,coinsPerUtxoSize:Number(byteCost)}
+const builder=new TxBuilder({network:'preprod',params,
   costModels:[1,2,3].map(i=>mesh['DEFAULT_V'+i+'_COST_MODEL_LIST'])})
 const addr=hex=>cst.Address.fromBytes(hex).toBech32()
 const key=n=>n.repeat(28)
-const {Emulator,CardanoInfo,Utxo,Value}=require('scalus')
 const {blake2b}=require('@noble/hashes/blake2b')
 const bytes=hex=>Buffer.from(hex,'hex')
 const keys=new Map()
@@ -55,10 +58,10 @@ async function build(label,actions,payer){
   const changeAddress=payer.address
   const tx=await builder.build([...actions,validity({invalidHereafter:100001000}),
     collateral({utxo:fund(changeAddress===wallet?'98':changeAddress===third?'97':'99',changeAddress)}),collateralReturn({address:changeAddress})],
-    {payer:{changeAddress,utxos:[payer]},topUpCollateral:false})
+    {payer:{changeAddress,utxos:payer.txHash?[payer]:[]},topUpCollateral:false})
   const body=cst.Transaction.fromCbor(tx.tx).body()
   const outputs=body.outputs().map((o,outputIndex)=>{
-    const min=BigInt(160+o.toCbor().length/2)*4310n
+    const min=BigInt(160+o.toCbor().length/2)*byteCost
     assert(o.amount().coin()>=min)
     return {txHash:tx.txHash,outputIndex,address:o.address().toBech32(),
       value:{lovelace:o.amount().coin(),...Object.fromEntries(o.amount().multiasset()??[])},
@@ -81,12 +84,15 @@ const route=script('routing.publish',[C([terms,member,C([base]),C([seed.txHash,0
 const principal=addr('20'+member+hash(route))
 const receiptUnit=hash(route)+hash(route)
 const receiptData=C([1,1,C([seed.txHash,0]),hash(route),member,member,C([base]),2000000n])
-const proof=output({address:builder.scriptAddress(route),value:{lovelace:3000000n,[receiptUnit]:1n},
+const proof=lovelace=>output({address:builder.scriptAddress(route),value:{lovelace,[receiptUnit]:1n},
   datum:{type:'inline',data:receiptData}})
-const join=await build('join',[ref(entry),ref(open),sign(member),
+const minimumReceipt=mesh.minCoin(proof(1n),params)
+const enroll=amount=>build('join',[ref(entry),ref(open),sign(member),
   certificate.stakeVoteRegistrationAndDelegation({stake:'f0'+hash(route),pool,drep:'alwaysAbstain',
     deposit:2000000n,witness:{plutus:route,redeemer}}),coin(principal,12345678n),
-  mint.plutus({script:route,redeemer,assets:{[hash(route)]:1n}}),proof],seed)
+  mint.plutus({script:route,redeemer,assets:{[hash(route)]:1n}}),proof(amount)],seed)
+const join=await enroll(minimumReceipt)
+assert.equal(minimumReceipt,BigInt(160+join.body.outputs()[1].toCbor().length/2)*byteCost)
 const close=await build('close',[spend.plutus({utxo:open,script:life,redeemer}),sign(admin),state(true)],fund('55',shop))
 const [closed]=close.outputs
 const drain=(label,utxo,id,final)=>build(label,[ref(utxo),
@@ -95,20 +101,64 @@ const drain=(label,utxo,id,final)=>build(label,[ref(utxo),
   fund(id,final?third:shop))
 const before=await drain('before',open,'66',false)
 const after=await drain('after',closed,'88',true)
-const initial=['aa','ab','44','55','66','87','88','97','98','99'].map(id=>
-  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['87','88','97'].includes(id)?third:shop,new Value(30000000n)))
-const ledger=Emulator.create(CardanoInfo.preprod(),{utxos:initial,slot:100000000,poolRegistrations:[{poolId:pool}]})
+const initial=['aa','ab','45','44','55','66','87','88','97','98','99'].map(id=>
+  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['87','88','97'].includes(id)?third:id==='45'?addr('60'+member):shop,new Value(30000000n)))
+const ledger=Emulator.create(info,{utxos:initial,slot:100000000,poolRegistrations:[{poolId:pool}]})
 function apply(l,tx){
   const result=l.submitTx(tx.signed)
   assert(result.isSuccess,result.error)
   assert.equal(result.txHash,tx.id)
 }
 apply(ledger,paired)
+// Separate history with an overfunded receipt under the NEW script.
+const rich=ledger.snapshot()
+const over=await enroll(3000000n)
+apply(rich,over)
+const cash=fund('45',addr('60'+member))
+const resize=next=>build('recover',[sign(member),spend.plutus({utxo:over.outputs[1],script:route,redeemer}),
+  spend.pubKey({utxo:cash}),next],{address:wallet})
+const forged=C([1,1,C([seed.txHash,0]),hash(route),member,admin,C([base]),2000000n])
+await assert.rejects(resize(output({address:builder.scriptAddress(route),
+  value:{lovelace:minimumReceipt,[receiptUnit]:1n},datum:{type:'inline',data:forged}})),
+  e=>e.code==='EVALUATION_FAILED'&&e.message.includes('Spend['))
+const recover=await resize(proof(minimumReceipt))
+assert.equal(recover.outputs[0].datum.data.content,over.outputs[1].datum.data.content)
+assert.equal(recover.outputs[0].value[receiptUnit],1n)
+const surplus=3000000n-minimumReceipt
+assert.equal(recover.outputs[1].value.lovelace,cash.value.lovelace+surplus-recover.body.fee())
+assert.equal(recover.outputs[1].address,wallet)
+const unauthorized=bytes(cst.addVKeyWitnessesToTransaction(Buffer.from(recover.unsigned).toString('hex'),[keys.get(admin)(recover.id)]))
+assert(rich.ledgerFailures(unauthorized).includes('MissingVKeyWitnessesUTXOW'))
+// Move one lovelace from the proof to change, preserving value and signing again.
+const short=cst.Transaction.fromCbor(Buffer.from(recover.unsigned).toString('hex'))
+const body=short.body()
+const outs=body.outputs()
+for(const [index,delta] of [[0,-1n],[1,1n]]){
+  const value=outs[index].amount()
+  value.setCoin(value.coin()+delta)
+  const o=new cst.TransactionOutput(outs[index].address(),value)
+  if(index===0)o.setDatum(outs[index].datum())
+  outs[index]=o
+}
+body.setOutputs(outs)
+short.setBody(body)
+const below=bytes(cst.addVKeyWitnessesToTransaction(short.toCbor(),[keys.get(member)(short.getId())]))
+assert.deepEqual(rich.ledgerFailures(below),['BabbageOutputTooSmallUTxO'])
+apply(rich,recover)
+const holders=rich.getUtxos().filter(u=>u.value.assets.some(a=>a.unit===receiptUnit))
+assert.equal(holders.length,1)
+assert.equal(holders[0].txHash,recover.id)
+assert.equal(holders[0].value.coin,minimumReceipt)
+assert.equal(Buffer.from(holders[0].inlineDatum).toString('hex'),over.outputs[1].datum.data.content)
+assert(rich.ledgerFailures(recover.signed).includes('BadInputsUTxO'))
+assert(rich.getUtxos().some(u=>u.txHash===over.id&&u.outputIndex===0&&u.value.coin===12345678n))
+assert.equal(rich.getAccount(addr('f0'+hash(route))).deposit,2000000n)
+console.log({minimumReceipt,surplus,net:surplus-recover.body.fee()})
 const lateJoin=ledger.snapshot()
 apply(lateJoin,close)
 assert(lateJoin.ledgerFailures(join.signed).includes('BadInputsUTxO'))
 assert(ledger.ledgerFailures(join.unsigned).includes('MissingVKeyWitnessesUTXOW'))
-const taken=Emulator.create(CardanoInfo.preprod(),{utxos:initial,slot:100000000,
+const taken=Emulator.create(info,{utxos:initial,slot:100000000,
   poolRegistrations:[{poolId:pool}],stakeRegistrations:[{credentialType:'script',credentialHash:hash(route),rewards:0n}]})
 apply(taken,paired)
 assert(taken.ledgerFailures(join.signed).includes('StakeKeyRegisteredDELEG'))
@@ -142,7 +192,7 @@ function check(tx,index,address,amount){
   assert.equal(u.value.coin,amount)
 }
 check(join,0,principal,12345678n)
-check(join,1,builder.scriptAddress(route),3000000n)
+check(join,1,builder.scriptAddress(route),minimumReceipt)
 assert.equal(Buffer.from(live.find(u=>u.txHash===join.id&&u.outputIndex===1).inlineDatum).toString('hex'),
   join.outputs[1].datum.data.content)
 check(before,0,addr('60'+merchant),145500001n)
@@ -158,7 +208,7 @@ for(const [unit,id] of [[receiptUnit,join.id],[policy+name,close.id],[registry.p
 
 // Independent sponsor pays exactly the serialized output shortfalls and fee.
 const floor=address=>BigInt(160+new cst.TransactionOutput(cst.Address.fromBech32(address),
-  new cst.Value(1000000n)).toCbor().length/2)*4310n
+  new cst.Value(1000000n)).toCbor().length/2)*byteCost
 const gross=100000n,cut=gross*300n/10000n
 const payee=addr('60'+merchant),vault=addr('60'+treasury)
 for(const final of [false,true]){
