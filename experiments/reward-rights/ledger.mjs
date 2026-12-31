@@ -65,7 +65,7 @@ async function build(label,actions,payer){
       datum:o.datum()?{type:'inline',data:{type:'CBOR',content:o.datum().asInlineData().toCbor()}}:undefined}
   })
   console.log(label,body.fee(),tx.redeemers.map(r=>r.tag))
-  const required=label==='pair'?[admin,stake]:[changeAddress===wallet?member:changeAddress===third?sponsor:admin]
+  const required=label==='tiny-open'?[admin,sponsor]:label==='pair'?[admin,stake]:[changeAddress===wallet?member:changeAddress===third?sponsor:admin]
   const signed=bytes(cst.addVKeyWitnessesToTransaction(tx.tx,required.map(k=>keys.get(k)(tx.txHash))))
   return {body,outputs,signed,unsigned:bytes(tx.tx),id:tx.txHash}
 }
@@ -90,8 +90,8 @@ const drain=(label,utxo,id,final)=>build(label,[ref(utxo),
   fund(id,final?third:shop))
 const before=await drain('before',open,'66',false)
 const after=await drain('after',closed,'88',true)
-const initial=['aa','ab','44','55','66','88','97','98','99'].map(id=>
-  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['88','97'].includes(id)?third:shop,new Value(30000000n)))
+const initial=['aa','ab','44','55','66','87','88','97','98','99'].map(id=>
+  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['87','88','97'].includes(id)?third:shop,new Value(30000000n)))
 const ledger=Emulator.create(CardanoInfo.preprod(),{utxos:initial,slot:100000000,poolRegistrations:[{poolId:pool}]})
 function apply(l,tx){
   const result=l.submitTx(tx.signed)
@@ -103,8 +103,15 @@ const lateJoin=ledger.snapshot()
 apply(lateJoin,close)
 assert(lateJoin.ledgerFailures(join.signed).includes('BadInputsUTxO'))
 assert(ledger.ledgerFailures(join.unsigned).includes('MissingVKeyWitnessesUTXOW'))
+const taken=Emulator.create(CardanoInfo.preprod(),{utxos:initial,slot:100000000,
+  poolRegistrations:[{poolId:pool}],stakeRegistrations:[{credentialType:'script',credentialHash:hash(route),rewards:0n}]})
+apply(taken,paired)
+assert(taken.ledgerFailures(join.signed).includes('StakeKeyRegisteredDELEG'))
 apply(ledger,join)
 const reward=addr('f0'+hash(route))
+assert.equal(ledger.getAccount(reward).deposit,2000000n)
+assert.equal(seed.value.lovelace-join.outputs[0].value.lovelace-join.outputs[1].value.lovelace-join.body.fee(),2000000n)
+const small=ledger.snapshot()
 ledger.addRewards(reward,150000001n)
 const race=ledger.snapshot()
 apply(ledger,before)
@@ -138,4 +145,33 @@ for(const [unit,id] of [[policy+name,close.id],[registry.policyId+name,paired.id
   assert.equal(holders[0].txHash,id)
   assert.equal(holders[0].value.assets[0].quantity,1n)
 }
+
+
+// Independent sponsor pays exactly the serialized output shortfalls and fee.
+const floor=address=>BigInt(160+new cst.TransactionOutput(cst.Address.fromBech32(address),
+  new cst.Value(1000000n)).toCbor().length/2)*4310n
+const gross=100000n,cut=gross*300n/10000n
+const payee=addr('60'+merchant),vault=addr('60'+treasury)
+for(const final of [false,true]){
+  if(final)apply(small,close)
+  small.addRewards(reward,gross)
+  const dest=final?wallet:payee
+  const a=floor(dest)-(final?gross:gross-cut),b=final?0n:floor(vault)-cut
+  const tx=await build(final?'tiny-closed':'tiny-open',[ref(final?closed:open),sign(sponsor),
+    withdrawal.plutus({script:route,redeemer:{data:T([a,b])},amount:gross}),
+    coin(dest,floor(dest)),...final?[]:[sign(admin),coin(vault,floor(vault))]],fund(final?'87':'88',third))
+  assert.equal(tx.outputs.at(-1).value.lovelace,30000000n-a-b-tx.body.fee())
+  const wrong=bytes(cst.addVKeyWitnessesToTransaction(Buffer.from(tx.unsigned).toString('hex'),[keys.get(member)(tx.id)]))
+  assert(small.ledgerFailures(wrong).includes('MissingVKeyWitnessesUTXOW'))
+  apply(small,tx)
+  assert.equal(small.getStakeReward(reward),0n)
+  assert(small.ledgerFailures(tx.signed).includes('BadInputsUTxO'))
+}
+// Even the deposit payer cannot deregister at zero balance after closure.
+assert.equal(small.getAccount(reward).deposit,2000000n)
+await assert.rejects(build('refund',[ref(closed),sign(member),certificate.stakeDeregistration({
+  stake:'f0'+hash(route),refund:2000000n,witness:{plutus:route,redeemer}})],join.outputs[1]),
+  e=>e.code==='EVALUATION_FAILED' && e.message.includes('Cert[0] failed'))
+small.addRewards(reward,1n)
+assert.equal(small.getStakeReward(reward),1n)
 console.log('Scalus offline ledger OK')

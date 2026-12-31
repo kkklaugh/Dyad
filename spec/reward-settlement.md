@@ -207,5 +207,50 @@ next credit without admin or member signatures. Missing enrollment witnesses,
 expired validity and replay are rejected. Credits are injected, not earned.
 This is emulator evidence only. No node finality, CIP-30 wallet interaction,
 source stake, continuous holding, exclusive funding or earning epoch proof.
-No abandonment path, dust rescue, deposit refund, governance agreement
+No abandonment path, automatic dust rescue, deposit refund, governance agreement
 or live treasury. Legacy key positions are unchanged.
+
+### Small withdrawals and deposit safety
+
+Local candidate only. The new routing template changes the stake script hash.
+Pin the exact applied script before enrollment. No migration or live API.
+
+- Prefer waiting for enough aggregate rewards when the parties accept delay.
+  A close before withdrawal routes the entire unsettled balance to the member.
+  Never round up the protocol share. Same-payee batching could reduce cost
+  but needs per-credential accounting and unique allocation of each output.
+  This experiment permits one reward account only.
+- `Exact` (constructor 0, no fields) retains the existing fee-only sponsor.
+  `TopUp(a,b)` (constructor 1, two Lovelace integers) opts into an
+  irrevocable gift from a single ordinary ADA-only enterprise input whose
+  payment key must also be a required signer. Both values are nonnegative
+  with positive sum. Show the exact gift and fee before consent. Reject
+  position inputs and collateral in wallet selection. Change returns to
+  the sponsor as input minus fee minus a and b. No reimbursement.
+- For full withdrawal W, F = floor(W × 300 / 10000). Pay the merchant
+  W − F + a and treasury F + b. If F is zero omit treasury and require
+  b = 0. After closure pay the member W + a only and require b = 0.
+  The sponsor chooses the gift. The script enforces exact accounting,
+  not minimality. Compute only the shortfall locally using current parameters
+  and final output encoding, including change. Defer if no volunteer.
+- Scalus example with W = 100000 and fixture floors 849070 (enterprise)
+  and 969750 (base). Before closure the shares are 97000 and 3000.
+  Gifts of 752070 and 846070 plus fee 387064 cost the sponsor 1985204.
+  After closure the gift is 869750 plus fee 378318, total 1248068.
+  These separate injected credits demonstrate why automatic subsidy is
+  uneconomic. No production budget or fee change is approved.
+
+**Deregistration remains forbidden.** The signed enrollment checks one
+member seed minus principal, change and fee equals the 2000000 deposit.
+Scalus checks the registered deposit and rejects an already registered
+credential. That transaction identifies a payer locally. A later certificate
+cannot infer registration history from script parameters or account balance.
+A future refund would require an authenticated single-use enrollment receipt
+created atomically with the witnessed certificate, binding credential,
+payer, deposit and refund address. Reject pre-registration, require payer
+consent and consume the receipt exactly once with an isolated refund.
+Even that cannot prove final settlement. See [ledger rules](#what-the-ledger-proves).
+The fixture rejects deregistration at script evaluation after closure and
+a full drain, then injects another Lovelace. A cutoff by elapsed time or
+indexer assertion would require a separate trust or loss policy. No such
+policy is assumed. Keep funds off this script.

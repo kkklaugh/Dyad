@@ -421,6 +421,7 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 ### 2026-12-31
 
 - [Terminal routing](../spec/reward-settlement.md#option-a-local-experiment) · Local Aiken and [signed CBOR emulator checks](../spec/reward-settlement.md#offline-transaction-check) only. Synthetic rewards, no live wallet or chain validation. No API changes. Never infer closure from Registry deactivation.
+- [Small withdrawals](../spec/reward-settlement.md#small-withdrawals-and-deposit-safety) · Offline only. Defer or explicitly sponsor shortfalls. No deregistration or deposit refund.
 
 - Bilingual review draft · [Option A](../spec/reward-settlement.md) proposed for new terms only. No runtime changes. Keep translations and wire examples in the same commit.
 

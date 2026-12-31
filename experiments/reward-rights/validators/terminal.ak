@@ -207,16 +207,27 @@ fn clean(tx: Transaction) -> Bool {
   }
 }
 
-fn payouts(e: Enrollment, w: Int, terminal: Bool) -> List<Output> {
+pub type Settlement {
+  Exact
+  TopUp(Int, Int)
+}
+
+fn payouts(
+  e: Enrollment,
+  w: Int,
+  terminal: Bool,
+  recipient: Int,
+  protocol: Int,
+) -> List<Output> {
   if terminal {
-    [member_coin(e, w)]
+    [member_coin(e, w + recipient)]
   } else {
     let cut = w * e.terms.bps / 10000
-    let due = coin(e.terms.merchant, w - cut)
+    let due = coin(e.terms.merchant, w - cut + recipient)
     if cut == 0 {
       [due]
     } else {
-      [due, coin(treasury, cut)]
+      [due, coin(treasury, cut + protocol)]
     }
   }
 }
@@ -266,7 +277,7 @@ validator routing(e: Enrollment) {
     }
   }
 
-  withdraw(_redeemer: Void, account: Credential, tx: Transaction) {
+  withdraw(mode: Settlement, account: Credential, tx: Transaction) {
     expect Script(_) = account
     expect [Pair(key, w)] = tx.withdrawals
     expect [state] = tx.reference_inputs
@@ -283,6 +294,11 @@ validator routing(e: Enrollment) {
       _ -> coin(payer, funds)
     }
     let terminal = closed(state.output, e)
+    let (recipient, protocol) = when mode is {
+      Exact -> (0, 0)
+      TopUp(a, b) -> (a, b)
+    }
+    let left = funds - tx.fee - recipient - protocol
     and {
       clean(tx),
       tx.certificates == [],
@@ -291,10 +307,18 @@ validator routing(e: Enrollment) {
       terminal || list.has(tx.extra_signatories, e.terms.admin),
       w > 0,
       sponsor.output == change,
-      funds > tx.fee,
+      recipient >= 0,
+      protocol >= 0,
+      protocol == 0 || !terminal && w * e.terms.bps / 10000 > 0,
+      mode == Exact || and {
+        recipient + protocol > 0,
+        sponsor.output.address.stake_credential == None,
+        list.has(tx.extra_signatories, payer),
+      },
+      left > 0,
       tx.outputs == list.concat(
-        payouts(e, w, terminal),
-        [Output { ..change, value: from_lovelace(funds - tx.fee) }],
+        payouts(e, w, terminal, recipient, protocol),
+        [Output { ..change, value: from_lovelace(left) }],
       ),
     }
   }
@@ -554,35 +578,35 @@ test unlist_keeps_split_terminal_returns_everything() {
   let ordinary = drain(False)
   let final = drain(True)
   and {
-    routing.withdraw(e1, Void, Script(stake), ordinary),
+    routing.withdraw(e1, Exact, Script(stake), ordinary),
     !routing.withdraw(
       Enrollment { ..e1, member: treasury },
-      Void,
+      Exact,
       Script(stake),
       ordinary,
     ),
     !routing.withdraw(
       e1,
-      Void,
+      Exact,
       Script(stake),
       Transaction { ..ordinary, extra_signatories: [] },
     ),
-    routing.withdraw(e1, Void, Script(stake), final),
+    routing.withdraw(e1, Exact, Script(stake), final),
     !routing.withdraw(
       e1,
-      Void,
+      Exact,
       Script(stake),
       Transaction { ..final, outputs: ordinary.outputs },
     ),
     !routing.withdraw(
       e1,
-      Void,
+      Exact,
       Script(stake),
       Transaction { ..ordinary, outputs: final.outputs },
     ),
     !routing.withdraw(
       e1,
-      Void,
+      Exact,
       Script(stake),
       Transaction {
         ..final,
@@ -591,7 +615,7 @@ test unlist_keeps_split_terminal_returns_everything() {
     ),
     !routing.withdraw(
       e1,
-      Void,
+      Exact,
       Script(stake),
       Transaction { ..final, inputs: [at(join_position(), 2)] },
     ),
@@ -606,7 +630,7 @@ fn join_position() -> Output {
 test missing_reference_is_unknown() fail {
   routing.withdraw(
     e1,
-    Void,
+    Exact,
     Script(stake),
     Transaction { ..drain(False), reference_inputs: [] },
   )
@@ -615,7 +639,7 @@ test missing_reference_is_unknown() fail {
 test wrong_version() fail {
   routing.withdraw(
     Enrollment { ..e1, terms: Terms { ..terms, version: 2 } },
-    Void,
+    Exact,
     Script(stake),
     drain(True),
   )
@@ -625,7 +649,7 @@ test counterfeit_state() fail {
   let fake = token(stake, State { terms, closed: True })
   routing.withdraw(
     e1,
-    Void,
+    Exact,
     Script(stake),
     Transaction {
       ..drain(False),
@@ -639,7 +663,7 @@ test counterfeit_state() fail {
 test duplicate_withdrawal() fail {
   routing.withdraw(
     e1,
-    Void,
+    Exact,
     Script(stake),
     Transaction {
       ..drain(True),
@@ -662,8 +686,64 @@ test cross_offer() fail {
       ..e1,
       terms: Terms { ..terms, offer: #"99999999999999999999999999999999" },
     },
-    Void,
+    Exact,
     Script(stake),
     drain(True),
+  )
+}
+
+test supplement_is_separate() {
+  let tx = Transaction {
+    ..drain(False),
+    extra_signatories: [terms.admin, member],
+    withdrawals: [Pair(Script(stake), 1000000)],
+    outputs: [
+      coin(terms.merchant, 970000),
+      coin(treasury, 850000),
+      coin(member, 880000),
+    ],
+  }
+  let mode = TopUp(0, 820000)
+  and {
+    routing.withdraw(e1, mode, Script(stake), tx),
+    !routing.withdraw(e1, Exact, Script(stake), tx),
+    !routing.withdraw(e1, TopUp(-1, 820001), Script(stake), tx),
+    !routing.withdraw(
+      e1,
+      mode,
+      Script(stake),
+      Transaction { ..tx, extra_signatories: [terms.admin] },
+    ),
+    !routing.withdraw(
+      e1,
+      mode,
+      Script(stake),
+      Transaction {
+        ..tx,
+        outputs: [
+          coin(terms.merchant, 969999),
+          coin(treasury, 850000),
+          coin(member, 880001),
+        ],
+      },
+    ),
+    !routing.withdraw(
+      e1,
+      mode,
+      Script(stake),
+      Transaction { ..tx, reference_inputs: [at(status(True), 1)] },
+    ),
+  }
+}
+
+test deny_refund() fail {
+  routing.publish(
+    e1,
+    Void,
+    certificate.UnregisterCredential {
+      credential: Script(stake),
+      refund: Never,
+    },
+    join(),
   )
 }
