@@ -20,7 +20,7 @@ const script=(role,args=[])=>({version:'V3',code:applyParamsToScript(
   bp.validators.find(v=>v.title==='terminal.'+role).compiledCode,args)})
 const hash=s=>resolveScriptHash(s.code,s.version)
 const life=script('lifecycle.mint'),policy=hash(life)
-assert.equal(policy,'301f01562e687c235761f29bf369972c98292108770b9ce3be81b594')
+assert.equal(policy,'18fe48d060e7b12bfc0dd7958ff944afd3dc4b00f9ce7e50ca69ea9f')
 const mesh=require('@meshsdk/core')
 const {Emulator,CardanoInfo,Utxo,Value}=require("scalus")
 const info=CardanoInfo.preprod()
@@ -41,11 +41,11 @@ function ephemeral(){
   return id
 }
 const admin=ephemeral(),merchant=key('ee'),pool=key('cc'),stake=ephemeral()
-const member=ephemeral(),base=key('77'),treasury=key('33')
+const member=ephemeral(),base=key('77'),treasury=ephemeral()
 const sponsor=ephemeral(),third=addr('60'+sponsor)
 const shop=addr('00'+admin+stake),wallet=addr('00'+member+base)
 const name='aa'.repeat(32),offer='bb'.repeat(16),minimum=10000000n
-const terms=C([name,offer,1,pool,minimum,admin,merchant,300])
+const terms=C([name,offer,1,pool,minimum,admin,merchant,300,treasury])
 const redeemer={data:C([])}
 const state=closed=>output({address:builder.scriptAddress(life),
   value:{lovelace:5000000n,[policy+name]:1n},
@@ -68,14 +68,14 @@ async function build(label,actions,payer){
       datum:o.datum()?{type:'inline',data:{type:'CBOR',content:o.datum().asInlineData().toCbor()}}:undefined}
   })
   console.log(label,body.fee(),tx.redeemers.map(r=>r.tag))
-  const required=label==='tiny-open'?[admin,sponsor]:label==='pair'?[admin,stake]:[changeAddress===wallet?member:changeAddress===third?sponsor:admin]
+  const required=label==='tiny-open'?[admin,sponsor]:label==='pair'?[admin,stake,treasury]:[changeAddress===wallet?member:changeAddress===third?sponsor:admin]
   const signed=bytes(cst.addVKeyWitnessesToTransaction(tx.tx,required.map(k=>keys.get(k)(tx.txHash))))
   return {body,outputs,signed,unsigned:bytes(tx.tx),id:tx.txHash}
 }
 const plan=registry.register(fund('aa',shop),{admin,payment:merchant,stake,pool,rulesVersion:1,
   offers:[{offerId:offer,minimumLovelace:String(minimum),enabled:true}],
   metadataHash:name,active:true,revision:0},5000000n)
-const paired=await build('pair',[...plan.actions,mint.plutus({script:life,redeemer,assets:{[name]:1n}}),state(false)],fund('ab',shop))
+const paired=await build('pair',[...plan.actions,sign(treasury),mint.plutus({script:life,redeemer,assets:{[name]:1n}}),state(false)],fund('ab',shop))
 const [entry,open]=paired.outputs
 assert.equal(entry.value[registry.policyId+name],1n)
 assert.equal(open.value[policy+name],1n)
@@ -109,6 +109,9 @@ function apply(l,tx){
   assert(result.isSuccess,result.error)
   assert.equal(result.txHash,tx.id)
 }
+const missingVault=bytes(cst.addVKeyWitnessesToTransaction(Buffer.from(paired.unsigned).toString('hex'),
+  [admin,stake].map(k=>keys.get(k)(paired.id))))
+assert(ledger.ledgerFailures(missingVault).includes('MissingVKeyWitnessesUTXOW'))
 apply(ledger,paired)
 // Separate history with an overfunded receipt under the NEW script.
 const rich=ledger.snapshot()

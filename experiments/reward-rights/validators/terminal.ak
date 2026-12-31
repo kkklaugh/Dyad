@@ -49,6 +49,7 @@ pub type Terms {
   admin: ByteArray,
   merchant: ByteArray,
   bps: Int,
+  test_vault: ByteArray,
 }
 
 pub type State {
@@ -81,6 +82,7 @@ fn listed(o: Output, t: Terms) -> Bool {
     r.active,
     r.rules_version == 1,
     r.admin == t.admin,
+    r.stake != t.test_vault,
     r.payment == t.merchant,
     r.pool == t.pool,
     list.has(r.offers, Offer { id: t.offer, minimum: t.minimum, enabled: True }),
@@ -105,7 +107,10 @@ validator lifecycle {
       t.bps == rate,
       rate >= 0,
       rate <= 500,
-      t.merchant != treasury,
+      bytearray.length(t.test_vault) == 28,
+      t.merchant != t.test_vault,
+      t.admin != t.test_vault,
+      list.has(tx.extra_signatories, t.test_vault),
       listed(unique(tx.outputs, registry, name), t),
       list.has(tx.extra_signatories, t.admin),
       list.any(
@@ -150,7 +155,7 @@ validator lifecycle {
 }
 
 // Pin the unparameterized lifecycle script from this package's release blueprint.
-const policy_id = #"301f01562e687c235761f29bf369972c98292108770b9ce3be81b594"
+const policy_id = #"18fe48d060e7b12bfc0dd7958ff944afd3dc4b00f9ce7e50ca69ea9f"
 
 pub type Enrollment {
   terms: Terms,
@@ -164,7 +169,8 @@ fn valid_member(e: Enrollment) -> Bool {
     bytearray.length(e.member) == 28,
     e.member != e.terms.admin,
     e.member != e.terms.merchant,
-    e.member != treasury,
+    e.member != e.terms.test_vault,
+    e.base_stake != Some(e.terms.test_vault),
     when e.base_stake is {
       None -> True
       Some(k) -> bytearray.length(k) == 28
@@ -227,7 +233,7 @@ fn payouts(
     if cut == 0 {
       [due]
     } else {
-      [due, coin(treasury, cut + protocol)]
+      [due, coin(e.terms.test_vault, cut + protocol)]
     }
   }
 }
@@ -415,6 +421,7 @@ const terms =
     merchant: #"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     minimum: 10000000,
     bps: 300,
+    test_vault: treasury,
   }
 
 const member = #"11111111111111111111111111111111111111111111111111111111"
@@ -479,10 +486,15 @@ test paired_issue_only() {
     ),
     inputs: [at(coin(terms.admin, 9000000), 0)],
     outputs: [record(True), status(False)],
-    extra_signatories: [terms.admin, stake],
+    extra_signatories: [terms.admin, stake, treasury],
   }
   and {
     lifecycle.mint(Void, policy_id, tx),
+    !lifecycle.mint(
+      Void,
+      policy_id,
+      Transaction { ..tx, extra_signatories: [terms.admin, stake] },
+    ),
     !lifecycle.mint(Void, policy_id, Transaction { ..tx, inputs: [] }),
     !lifecycle.mint(
       Void,

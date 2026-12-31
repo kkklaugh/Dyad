@@ -137,7 +137,7 @@ experiment is independent of the two earlier scripts. From
 ```sh
 aiken check -m 'terminal.{..}'
 aiken build
-node -e "const v=require('./plutus.json').validators; for(const h of ['mint','spend'])require('node:assert').equal(v.find(x=>x.title==='terminal.lifecycle.'+h).hash,'301f01562e687c235761f29bf369972c98292108770b9ce3be81b594')"
+node -e "const v=require('./plutus.json').validators; for(const h of ['mint','spend'])require('node:assert').equal(v.find(x=>x.title==='terminal.lifecycle.'+h).hash,'18fe48d060e7b12bfc0dd7958ff944afd3dc4b00f9ce7e50ca69ea9f')"
 ```
 
 1. **One new unit, one selected offer.** Co-mint exactly the existing
@@ -147,7 +147,7 @@ node -e "const v=require('./plutus.json').validators; for(const h of ['mint','sp
    signatures. The lifecycle policy checks the Registry script output,
    enabled rule, minimum, payee, pool and admin. Only the unique lifecycle
    output at its own script holds the open inline terms. Version 1 pins
-   300 bps (cap 500) and a dummy treasury. No later issue, burn, migration
+   300 bps (cap 500) and an immutable test vault co-signer. No later issue, burn, migration
    or second covered offer for that Registry. Existing units cannot opt in.
 2. **Join.** Pin the network and the exact release code. Apply routing to
    the full terms, member payment key, optional base stake key hash and one-time funding outpoint. The resulting
@@ -303,60 +303,36 @@ The new outpoint supersedes the old one. Recheck the unique live unit.
 The script checks datum equality as Plutus Data. The fixture additionally
 checks byte equality. Skip uneconomic recovery in the client.
 
-Example in Lovelace: gross 1086360, fee 444201, net 642159. Change from
-30000000 is 30642159. The receipt retains 1913640. The separate 2000000
+Example in Lovelace: gross 1086360, fee 448029, net 638331. Change from
+30000000 is 30638331. The receipt retains 1913640. The separate 2000000
 stake deposit stays registered and the 12345678 principal stays unspent.
 No deregistration, deposit refund or final reward proof. No live use.
 
 ### Unsigned Preprod preview
 
-Read-only CLI for two pinned public test outpoints. No wallet, signing,
-submission or v2 route. Use Node 24 with the locked off-chain dependencies,
-root Registry blueprint and fresh experimental Aiken build. From repo root:
+Use Node 24, locked off-chain dependencies, the Registry blueprint and a fresh experimental Aiken build. From repo root run
 
 ```sh
-NODE_PATH="$PWD/off-chain/node_modules" node experiments/reward-rights/preprod.mjs
+NODE_PATH="$PWD/off-chain/node_modules" node experiments/reward-rights/preprod.mjs --illustrative --cbor
 ```
 
-Append `--cbor` for unsigned bodies in transaction envelopes. Never sign
-them. The lab still uses a dummy treasury and test manifest. This routing
-build explicitly requires positive receipt ADA and accepts the exact member
-base address for recovery fees in addition to enterprise. Exclude legacy
-hybrids during input selection. TopUp still requires enterprise.
+Never sign these envelopes. Illustrative role hashes have no known keys. For independent test roles replace --illustrative with `--admin=HASH --stake=HASH --vault=HASH --proofs=/external/public.json`. Use distinct lowercase hex payment, staking and vault key hashes (28 bytes). Each JSON property admin, stake and vault holds publicKey and signature (raw Ed25519 hex, 32 and 64 bytes) over UTF-8 `Dyad Preprod only|LIFECYCLE_POLICY|POOL_BECH32|ADMIN|STAKE|VAULT|ROLE` with actual values and lowercase role name. These reusable proofs show prior possession only. Co-mint requires fresh admin, stake and vault witnesses. No real proofs supplied, no shared treasury approval.
 
-The [adapter](../experiments/reward-rights/preprod.mjs) reads Koios tip,
-epoch parameters, cost models, two ordinary unspent outputs, delegation,
-pool and reward accounts. Mesh evaluates scripts locally. It checks input
-sets, output floors, reference inputs for join, fee balance, collateral
-return and expiry. Only the preparation inputs exist. Later steps depend on
-projected output IDs. Empty script lookup means unknown. No withdrawal
-quote, no authorization, no claim of registration or ledger acceptance.
+After each confirmed preparation or co-mint, append `--confirmed=ID1,ID2,ID3` with only the confirmed prefix in order. Koios must return matching included bodies, delegation and live next inputs. This path awaits real confirmations. Refresh tip, parameters and expiry each step. Stop on mismatch, uncertainty or excess costs. No retry of unknown submissions. Mesh evaluates locally. Only preparation inputs were observed, later references are projections. Positive receipt ADA required, recovery fee input accepts matching member base or enterprise, TopUp only enterprise.
 
-Epoch 334, slot 143057099 sample in Lovelace. Fees may vary.
+ALFA (unchanged IOG3 delegation on the old credential), margin 0, epoch 332 had 509 blocks. New merchant registration includes pool delegation and AlwaysAbstain. Requires separate consent. Sample at epoch 334 slot 143060151 in Lovelace, fees can change.
 
-| Action | Fee | Collateral at risk | Effect |
+`pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v`
+
+| Action | Fee | Collateral risk | Outputs / deposits |
 |---|---:|---:|---|
-| Prepare merchant |168405|0|6500000 seed and 2054244 reserve |
-| Prepare member |168405|0|9800000 seed and 2211728 reserve |
-| Co-mint |508164|762246|Registry 2021390 and lifecycle 1874850 |
-| Join |476042|714063|4000000 principal, 1913640 receipt, 2000000 deposit |
-| Close |339392|509088|Preserve lifecycle ADA, irreversible |
-| Exit |165545|0|Only principal #0, return 3834455 to member |
+| prepare-shop |186665|0|2000000 + 6500000 + 2354505 |
+| prepare-user |168405|0|9800000 + 2211728 |
+| pair |523533|785300|Registry 2021390 + lifecycle 2004150 + 1950927 |
+| join |481582|722373|4000000 + receipt 1913640 + 2000000 + 1404778 |
+| close |345480|518220|lifecycle 2004150 + 1605447 |
+| exit |165545|0|3834455 |
 
-Total fees 1825953 including exit. Budget all 7809880 state and deposit
-funds as unavailable. No surplus at the floor. Closing the lifecycle
-does not automatically unlist the separate Registry. No deregistration.
-The pool reported margin 1 (100%) and merchant rewards 0. It is unsuitable
-for testing delegator income. Do not use these projections for a live run.
+First four fees 1360185. The last preparation outputs are independent collateral returned intact on success. Stop at first failure, maximum single exposure 785300. State, minimum receipt and script deposit tie up 7939180 with no recovery here. Budget the separate merchant registration deposit too, total 9939180 exceeds 8 tADA. Seek 10 tADA approval plus 4 principal, 2 fees and 1.5 collateral loss cap. No deregistration or refund. No signing, submission or public API.
 
-Proposed gates only: six actions, 8 tADA state/deposit cap, 4 principal,
-2.5 fees and 1.5 cumulative collateral loss cap, stop on first failure.
-First establish a recoverable design or explicit risk decision, controlled
-test destinations, a suitable producing pool and reviewed signing flow.
-Refresh every input, account, pool, parameters and TTL after each confirmed
-step. Stop on missing evidence, stale state, excess costs or unknown
-submission. Never retry an uncertain submission. A separate approval would
-cover two additional withdrawals. Wait for active Set evidence and actual
-positive credit before closing, then another real credit for member payout.
-Observe for 3–4 epochs then reassess, without guaranteed rewards. No
-automatic subsidy, withdrawal, closure or change to final-reward policy.
+Close and exact exit require later approval. Close preserves state and does not unlist Registry. Six fees 1871210 exclude withdrawals. Observe 3–4 epochs then reassess active Set and actual positive credit before ordinary settlement, then require new credit after closure for member settlement. No guaranteed rewards, automatic subsidies or withdrawal quotes. Unknown accounts stay blocked.

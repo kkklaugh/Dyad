@@ -420,7 +420,7 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ### 2027-01-01
 
-- [Unsigned Preprod CLI](../spec/reward-settlement.md#unsigned-preprod-preview). Two observed inputs, four projected follow-ups. Estimated fees 1.825953 tADA and unavailable state/deposit 7.809880. No reward quote or live endpoint. See the linked six-step caps and separate reward gates.
+- [ALFA unsigned preview](../spec/reward-settlement.md#unsigned-preprod-preview) · Four live ordinary inputs. First four actions project 1.360185 tADA fees and 9.939180 unavailable including new merchant registration. Independent test vault proofs pending. No live endpoint or withdrawal.
 
 ### 2026-12-31
 
