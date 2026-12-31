@@ -101,9 +101,9 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       tx.certificates?.some(cert=>cert.type==='pool_delegation' && cert.info?.stake_address===reward &&
         pool.test(cert.info?.pool_id_bech32)));
   }
-  async function txInfo(hashes) {
+  async function txInfo(hashes,includeDatum=false) {
     if (!hashes.length) return new Map();
-    const rows = await query('tx_info',{_tx_hashes:hashes,_inputs:true,_metadata:true,_assets:true,_scripts:true,_certs:true});
+    const rows = await query('tx_info',{_tx_hashes:hashes,_inputs:true,_metadata:true,_assets:true,_scripts:true,_certs:true,...(includeDatum?{_bytecode:true}:{})});
     const found = new Map();
     for (const tx of rows) {
       if (!hashes.includes(tx.tx_hash) || found.has(tx.tx_hash) || !index(tx.epoch_no) ||
@@ -216,7 +216,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
   async function membershipEvidence(member,refs){
     const head=await tip();
     const keys=refs.map(r=>reference(r.txHash,r.outputIndex));
-    const [txs,rows]=await Promise.all([txInfo([...new Set(refs.map(r=>r.txHash))]),
+    const [txs,rows]=await Promise.all([txInfo([...new Set(refs.map(r=>r.txHash))],true),
       query('utxo_info',{_utxo_refs:keys,_extended:false})]);
     const spent=new Map();
     for(const row of rows){
@@ -411,7 +411,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       try{return await result;}catch(e){if(poolCache.get(key)?.result===result)poolCache.delete(key);throw e;}
     },
     async publicPosition(hash,outputIndex){
-      const [before,txs]=await Promise.all([tip(),txInfo([hash])]);
+      const [before,txs]=await Promise.all([tip(),txInfo([hash],true)]);
       const tx=txs.get(hash);
       if(!tx)return null;
       // The output's payment key must match the spending keys in the original

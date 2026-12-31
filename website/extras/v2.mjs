@@ -410,7 +410,10 @@ const registryText=(zh,en)=>language?en:zh;
 const registryKey=address=>'registry:preprod:'+address;
 let registryPolling=false;
 function registryHistory(address){
-  try{return JSON.parse(localStorage.getItem(registryKey(address))||'[]');}catch{return [];}
+  try{
+    const rows=JSON.parse(localStorage.getItem(registryKey(address))||'[]');
+    return Array.isArray(rows)?rows.filter(r=>r&&typeof r.txHash==='string').slice(0,20):[];
+  }catch{return [];}
 }
 function registryStatus(text){
   for(const id of ['registry-management-status','registry-list-status'])$(id).textContent=text;
@@ -418,6 +421,9 @@ function registryStatus(text){
 function registryInput(parent,title,value=''){
   const label=make('label',title),input=make('input');
   input.value=value;label.append(input);parent.append(label);return input;
+}
+function localRegistryButton(parent,text,task){
+  const b=make('button',text);b.type='button';b.onclick=task;parent.append(b);
 }
 function registryButton(parent,text,task){
   const b=make('button',text);b.type='button';
@@ -446,11 +452,11 @@ function registryEditor(box,entry){
     registryInput(line,tr('最低 tADA','Minimum tADA'),o?amountInput(o.minimumLovelace):'');
     const on=registryInput(line,tr('啟用','Enabled'));
     on.type='checkbox';on.checked=o?.enabled??true;
-    if(!o)registryButton(line,tr('移除','Remove'),()=>line.remove());
+    if(!o)localRegistryButton(line,tr('移除','Remove'),()=>line.remove());
     rows.append(line);
   }
   if(entry)entry.state.offers.forEach(add);else add();
-  registryButton(form,tr('新增方案','Add plan'),()=>add());
+  localRegistryButton(form,tr('新增方案','Add plan'),()=>add());
   form.append(make('p',tr('短名稱資料可能永久公開上鏈。較長內容請保存下方 JSON，鏈上只記錄雜湊。停用後鎖定額仍保留。','Short metadata may be permanently public. Save longer JSON locally. Only its hash is recorded. The deposit stays locked after deactivation.')));
   const copy=make('textarea');copy.readOnly=true;copy.hidden=true;form.append(copy);
   registryButton(form,tr('預覽交易','Preview transaction'),async()=>{
@@ -502,8 +508,8 @@ async function signRegistry(q){
       const history=registryHistory(active.address);
       if(history.some(r=>r.txHash===q.txHash||r.status==='awaiting'))throw Error('already-pending');
       history.unshift({txHash:q.txHash,action:q.action,registryId:q.registryId||q.registry.registryId,
-        position:q.position,expiresAtSlot:q.expiresAtSlot,status:'awaiting'});
-      localStorage.setItem(registryKey(active.address),JSON.stringify(history));
+        position:q.position,expectedRevision:q.state?.revision,expiresAtSlot:q.expiresAtSlot,status:'awaiting'});
+      localStorage.setItem(registryKey(active.address),JSON.stringify(history.slice(0,20)));
       quote=null;render();
       try{void Promise.resolve(active.api.submitTx(result.signedCbor)).catch(()=>{});}catch{}
       void watchRegistry();
@@ -525,10 +531,10 @@ async function watchRegistry(){
     if(session.current!==active||result.status==='awaiting-index')return;
     if(result.status==='included'&&!r.position){
       const {entry}=await readRegistry(location.origin,r.registryId);
-      if(entry.txHash!==r.txHash)throw Error('registry-confirmation-pending');
+      if(entry.txHash!==r.txHash&&!(Number.isSafeInteger(r.expectedRevision)&&entry.state.revision>r.expectedRevision))throw Error('registry-confirmation-pending');
     }
     r.status=result.status;
-    localStorage.setItem(registryKey(active.address),JSON.stringify(history));
+    localStorage.setItem(registryKey(active.address),JSON.stringify(history.slice(0,20)));
     registryStatus(r.txHash+' · '+r.status);
     await refreshRegistry();
   }catch{registryStatus(r.txHash+' · '+registryText('等待鏈上核對，請勿重送','Verification pending. Do not resubmit.'));}
@@ -546,7 +552,7 @@ function registryRecovery(box){
   for(const r of registryHistory(session.current?.address)){
     const ref=r.position&&r.position.txHash+'#'+r.position.outputIndex;
     details.append(make('p',r.action+' · '+r.status+' · '+r.txHash));
-    if(r.action==='join'&&r.status==='included')registryButton(details,ref,()=>{unit.value=r.registryId;point.value=ref;});
+    if(r.action==='join'&&r.status==='included')localRegistryButton(details,ref,()=>{unit.value=r.registryId;point.value=ref;});
   }
   box.append(details);
 }
@@ -585,8 +591,11 @@ function renderRegistry(manage){
       if(label?.description)plan.append(make('p',label.description));
       if(!manage){
         const amount=registryInput(plan,tr('自訂 tADA','Amount tADA'),amountInput(offer.minimumLovelace));
-        registryButton(plan,tr('預覽訂閱','Preview subscription'),()=>previewRegistry({action:'join',...registryRef(entry),
-          offerId:offer.offerId,minimumLovelace:offer.minimumLovelace,principalLovelace:amountToLovelace(amount.value,BigInt(offer.minimumLovelace))}));
+        registryButton(plan,tr('預覽訂閱','Preview subscription'),()=>{
+          const principalLovelace=amountToLovelace(amount.value,BigInt(offer.minimumLovelace));
+          if(!principalLovelace)throw Error(tr('請確認最低金額與小數位數','Check minimum and decimal precision'));
+          return previewRegistry({action:'join',...registryRef(entry),offerId:offer.offerId,minimumLovelace:offer.minimumLovelace,principalLovelace});
+        });
       }
       row.append(plan);
     }

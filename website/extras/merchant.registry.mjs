@@ -3,8 +3,8 @@ import {assertAssembledPreview} from './autopay-assemble-guard.mjs';
 export {subscriptionReceipt} from './v2.subscription.mjs';
 export {readRegistry} from './merchant.protocol.mjs';
 const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
-export function registryRef({registryId,txHash,outputIndex,state}){
- return {registryId,txHash,outputIndex,revision:state.revision,metadataHash:state.metadataHash,state};
+export function registryRef({registryId,txHash,outputIndex,depositLovelace,state}){
+ return {registryId,txHash,outputIndex,depositLovelace,revision:state.revision,metadataHash:state.metadataHash,state};
 }
 export async function registryMenu(name,plans){
  const offers=plans.map(({offerId,minimumLovelace,enabled=true})=>({offerId,minimumLovelace,enabled}));
@@ -25,7 +25,7 @@ async function post(base,phase,data){
  return result;
 }
 export async function quoteRegistry(wallet,intent,base='https://stake-to-perk-preprod.vercel.app'){
- const request=structuredClone({network:'preprod',wallet,intent});
+ const request=structuredClone({network:'preprod',wallet:{...wallet,changeAddress:wallet.changeAddress.toLowerCase()},intent});
  const quote=await post(base,'quote',request);
  assertRegistryPreview(quote,request.wallet,request.intent);
  return {...quote,request,base};

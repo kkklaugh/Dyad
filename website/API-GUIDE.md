@@ -339,7 +339,12 @@ a plain funding output at index 0 and separate plain collateral of at least
 risk. Slide to request payment **and stake** witnesses. Wallets that cannot
 produce both cannot register. On the same account expand a matching record
 to edit or disable it. Disable retains the deposit. Editing reactivates it.
-Legacy controls remain independent.
+Legacy controls remain independent. Preserve `depositLovelace` from
+`registryRef(entry)` for edits. The browser checks the exact wallet debit
+and the serialized output minimum at 4,310 Lovelace per byte on Preprod.
+The minimum cannot exceed 25 tADA. Only the greater of that minimum and
+the previous deposit may be locked. Refresh the SDK if parameters change.
+Keep your own outpoint records beyond the 20 most recent local receipts.
 
 On `/v2` expand an active registry plan and set tADA to at least the minimum
 (up to six decimal places). Preview and sign. Retain the registry ID and
@@ -410,6 +415,7 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ### 2026-12-31
 
+- Review update · Registry position, evidence and exit reads request Koios script bytecode for historical inline datums. Confirmed writes also clear when a later revision has replaced them.
 - Candidate · Registry quote/assemble, reference-bound subscriptions and V2 wallet flow. Local Preprod fixtures only. No live write or member transaction.
 - [ac9f4bd](https://github.com/kkklaugh/Dyad/commit/ac9f4bd3900c9a3e11c63c3bb4cc9b78dced9021) · Registry reads deployed. Canonical SDK returned the inactive revision 2 below. Five legacy shops remained separate and the Utxos Club v4 exit remained spent.
 

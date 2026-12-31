@@ -13,13 +13,23 @@ import {merchantReject,jsonBody,registryAction,protocolPrecheck,registryResponse
 function check(ok,code='invalid-request'){
  if(!ok)throw Object.assign(Error(code),{reason:code});
 }
-async function parameters(epoch){
+let epochCache;
+function parameters(epoch){
+ if(epochCache?.epoch===epoch)return epochCache.result;
+ const result=loadParameters(epoch).catch(error=>{
+   if(epochCache?.result===result)epochCache=undefined;
+   throw error;
+ });
+ epochCache={epoch,result};
+ return result;
+}
+async function loadParameters(epoch){
  const response=await fetch('https://preprod.koios.rest/api/v1/epoch_params?_epoch_no='+epoch,
    {signal:AbortSignal.timeout(8000),redirect:'error',cache:'no-store'});
  if(!response.ok)throw Error('provider');
  const rows=await response.json(),params=parseProtocol(rows,epoch);
  const costModels=['PlutusV1','PlutusV2','PlutusV3'].map(k=>rows[0].cost_models[k]);
- if(!costModels.every(m=>Array.isArray(m)&&m.length&&m.every(Number.isSafeInteger)))throw Error('cost models');
+ if(!costModels.every(m=>Array.isArray(m)&&m.length>=100&&m.length<=400&&m.every(Number.isSafeInteger)))throw Error('cost models');
  return {params,costModels};
 }
 export async function buildRegistry({intent:i,wallet,network,expiresAtSlot},chain=evergreenChain()){
@@ -33,18 +43,22 @@ export async function buildRegistry({intent:i,wallet,network,expiresAtSlot},chai
  const reads=createKoiosPreprodReads();
  if(exit){
   check(typeof i.txHash==='string'&&hash32.test(i.txHash)&&Number.isSafeInteger(i.outputIndex));
-  const tx=(await chain.txInfo([i.txHash])).get(i.txHash);
+  const tx=(await chain.txInfo([i.txHash],true)).get(i.txHash);
   const p=assignedRegistry(tx,i.outputIndex,member);
   check(p&&p.registry.registryId===i.registryId,'invalid-position');
   const q=await buildEvergreenExit({...reads,tip:async()=>({...head,slot:expires-120})},wallet,p.owner.stake,i);
   check(q.principalLovelace===p.lovelace,'invalid-position');
   return {...q,registry:p.registry,offerId:p.tier,position:{txHash:i.txHash,outputIndex:i.outputIndex}};
  }
- const snap=await koiosRegistrySnapshot(registryAddress);
- const {entries}=await registryDirectory(()=>snap);
- const entry=entries.find(e=>e.registryId===i.registryId);
- if(!register)check(entry&&Object.entries(binding(entry)).every(([k,v])=>i[k]===v),'stale-registry');
- const prior=entry&&snap.utxos.find(u=>u.input.txHash===entry.txHash&&u.input.outputIndex===entry.outputIndex);
+ let entry,prior;
+ if(!register){
+   const snap=await koiosRegistrySnapshot(registryAddress);
+   const {entries}=await registryDirectory(()=>snap);
+   entry=entries.find(e=>e.registryId===i.registryId);
+   check(entry&&Object.entries(binding(entry)).every(([k,v])=>i[k]===v),'stale-registry');
+   prior=snap.utxos.find(u=>u.input.txHash===entry.txHash&&u.input.outputIndex===entry.outputIndex);
+   if(!join)check(i.depositLovelace===entry.depositLovelace,'stale-registry');
+ }
  const funds=await verifiedJoinInputs(reads,{...payer,utxos:payer.utxos.filter(u=>u.address===payer.address)},'');
  const {params,costModels}=await parameters(head.epoch);
  const builder=new TxBuilder({network:'preprod',params,costModels});
@@ -124,7 +138,7 @@ export async function registryTransaction(req,phase){
     check(q.txHash===data.txHash&&q.expiresAtSlot===data.expiresAtSlot,'quote-changed');
     result=await assembleWalletWitness({...q,previewRecord},data.witness);
   }
-  return Response.json({...result,apiVersion:'1'},{headers:{'cache-control':'no-store, private','access-control-allow-origin':'*','referrer-policy':'no-referrer'}});
+  return Response.json({...result,apiVersion:'1'},{headers:{'cache-control':'no-store, private','access-control-allow-origin':'*','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
  }catch(e){
   const reason=e.reason??(e.code==='INSUFFICIENT_FUNDS'?'no-funds':/^(wallet-|witness-|no-funds|unverified-wallet|no-stake)/.test(e.code)?e.code:null);
   return merchantReject(reason||'registry-unavailable',!reason||reason==='registry-unavailable'?503:['quote-changed','expired','stale-registry'].includes(reason)?409:400);

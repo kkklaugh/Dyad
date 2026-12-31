@@ -35,14 +35,15 @@ const prior={...row(registryAddress,2500000),reference_script:null,asset_list:[t
 live=[row(ordinary,50000000,seed),row(ordinary,6000000,'cc'.repeat(32)),row(memberAddr,30000000,'dd'.repeat(32))];
 transactions=new Map();
 protocol.cost_models=Object.fromEntries([1,2,3].map(n=>['PlutusV'+n,mesh['DEFAULT_V'+n+'_COST_MODEL_LIST']]));
+let scans=0,paramsReads=0;
 const provider=async(url,init)=>{
   assert.match(url,/^https:\/\/preprod\.koios\.rest\/api\/v1\//);
   const path=new URL(url).pathname.split('/').at(-1);
   const input=init?.body?JSON.parse(init.body):null;
   if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet'}]);
-  if(path==='address_utxos')return Response.json([prior]);
+  if(path==='address_utxos'){scans++;return Response.json([prior]);}
   if(path==='tip')return Response.json([head]);
-  if(path==='epoch_params')return Response.json([{...protocol,epoch_no:head.epoch_no}]);
+  if(path==='epoch_params'){paramsReads++;return Response.json([{...protocol,epoch_no:head.epoch_no}]);}
   if(path==='address_info'){
    return Response.json(input._addresses.map(address=>{
      const utxo_set=live.filter(u=>u.address===address);
@@ -53,8 +54,11 @@ const provider=async(url,init)=>{
     const [tx_hash,i]=ref.split('#'),tx_index=Number(i);
     return {tx_hash,tx_index,is_spent:!live.some(u=>u.tx_hash===tx_hash&&u.tx_index===tx_index)};
   }));
-  if(path==='address_utxos')return Response.json(live.filter(u=>input._addresses.includes(u.address)));
-  if(path==='tx_info')return Response.json(input._tx_hashes.map(h=>transactions.get(h)).filter(Boolean));
+  if(path==='tx_info'){
+    const rows=structuredClone(input._tx_hashes.map(h=>transactions.get(h)).filter(Boolean));
+    if(!input._scripts||!input._bytecode)for(const tx of rows)for(const r of tx.reference_inputs)r.inline_datum.bytes=null;
+    return Response.json(rows);
+  }
   if(path==='account_info')return Response.json(input._stake_addresses.map(stake_address=>({stake_address,status:'registered',delegated_pool:pool})));
   throw Error(path);
 };
@@ -87,9 +91,27 @@ function apply(q,tx){
  prior.asset_list[0].asset_name=seed;
  prior.inline_datum.bytes=tx.body().outputs()[0].toCore().datum.cbor;
  prior.value=q.depositLovelace;
- return registryRef({registryId:q.registryId,txHash:q.txHash,outputIndex:0,state:q.state});
+ return registryRef({registryId:q.registryId,txHash:q.txHash,outputIndex:0,depositLovelace:q.depositLovelace,state:q.state});
 }
 const initial=apply(reg,await commit(reg,admin,stake));
+assert.equal(scans,0);
+assert.equal(paramsReads,1);
+import {assertRegistryPreview} from '../public/registry-guard.mjs';
+const guard=(q,i=q.request.intent)=>assertRegistryPreview(q,q.request.wallet,i);
+assert.throws(()=>guard({...reg,minLovelace:'1'}),/registry-preview/);
+assert.throws(()=>guard({...reg,action:'other'},{...reg.request.intent,action:'other'}),/registry-preview/);
+function mutateRegister(rewrite){
+ const original=Serialization.Transaction.fromCbor(reg.unsignedCbor).body().outputs()[0];
+ const unsignedCbor=reg.unsignedCbor.replace(original.toCbor(),rewrite(original.toCbor()));
+ assert.notEqual(unsignedCbor,reg.unsignedCbor);
+ const tx=Serialization.Transaction.fromCbor(unsignedCbor);
+ const amount=String(tx.body().outputs()[0].amount().coin());
+ return {...reg,txHash:tx.getId(),unsignedCbor,principalLovelace:amount,depositLovelace:amount};
+}
+const oversized=mutateRegister(raw=>raw.replace(cbor.encode(Number(reg.depositLovelace)).toString('hex'),cbor.encode(30000000).toString('hex')));
+assert.throws(()=>guard(oversized),/registry-preview/);
+const malformed=mutateRegister(raw=>raw.replace('d8799f581c','d87a9f581c'));
+assert.throws(()=>guard(malformed),/registry-preview/);
 assert.equal((await readRegistry(canonicalPreprod,reg.registryId)).entry.metadata.name,'Studio');
 const large=await registryMenu('Studio',Array.from({length:24},(_,i)=>({name:'Pass '+i,
   offerId:i.toString(16).padStart(32,'0'),minimumLovelace:'2000000'})));
@@ -106,6 +128,7 @@ const intent={action:'join',...current,offerId,minimumLovelace:'12000000',princi
 await assert.rejects(quoteRegistry(customer,{...intent,...initial}),/stale-registry/);
 await assert.rejects(quoteRegistry(customer,{...intent,principalLovelace:'11999999'}),/invalid-amount/);
 const join=await quoteRegistry(customer,intent),tx=await commit(join,member);
+assert.throws(()=>guard(join,{...intent,state:{...intent.state,admin:member.hash}}),/registry-preview/);
 assert.equal(tx.body().inputs().size(),1);
 assert.equal(tx.body().inputs().values()[0].transactionId(),'dd'.repeat(32));
 const out=row(join.hybridAddress,join.principalLovelace,join.txHash);
