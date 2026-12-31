@@ -218,7 +218,7 @@ must control two distinct keys. Neither signature is a transaction.
 import {membershipEvidence} from './v2.evidence.mjs';
 
 const result = await membershipEvidence(wallet, {
-  address: await wallet.getChangeAddress(), // hex 00 + payment hash + stake hash
+  address: (await wallet.getChangeAddress()).toLowerCase(), // hex 00 + payment hash + stake hash
   poolId: merchant.poolId, merchantId: merchant.merchantId,
   outpoints: [directRef, assignedRef] // each {txHash, outputIndex}
 }, apiOrigin);

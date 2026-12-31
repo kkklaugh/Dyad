@@ -111,7 +111,7 @@ async function approved(api,q,registry,expectedAddress,save) {
                       : await assembleSubscription(q,witness,base);
   await check();
   await save({txHash:q.txHash,expiresAtSlot:q.expiresAtSlot,
-    position:q.position,registryId:q.registryId,merchantId:q.merchantId});
+    position:q.position,registryId:q.registryId ?? q.registry?.registryId,merchantId:q.merchantId});
   return api.submitTx(tx.signedCbor);
 }
 // 使用者核准後才呼叫 approved。背景查詢 await subscriptionReceipt(q,base)
@@ -131,7 +131,7 @@ async function approved(api,q,registry,expectedAddress,save) {
 import {membershipEvidence} from './v2.evidence.mjs';
 async function evidence(api,poolId,merchantId,outpoints) {
   const r = await membershipEvidence(api,{
-    address:await api.getChangeAddress(),poolId,merchantId,outpoints},base);
+    address:(await api.getChangeAddress()).toLowerCase(),poolId,merchantId,outpoints},base);
   if (r.status!=='verified' || !r.ownershipVerified) throw Error('Unknown');
   return r.totals;
 }
