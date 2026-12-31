@@ -136,7 +136,7 @@ validator lifecycle {
       list.has(tx.extra_signatories, s.terms.admin),
       tx.withdrawals == [],
       tx.certificates == [],
-      tx.mint == zero,
+      clean(tx),
       next == Output {
         ..i.output,
         datum: InlineDatum(State { ..s, closed: True }),
@@ -150,12 +150,35 @@ validator lifecycle {
 }
 
 // Pin the unparameterized lifecycle script from this package's release blueprint.
-const policy_id = #"db595365759803ad71c3da7d9ec32e8daec93df2598fcbb8f204dcbb"
+const policy_id = #"301f01562e687c235761f29bf369972c98292108770b9ce3be81b594"
 
 pub type Enrollment {
   terms: Terms,
   member: ByteArray,
+  base_stake: Option<ByteArray>,
   seed: OutputReference,
+}
+
+fn valid_member(e: Enrollment) -> Bool {
+  and {
+    bytearray.length(e.member) == 28,
+    e.member != e.terms.admin,
+    e.member != e.terms.merchant,
+    e.member != treasury,
+    when e.base_stake is {
+      None -> True
+      Some(k) -> bytearray.length(k) == 28
+    },
+  }
+}
+
+fn member_coin(e: Enrollment, n: Int) -> Output {
+  let o = coin(e.member, n)
+  when e.base_stake is {
+    None -> o
+    Some(k) ->
+      Output { ..o, address: address.with_delegation_key(o.address, k) }
+  }
 }
 
 fn closed(o: Output, e: Enrollment) -> Bool {
@@ -186,7 +209,7 @@ fn clean(tx: Transaction) -> Bool {
 
 fn payouts(e: Enrollment, w: Int, terminal: Bool) -> List<Output> {
   if terminal {
-    [coin(e.member, w)]
+    [member_coin(e, w)]
   } else {
     let cut = w * e.terms.bps / 10000
     let due = coin(e.terms.merchant, w - cut)
@@ -224,13 +247,10 @@ validator routing(e: Enrollment) {
       tx.withdrawals == [],
       !closed(state, e),
       listed(shop, e.terms),
-      bytearray.length(e.member) == 28,
-      e.member != e.terms.admin,
-      e.member != e.terms.merchant,
-      e.member != treasury,
+      valid_member(e),
       list.has(tx.extra_signatories, e.member),
       seed.output_reference == e.seed,
-      seed.output == coin(e.member, funds),
+      seed.output == member_coin(e, funds),
       deposit == 2000000,
       delegate == DelegateBoth {
         stake_pool: e.terms.pool,
@@ -242,7 +262,7 @@ validator routing(e: Enrollment) {
         address: with_delegation_script(from_verification_key(e.member), hash),
       },
       left > 0,
-      change == coin(e.member, left),
+      change == member_coin(e, left),
     }
   }
 
@@ -253,18 +273,28 @@ validator routing(e: Enrollment) {
     expect [sponsor] = tx.inputs
     expect address.VerificationKey(payer) = sponsor.output.address.payment_credential
     let funds = lovelace_of(sponsor.output.value)
+    let change = when sponsor.output.address.stake_credential is {
+      None -> coin(payer, funds)
+      Some(address.Inline(address.VerificationKey(k))) ->
+        Output {
+          ..coin(payer, funds),
+          address: address.with_delegation_key(from_verification_key(payer), k),
+        }
+      _ -> coin(payer, funds)
+    }
     let terminal = closed(state.output, e)
     and {
       clean(tx),
       tx.certificates == [],
+      valid_member(e),
       key == account,
       terminal || list.has(tx.extra_signatories, e.terms.admin),
       w > 0,
-      sponsor.output == coin(payer, funds),
+      sponsor.output == change,
       funds > tx.fee,
       tx.outputs == list.concat(
         payouts(e, w, terminal),
-        [coin(payer, funds - tx.fee)],
+        [Output { ..change, value: from_lovelace(funds - tx.fee) }],
       ),
     }
   }
@@ -296,7 +326,7 @@ const seed_ref =
     output_index: 0,
   }
 
-const e1 = Enrollment { terms, member, seed: seed_ref }
+const e1 = Enrollment { terms, member, base_stake: None, seed: seed_ref }
 
 fn at(o: Output, index: Int) -> Input {
   Input {
@@ -386,6 +416,12 @@ test close_once_without_member() {
   let open = Some(State { terms, closed: False })
   and {
     lifecycle.spend(open, Void, start.output_reference, tx),
+    !lifecycle.spend(
+      open,
+      Void,
+      start.output_reference,
+      Transaction { ..tx, treasury_donation: Some(1) },
+    ),
     !lifecycle.spend(
       open,
       Void,
@@ -519,6 +555,12 @@ test unlist_keeps_split_terminal_returns_everything() {
   let final = drain(True)
   and {
     routing.withdraw(e1, Void, Script(stake), ordinary),
+    !routing.withdraw(
+      Enrollment { ..e1, member: treasury },
+      Void,
+      Script(stake),
+      ordinary,
+    ),
     !routing.withdraw(
       e1,
       Void,

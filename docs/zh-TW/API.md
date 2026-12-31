@@ -153,6 +153,6 @@ POST `/evidence/challenge` 傳上述四欄加 network，依首次出現順序去
 
 ## 真實驗收界線
 
-[永久終止與收益轉向](reward-settlement.md#local-a)只有本機測試，沒有新增 API。Registry 停用不能當作永久終止。
+[永久終止與收益轉向](reward-settlement.md#local-a)已通過本機 Aiken 與[已簽署 CBOR 模擬帳本檢查](reward-settlement.md#離線交易驗證)，收益由模擬器注入，未驗證實際錢包或上鏈，沒有新增 API。Registry 停用不能當作永久終止。
 
 Preprod 已驗註冊、委託及準備會員資金，Registry 註冊、更新、會員訂閱、停用及退出。12.345678 tADA 退出實退 12.180133，保留 revision 1 歷史引用。六筆共費 1.514105 tADA。候選 SDK 搭配獨立測試簽章器上鏈，部署後 HTTP 唯讀核對。瀏覽器錢包操作為模擬，未跨 epoch，沒有驗證主網、真實收益分配、永久終止或 Ouro Pass 整合。

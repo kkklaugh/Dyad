@@ -137,7 +137,7 @@ experiment is independent of the two earlier scripts. From
 ```sh
 aiken check -m 'terminal.{..}'
 aiken build
-node -e "const v=require('./plutus.json').validators; for(const h of ['mint','spend'])require('node:assert').equal(v.find(x=>x.title==='terminal.lifecycle.'+h).hash,'db595365759803ad71c3da7d9ec32e8daec93df2598fcbb8f204dcbb')"
+node -e "const v=require('./plutus.json').validators; for(const h of ['mint','spend'])require('node:assert').equal(v.find(x=>x.title==='terminal.lifecycle.'+h).hash,'301f01562e687c235761f29bf369972c98292108770b9ce3be81b594')"
 ```
 
 1. **One new unit, one selected offer.** Co-mint exactly the existing
@@ -150,25 +150,25 @@ node -e "const v=require('./plutus.json').validators; for(const h of ['mint','sp
    300 bps (cap 500) and a dummy treasury. No later issue, burn, migration
    or second covered offer for that Registry. Existing units cannot opt in.
 2. **Join.** Pin the network and the exact release code. Apply routing to
-   the full terms, member key and one-time funding outpoint. The resulting
+   the full terms, member payment key, optional base stake key hash and one-time funding outpoint. The resulting
    script hash identifies the enrollment. Require both live reference
    inputs, matching active listing and open lifecycle. Only combined fresh
    registration with pinned pool and Always Abstain passes. Require member
-   signature, one enterprise seed, 2 ADA fixture deposit, member change and
+   signature, one enterprise or key/key base seed, 2 ADA fixture deposit, member change and
    a member-key principal output at or above minimum with that script stake
    hash. No standalone delegation or deregistration. A witnessless prior
    registration blocks opening. Never adopt it. The member can spend
    principal without either validator or a merchant signature.
 3. **Close.** Only the original admin signs the state transition. Consume
    the token and recreate exactly the same output with closed=true. No
-   withdrawal, certificate or mint in that transaction. Closed cannot be
+   withdrawal, certificate, mint, vote, proposal or treasury donation in that transaction. Closed cannot be
    spent, so its minimum ADA stays locked permanently. No per-member
    signature. Registry relisting cannot restore the open token.
 4. **Drain.** Require the sole live lifecycle reference and exact terms.
    Ignore catalog visibility. Before closure require admin approval. With
    150000001 Lovelace gross, pay merchant 145500001 and treasury 4500000.
    After closure pay 150000001 to the bound member only, even for delayed
-   credits. A separate key-controlled enterprise input funds fees with
+   credits. A separate key-controlled enterprise or key/key base input funds fees with
    exact change. The sponsor may be anyone. No principal input, mint,
    second withdrawal, certificate or extra payout. The ledger binds the
    executing script to the withdrawal credential. Reusing the terminal
@@ -181,9 +181,31 @@ template hash before parameter application is not an enrollment ID.
 Wrong or missing evidence must halt signing and display unknown. Stale
 CIP-31 references fail ledger resolution after a close consumes open state,
 even within a block. The script cannot check liveness of a fabricated
-off-chain context. Tests invoke handlers with synthetic contexts, without
-joint Registry execution, ledger ordering, real deposits, budget, min-ADA
-or finality checks. No proof of source stake, ongoing principal, exclusive
-funding or earning epoch. No abandonment path, dust rescue, refund,
-governance agreement or live treasury. Legacy key positions are unchanged.
-Next validate co-mint and competing transactions in an offline ledger.
+off-chain context. The member payment key is rechecked for length
+and role separation at withdrawal. Seed, change and terminal payout bind
+the same full address. Sponsor change preserves its input address. A base
+address alone proves no stake key possession. Wallets must select ordinary
+funds and exclude existing positions, including legacy key/key hybrids.
+
+### Offline transaction check
+
+With the root Registry blueprint built and locked dependencies installed
+via `npm ci` in `off-chain`, run `node ledger.mjs` here on Node 24 after the
+Aiken build above. [Fixture](../experiments/reward-rights/ledger.mjs)
+uses synthetic UTxOs, a seeded pool, throwaway Ed25519 keys, Mesh and
+Scalus 1.5.0 with local Preprod parameters. Signed CBOR passes emulator
+fee, min-output and script checks for co-mint, combined enrollment,
+ordinary drain, closure and terminal drain. Each state holds 5 ADA in
+this fixture. Output floors use 4310 Lovelace per byte including 160 bytes
+of overhead. Fees printed per run are illustrative. The 12345678 Lovelace
+principal remains at the member payment key with script delegation.
+Both token units and payout destinations are checked after application.
+
+Closing first invalidates pending joins and ordinary drains (BadInputsUTxO).
+Draining first still allows closure. A different sponsor can pay for the
+next credit without admin or member signatures. Missing enrollment witnesses,
+expired validity and replay are rejected. Credits are injected, not earned.
+This is emulator evidence only. No node finality, CIP-30 wallet interaction,
+source stake, continuous holding, exclusive funding or earning epoch proof.
+No abandonment path, dust rescue, deposit refund, governance agreement
+or live treasury. Legacy key positions are unchanged.
