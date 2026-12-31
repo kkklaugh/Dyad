@@ -32,7 +32,7 @@ const dummy='ab'.repeat(32),offerId='ef'.repeat(16),seed='bb'.repeat(32);
 const token={policy_id:registryPolicy,asset_name:dummy,quantity:'1'};
 const prior={...row(registryAddress,2500000),reference_script:null,asset_list:[token],inline_datum:{bytes:serializeData(registryDatum({
  admin:admin.hash,payment:admin.hash,stake:stake.hash,pool:'23'.repeat(28),metadataHash:dummy,active:false,revision:2,rulesVersion:1,offers:[]}))}};
-live=[row(ordinary,50000000,seed),row(ordinary,6000000,'cc'.repeat(32)),row(memberAddr,30000000,'dd'.repeat(32))];
+live=[row(ordinary,4700000,seed),row(ordinary,8722649,'cc'.repeat(32),1),row(ordinary,1384039,seed,2),row(memberAddr,13750000,'dd'.repeat(32),1)];
 transactions=new Map();
 protocol.cost_models=Object.fromEntries([1,2,3].map(n=>['PlutusV'+n,mesh['DEFAULT_V'+n+'_COST_MODEL_LIST']]));
 let scans=0,paramsReads=0;
@@ -62,7 +62,7 @@ const provider=async(url,init)=>{
   if(path==='account_info')return Response.json(input._stake_addresses.map(stake_address=>({stake_address,status:'registered',delegated_pool:pool})));
   throw Error(path);
 };
-const wallet={networkId:0,changeAddress:cstAddress(ordinary),utxos:live.slice(0,2).map(encode)};
+const wallet={networkId:0,changeAddress:cstAddress(ordinary),utxos:live.slice(0,3).map(encode)};
 import {quoteRegistry,registryRef,registryMenu,assembleRegistry,readRegistry} from '../public/merchant.registry.mjs';
 process.env={VERCEL_ENV:'production',VERCEL_GIT_COMMIT_REF:'main',DYAD_AUTOPAY_RELEASE_MODE:'monthly',
  DYAD_AUTOPAY_ENABLED:'1',DYAD_AUTOPAY_CATALOG_NAMESPACE:'1'.repeat(32)};
@@ -73,7 +73,7 @@ globalThis.fetch=async(url,init)=>{
  return gateway.fetch(new Request(u,{...init,headers:{...init.headers,origin:'https://merchant.example'}}));
 };
 const witness=(q,...keys)=>cbor.encode(new Map([[0,keys.map(k=>k.witness(q.txHash))]])).toString('hex');
-const menu=await registryMenu('Studio',[{offerId,name:'Club',minimumLovelace:'10000000'}]);
+const menu=await registryMenu('Lab',[{offerId,name:'Club',minimumLovelace:'10000000'}]);
 const options=await fetch(canonicalPreprod+'/api/protocol/v1/registry/quote',{method:'OPTIONS'});
 assert.equal(options.status,204);
 assert.match(options.headers.get('access-control-allow-methods'),/POST/);
@@ -87,6 +87,15 @@ async function commit(q,...keys){
  return tx;
 }
 function apply(q,tx){
+ // Carry forward only unspent ordinary change and the independent collateral.
+ const body=tx.body(),change=body.outputs()[1];
+ assert.equal(change.address().toBech32(),ordinary);
+ assert(change.amount().coin()>=BigInt(160+change.toCbor().length/2)*4310n);
+ assert.equal(body.collateral().values()[0].transactionId(),'cc'.repeat(32));
+ live=live.filter(u=>!body.inputs().values().some(i=>i.transactionId()===u.tx_hash&&Number(i.index())===u.tx_index));
+ live.push(row(ordinary,change.amount().coin(),q.txHash,1));
+ wallet.utxos=live.filter(u=>u.address===ordinary).map(encode);
+ console.log('change',String(change.amount().coin()),'risk',q.collateralAtRiskLovelace);
  prior.tx_hash=q.txHash;
  prior.asset_list[0].asset_name=seed;
  prior.inline_datum.bytes=tx.body().outputs()[0].toCore().datum.cbor;
@@ -112,13 +121,14 @@ const oversized=mutateRegister(raw=>raw.replace(cbor.encode(Number(reg.depositLo
 assert.throws(()=>guard(oversized),/registry-preview/);
 const malformed=mutateRegister(raw=>raw.replace('d8799f581c','d87a9f581c'));
 assert.throws(()=>guard(malformed),/registry-preview/);
-assert.equal((await readRegistry(canonicalPreprod,reg.registryId)).entry.metadata.name,'Studio');
-const large=await registryMenu('Studio',Array.from({length:24},(_,i)=>({name:'Pass '+i,
+assert.equal((await readRegistry(canonicalPreprod,reg.registryId)).entry.metadata.name,'Lab');
+const extra=row(ordinary,50000000,'99'.repeat(32));live.push(extra);
+const large=await registryMenu('Lab',Array.from({length:24},(_,i)=>({name:'Pass '+i,
   offerId:i.toString(16).padStart(32,'0'),minimumLovelace:'2000000'})));
-assert.equal((await quoteRegistry(wallet,{action:'update',...initial,...large})).state.offers.length,24);
+assert.equal((await quoteRegistry({...wallet,utxos:[...wallet.utxos,encode(extra)]},{action:'update',...initial,...large})).state.offers.length,24);
 await assert.rejects(quoteRegistry(wallet,{action:'update',...initial,...large,manifestHash:dummy}),/metadata/);
-const edited=await registryMenu('Studio',[{offerId,name:'Club',minimumLovelace:'12000000'},
- {offerId:'fa'.repeat(16),name:'Other',minimumLovelace:'9000000'}]);
+live.pop();
+const edited=await registryMenu('Lab',[{offerId,name:'Club',minimumLovelace:'12000000'}]);
 const edit=await quoteRegistry(wallet,{action:'update',...initial,...edited});
 const current=apply(edit,await commit(edit,admin));
 // Same payment key but another merchant stake. This cannot fund the join.
@@ -138,7 +148,11 @@ transactions.set(join.txHash,{tx_hash:join.txHash,epoch_no:10,block_height:499,t
  inputs:[{payment_addr:payment_addr(memberAddr)}],outputs:[{...out,payment_addr:payment_addr(out.address)}],
  reference_inputs:[{...structuredClone(prior),payment_addr:payment_addr(registryAddress)}],
  metadata:{674:{msg:tx.toCore().auxiliaryData.blob.get(674n).get('msg')}}});
+// Collateral cannot pay the fee, even if it would cover the shortfall.
+await assert.rejects(quoteRegistry({...wallet,utxos:live.filter(u=>u.address===ordinary&&u.tx_hash==='cc'.repeat(32)).map(encode)},
+ {action:'deactivate',...current}),/no-funds/);
 const off=await quoteRegistry(wallet,{action:'deactivate',...current});
+assert.equal(off.poolId,null);
 const inactive=apply(off,await commit(off,admin));
 await assert.rejects(assembleRegistry(join,witness(join,member)),/stale-registry/);
 await assert.rejects(quoteRegistry(customer,{...intent,...inactive}),/offer-unavailable/);
@@ -151,6 +165,7 @@ const evidence=evergreenChain(provider);
 const historical=await evidence.publicPosition(join.txHash,0);
 assert.equal(historical.registry.registryId,current.registryId);
 assert.equal(historical.registry.revision,1);
+assert.equal(historical.registry.txHash,edit.txHash);
 const proof=await evidence.membershipEvidence({payment:member.hash,stake:'aa'.repeat(28)},[join.position]);
 assert.equal(proof.positions[0].registry.registryId,current.registryId);
 assert.equal(proof.positions[0].status,'pending');

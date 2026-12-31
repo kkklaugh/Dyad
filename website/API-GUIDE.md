@@ -335,7 +335,10 @@ Use the existing **Stake** section on `/v2/merchant`. Connect an external
 CIP-30 wallet on Preprod. Expand **Register on-chain**, enter the public name
 and 1–24 plans, save the JSON and preview. Use a delegated key/key account,
 a plain funding output at index 0 and separate plain collateral of at least
-5 tADA. Review locked ADA, minimum, fees, pool, commitment and collateral
+5 tADA. Include confirmed ordinary change from the same address in the
+wallet inputs. The builder can rebalance fragmented funds using evaluated
+script fees. Collateral stays separate and change must meet the ledger minimum.
+Review locked ADA, minimum, fees, pool, commitment and collateral
 risk. Slide to request payment **and stake** witnesses. Wallets that cannot
 produce both cannot register. On the same account expand a matching record
 to edit or disable it. Disable retains the deposit. Editing reactivates it.

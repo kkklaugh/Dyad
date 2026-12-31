@@ -104,8 +104,22 @@ export async function buildRegistry({intent:i,wallet,network,expiresAtSlot},chai
   const minimum=minCoin(plan.actions.at(-1),params);
   const deposit=previous>minimum?previous:minimum;
   plan=await planFor(deposit);
-  built=await builder.build([ttl,...plan.actions,collateral({utxo:reserve}),collateralReturn({address:payer.address})],
-    {payer:{changeAddress:payer.address,utxos:funds.filter(u=>u!==seed&&u!==reserve)},topUpCollateral:false});
+  const actions=[ttl,...plan.actions,collateral({utxo:reserve}),collateralReturn({address:payer.address})];
+  const options={payer:{changeAddress:payer.address,utxos:funds.filter(u=>u!==seed&&u!==reserve)},topUpCollateral:false};
+  try{built=await builder.build(actions,options)}
+  catch(error){
+    // Mesh initially reserves the full Plutus budget. Let it evaluate with
+    // the fee floor, then rebalance against its enforced minimum fee.
+    if(error.code!=='INSUFFICIENT_FUNDS')throw error;
+    let fee=BigInt(params.minFeeB);
+    for(let round=0;round<4;round++){
+      try{built=await builder.build(actions,{...options,fee});break}
+      catch(e){
+        if(e.code!=='FEE_TOO_LOW'||round===3)throw e;
+        fee=e.details.minFee;
+      }
+    }
+  }
   const body=Serialization.Transaction.fromCbor(built.tx).body();
   amount=String(deposit);
   extra={registryId:plan.unit,state:plan.state,depositLovelace:amount,minLovelace:String(minimum),poolId:pool,
