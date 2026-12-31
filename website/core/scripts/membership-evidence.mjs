@@ -1,3 +1,4 @@
+export const registryUnit=id=>typeof id==='string'&&/^9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993[a-f0-9]{64}$/.test(id);
 // Input is a single trusted adapter observation, never client-supplied balances.
 export function aggregateEvidence({poolId,merchantId},epoch,positions){
   const unknown={status:'unknown',totals:null};
@@ -5,7 +6,7 @@ export function aggregateEvidence({poolId,merchantId},epoch,positions){
   let direct=0n,assigned=0n,merchant=0n;
   const seen=new Set();
   for(const p of positions){
-    if(!p||p.kind==='assigned'&&(typeof p.merchantId!=='string'||!/^[0-9a-f]{32}$/.test(p.merchantId)))return unknown;
+    if(!p||p.kind==='assigned'&&(typeof p.merchantId!=='string'||!/^[0-9a-f]{32}$/.test(p.merchantId)&&!registryUnit(p.merchantId)))return unknown;
     const key=p.txHash+'#'+p.outputIndex;
     if(seen.has(key))continue;
     seen.add(key);

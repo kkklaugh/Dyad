@@ -93,7 +93,7 @@ with Martin. Google identity and multi-wallet linking are future options.
 - **contracts/** · `on-chain/validators/merchant_registry.ak` includes mint and spend tests. Export CIP-57 through `blueprint/plutus.json`.
 - **sdk/adapters/** · `off-chain/scripts/merchant-registry.mjs` consumes that blueprint and emits Mesh actions. Node hashing and provider lookup are replaceable. Keep wallet signing, finality and actual delegation checks outside the datum codec.
 - **tests/** · `off-chain/scripts/merchant-registry.test.mjs` exercises plan outputs using a simulated provider. No Vercel dependency, live mint or automatic catalog migration.
-- **Directory** · [Self-host instructions and evidence](../spec/merchant-registry.md#rebuild-the-directory-candidate).
+- **Directory** · [Self-host instructions and evidence](../spec/merchant-registry.md#rebuild-the-directory).
   Keep `registryDirectory` and the shared state decoder with the SDK.
   Replace `koiosRegistrySnapshot` with a complete magic-1 ledger snapshot.
   The optional metadata resolver supplies exact bytes. The reader checks SHA-256.
@@ -105,3 +105,21 @@ with Martin. Google identity and multi-wallet linking are future options.
 - **Verification** · `checks/registry-directory.mjs` exercises SDK and gateway
   with provider fixtures. The previously minted inactive Preprod state was
   read via the local bundle. No live active listing or registry UI write was tested.
+
+### Registry transaction candidate
+
+- `core/scripts/registry-tx.mjs` composes the Mesh plans, fresh Preprod
+  reads, verified ordinary inputs, STP exit and witness assembly. A standalone
+  Fetch handler is exported as `registryFetch`. The default adapter depends
+  on Koios. Replace both snapshot and transaction/account/parameter reads
+  together when switching providers.
+- `core/scripts/registry-position.mjs` defines the CIP-31 reference and
+  label 674 parser. `core/scripts/registry-guard.mjs` checks the browser
+  preview against wallet CBOR. `extras/merchant.registry.mjs` exposes quote,
+  assemble and receipt operations. Keep session state, submission and the
+  receipt journal in the integrating client.
+- `checks/registry-transactions.mjs` exercises the public gateway with
+  simulated chain data, real script evaluation and disposable Ed25519
+  fixtures. [Rebuild instructions](../spec/merchant-registry.md#transaction-adapter-candidate).
+  Hosted dual-proof challenges still use the existing replay store. Registry
+  transactions and independent output verification do not require that store.

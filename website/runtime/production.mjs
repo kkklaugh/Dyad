@@ -1,4 +1,4 @@
-import {merchantAction,evidenceAction,subscriptionAction,merchantReject} from '../core/scripts/protocol-api.mjs';
+import {registryAction,merchantAction,evidenceAction,subscriptionAction,merchantReject} from '../core/scripts/protocol-api.mjs';
 import {partnerServerOnly} from '../core/scripts/partner-api.mjs';
 import {realGate} from "../server/member-gate.mjs";
 import google from '../server/google-api.cjs';
@@ -19,7 +19,7 @@ export default {async fetch(req){
   url.pathname=path;
  }else if(rawPaths.length>1||(rawPaths.length===1&&rawPaths[0]!==url.pathname)){return new Response(null,{status:400});}
  url.searchParams.delete('__dyad_path');
- const protocolPost=merchantAction.test(url.pathname)||evidenceAction.test(url.pathname)||subscriptionAction.test(url.pathname);
+ const protocolPost=registryAction.test(url.pathname)||merchantAction.test(url.pathname)||evidenceAction.test(url.pathname)||subscriptionAction.test(url.pathname);
  if(protocolPost&&req.headers.has('authorization'))return merchantReject('authorization',403);
  const product=[productPath,productReleasePath].includes(url.pathname);
  if(product&&(!productReleaseRoute(url,req.method,process.env)||url.origin!==productParent||[...req.headers.keys()].some(k=>['origin','cookie','referer','authorization'].includes(k)||k.startsWith('sec-fetch-'))))return Response.json({code:'native-pay-product-denied'},{status:403,headers:{'cache-control':'no-store'}});

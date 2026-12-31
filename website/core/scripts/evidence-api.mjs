@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {hash32,merchantId,walletIdentity} from './evergreen-policy.mjs';
 import {listedStake,merchantReject as reject} from './protocol-api.mjs';
-import {aggregateEvidence} from './membership-evidence.mjs';
+import {aggregateEvidence,registryUnit} from './membership-evidence.mjs';
 
 const purpose='membership-evidence-v1';
 const message=claim=>Buffer.from(JSON.stringify([purpose,claim]));
@@ -11,7 +11,7 @@ export async function evidenceApi(action,input,{origin,caller,clock,seal,open,co
   if(action==='challenge'){
     const {address,poolId,merchantId:id,outpoints}=input;
     if(input.network!=='preprod'||!walletIdentity(address)||address.slice(2,58)===address.slice(58)||typeof poolId!=='string'||!/^pool1[0-9a-z]{51}$/.test(poolId)||
-       typeof id!=='string'||!merchantId.test(id)||Object.keys(input).length!==5||
+       typeof id!=='string'||(!merchantId.test(id)&&!registryUnit(id))||Object.keys(input).length!==5||
        !Array.isArray(outpoints)||!outpoints.length||outpoints.length>12)return reject('invalid-evidence');
     const refs=new Map();
     for(const ref of outpoints){
@@ -32,13 +32,14 @@ export async function evidenceApi(action,input,{origin,caller,clock,seal,open,co
   // Commit the single-use nonce before provider work. Only metadata can retry.
   const listed=await consume(claim,shops=>{
     const snapshot=shops.filter(listedStake);
-    if(!snapshot.some(s=>s.id===claim.merchantId))return {error:'not-listed'};
+    if(!registryUnit(claim.merchantId)&&!snapshot.some(s=>s.id===claim.merchantId))return {error:'not-listed'};
     return {reply:snapshot};
   },reject,'evidenceConsumed');
   if(!Array.isArray(listed))return listed;
   const {epoch,observedTipBlock,positions}=await chain.membershipEvidence(member,claim.outpoints);
   if(clock()>=claim.expires)return reject('expired',409);
   const rows=positions.map(({owner,...row})=>{
+    if(row.registry)return {...row,merchantId:row.registry.registryId};
     if(!owner)return row;
     const matches=listed.filter(s=>{
       const id=walletIdentity(s.address);

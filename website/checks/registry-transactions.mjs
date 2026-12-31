@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {registryAddress,registryPolicy,registryDatum,metadataHash} from '../../off-chain/scripts/merchant-registry.mjs';
+import {gateway} from './protocol-gateway.mjs';
+import {canonicalPreprod} from '../core/scripts/autopay-scope.mjs';
+const require=createRequire(new URL('../../off-chain/package.json',import.meta.url));
+const mesh=require('@meshsdk/core'),{cst,serializeData}=mesh,{Cardano,Serialization}=require('@cardano-sdk/core'),cbor=require('cbor');
+const {blake2b}=require('@noble/hashes/blake2b');
+function key(){
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+ const pub=publicKey.export({format:'der',type:'spki'}).subarray(-32);
+ return {hash:Buffer.from(blake2b(pub,{dkLen:28})).toString('hex'),witness:hash=>[pub,sign(null,Buffer.from(hash,'hex'),privateKey)]};
+}
+const admin=key(),stake=key(),member=key();
+const pool=Cardano.PoolId.fromKeyHash('23'.repeat(28));
+const row=(address,value,tx_hash='45'.repeat(32),tx_index=0)=>({tx_hash,tx_index,value:String(value),address,asset_list:[],is_spent:false});
+const encode=u=>cbor.encode([[Buffer.from(u.tx_hash,'hex'),u.tx_index],
+  [Buffer.from(cstAddress(u.address),'hex'),Number(u.value)]]).toString('hex');
+const cstAddress=address=>Cardano.Address.fromBech32(address).toBytes();
+const protocol={epoch_no:10,min_fee_a:44,min_fee_b:155381,coins_per_utxo_size:4310,max_tx_size:16384,max_val_size:5000,
+  max_block_size:90112,max_bh_size:1100,key_deposit:'2000000',pool_deposit:'500000000',min_pool_cost:'170000000',
+  decentralisation:0,price_mem:0.0577,price_step:0.0000721,max_tx_ex_mem:14000000,max_tx_ex_steps:10000000000,
+  max_block_ex_mem:62000000,max_block_ex_steps:20000000000,collateral_percent:150,max_collateral_inputs:3,
+  min_fee_ref_script_cost_per_byte:15};
+let head,live,transactions;
+const now=Math.floor(Date.now()/1000);
+head={epoch_no:10,block_time:now,abs_slot:now-1655683200,block_no:500,hash:'33'.repeat(32)};
+const ordinary=cst.serializeAddress({pubKeyHash:admin.hash,stakeCredentialHash:stake.hash},0);
+const memberAddr=cst.serializeAddress({pubKeyHash:member.hash,stakeCredentialHash:'aa'.repeat(28)},0);
+const dummy='ab'.repeat(32),offerId='ef'.repeat(16),seed='bb'.repeat(32);
+const token={policy_id:registryPolicy,asset_name:dummy,quantity:'1'};
+const prior={...row(registryAddress,2500000),reference_script:null,asset_list:[token],inline_datum:{bytes:serializeData(registryDatum({
+ admin:admin.hash,payment:admin.hash,stake:stake.hash,pool:'23'.repeat(28),metadataHash:dummy,active:false,revision:2,rulesVersion:1,offers:[]}))}};
+live=[row(ordinary,50000000,seed),row(ordinary,6000000,'cc'.repeat(32)),row(memberAddr,30000000,'dd'.repeat(32))];
+transactions=new Map();
+protocol.cost_models=Object.fromEntries([1,2,3].map(n=>['PlutusV'+n,mesh['DEFAULT_V'+n+'_COST_MODEL_LIST']]));
+const provider=async(url,init)=>{
+  assert.match(url,/^https:\/\/preprod\.koios\.rest\/api\/v1\//);
+  const path=new URL(url).pathname.split('/').at(-1);
+  const input=init?.body?JSON.parse(init.body):null;
+  if(path==='genesis')return Response.json([{networkmagic:1,networkid:'Testnet'}]);
+  if(path==='address_utxos')return Response.json([prior]);
+  if(path==='tip')return Response.json([head]);
+  if(path==='epoch_params')return Response.json([{...protocol,epoch_no:head.epoch_no}]);
+  if(path==='address_info'){
+   return Response.json(input._addresses.map(address=>{
+     const utxo_set=live.filter(u=>u.address===address);
+     return {address,utxo_set,script_address:false,balance:String(utxo_set.reduce((sum,u)=>sum+Number(u.value),0))};
+   }));
+  }
+  if(path==='utxo_info')return Response.json(input._utxo_refs.map(ref=>{
+    const [tx_hash,i]=ref.split('#'),tx_index=Number(i);
+    return {tx_hash,tx_index,is_spent:!live.some(u=>u.tx_hash===tx_hash&&u.tx_index===tx_index)};
+  }));
+  if(path==='address_utxos')return Response.json(live.filter(u=>input._addresses.includes(u.address)));
+  if(path==='tx_info')return Response.json(input._tx_hashes.map(h=>transactions.get(h)).filter(Boolean));
+  if(path==='account_info')return Response.json(input._stake_addresses.map(stake_address=>({stake_address,status:'registered',delegated_pool:pool})));
+  throw Error(path);
+};
+const wallet={networkId:0,changeAddress:cstAddress(ordinary),utxos:live.slice(0,2).map(encode)};
+import {quoteRegistry,registryRef,registryMenu,assembleRegistry,readRegistry} from '../public/merchant.registry.mjs';
+process.env={VERCEL_ENV:'production',VERCEL_GIT_COMMIT_REF:'main',DYAD_AUTOPAY_RELEASE_MODE:'monthly',
+ DYAD_AUTOPAY_ENABLED:'1',DYAD_AUTOPAY_CATALOG_NAMESPACE:'1'.repeat(32)};
+globalThis.fetch=async(url,init)=>{
+ if(String(url).startsWith('https://preprod.koios.rest/'))return provider(String(url),init);
+ const u=new URL(url);
+ u.searchParams.append('__dyad_path',u.pathname);
+ return gateway.fetch(new Request(u,{...init,headers:{...init.headers,origin:'https://merchant.example'}}));
+};
+const witness=(q,...keys)=>cbor.encode(new Map([[0,keys.map(k=>k.witness(q.txHash))]])).toString('hex');
+const menu=await registryMenu('Studio',[{offerId,name:'Club',minimumLovelace:'10000000'}]);
+const options=await fetch(canonicalPreprod+'/api/protocol/v1/registry/quote',{method:'OPTIONS'});
+assert.equal(options.status,204);
+assert.match(options.headers.get('access-control-allow-methods'),/POST/);
+const reg=await quoteRegistry(wallet,{action:'register',...menu});
+await assert.rejects(assembleRegistry(reg,witness(reg,admin)),/witness-incomplete/);
+async function commit(q,...keys){
+ const {signedCbor}=await assembleRegistry(q,witness(q,...keys));
+ const tx=Serialization.Transaction.fromCbor(signedCbor);
+ assert.equal(tx.witnessSet().vkeys().size(),keys.length);
+ console.log(q.action,q.feeLovelace,q.depositLovelace??q.principalLovelace);
+ return tx;
+}
+function apply(q,tx){
+ prior.tx_hash=q.txHash;
+ prior.asset_list[0].asset_name=seed;
+ prior.inline_datum.bytes=tx.body().outputs()[0].toCore().datum.cbor;
+ prior.value=q.depositLovelace;
+ return registryRef({registryId:q.registryId,txHash:q.txHash,outputIndex:0,state:q.state});
+}
+const initial=apply(reg,await commit(reg,admin,stake));
+assert.equal((await readRegistry(canonicalPreprod,reg.registryId)).entry.metadata.name,'Studio');
+const large=await registryMenu('Studio',Array.from({length:24},(_,i)=>({name:'Pass '+i,
+  offerId:i.toString(16).padStart(32,'0'),minimumLovelace:'2000000'})));
+assert.equal((await quoteRegistry(wallet,{action:'update',...initial,...large})).state.offers.length,24);
+await assert.rejects(quoteRegistry(wallet,{action:'update',...initial,...large,manifestHash:dummy}),/metadata/);
+const edited=await registryMenu('Studio',[{offerId,name:'Club',minimumLovelace:'12000000'},
+ {offerId:'fa'.repeat(16),name:'Other',minimumLovelace:'9000000'}]);
+const edit=await quoteRegistry(wallet,{action:'update',...initial,...edited});
+const current=apply(edit,await commit(edit,admin));
+// Same payment key but another merchant stake. This cannot fund the join.
+live.push(row(cst.serializeAddress({pubKeyHash:member.hash,stakeCredentialHash:'cd'.repeat(28)},0),90000000,'11'.repeat(32)));
+const customer={networkId:0,changeAddress:cstAddress(memberAddr),utxos:live.map(encode)};
+const intent={action:'join',...current,offerId,minimumLovelace:'12000000',principalLovelace:'12345678'};
+await assert.rejects(quoteRegistry(customer,{...intent,...initial}),/stale-registry/);
+await assert.rejects(quoteRegistry(customer,{...intent,principalLovelace:'11999999'}),/invalid-amount/);
+const join=await quoteRegistry(customer,intent),tx=await commit(join,member);
+assert.equal(tx.body().inputs().size(),1);
+assert.equal(tx.body().inputs().values()[0].transactionId(),'dd'.repeat(32));
+const out=row(join.hybridAddress,join.principalLovelace,join.txHash);
+live.push(out);
+const payment_addr=bech32=>({bech32});
+transactions.set(join.txHash,{tx_hash:join.txHash,epoch_no:10,block_height:499,tx_timestamp:now,block_hash:head.hash,
+ inputs:[{payment_addr:payment_addr(memberAddr)}],outputs:[{...out,payment_addr:payment_addr(out.address)}],
+ reference_inputs:[{...structuredClone(prior),payment_addr:payment_addr(registryAddress)}],
+ metadata:{674:{msg:tx.toCore().auxiliaryData.blob.get(674n).get('msg')}}});
+const off=await quoteRegistry(wallet,{action:'deactivate',...current});
+const inactive=apply(off,await commit(off,admin));
+await assert.rejects(assembleRegistry(join,witness(join,member)),/stale-registry/);
+await assert.rejects(quoteRegistry(customer,{...intent,...inactive}),/offer-unavailable/);
+const exit=await quoteRegistry({...customer,utxos:[]},{action:'exit',registryId:current.registryId,...join.position});
+const returned=await commit(exit,member);
+assert.equal(returned.body().inputs().values()[0].transactionId(),join.txHash);
+assert.equal(returned.body().outputs()[0].amount().coin()+BigInt(exit.feeLovelace),12345678n);
+import {evergreenChain} from '../.work/off-chain/evergreen-chain.mjs';
+const evidence=evergreenChain(provider);
+const historical=await evidence.publicPosition(join.txHash,0);
+assert.equal(historical.registry.registryId,current.registryId);
+assert.equal(historical.registry.revision,1);
+const proof=await evidence.membershipEvidence({payment:member.hash,stake:'aa'.repeat(28)},[join.position]);
+assert.equal(proof.positions[0].registry.registryId,current.registryId);
+assert.equal(proof.positions[0].status,'pending');
+transactions.get(join.txHash).reference_inputs[0].tx_hash=dummy;
+assert.equal(await evidence.publicPosition(join.txHash,0),null);
+console.log('Registry historical reference checks passed');

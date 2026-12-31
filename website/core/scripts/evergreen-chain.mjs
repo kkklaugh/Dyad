@@ -1,3 +1,4 @@
+import {assignedRegistry} from './registry-position.mjs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {cst,deserializeAddress,TxBuilder,certificate,validity} from '@meshsdk/core';
 import {hybridAddress,stakeAddress} from '../src/subscription.ts';
@@ -232,7 +233,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
          tx.epoch_no>head.epoch||tx.valid_contract===false||!plain(out)||typeof out.value!=='string'||
          !decimal.test(out.value)||out.value==='0')return unknown;
       const direct=out.payment_addr?.bech32===baseAddress;
-      const p=direct?{epoch:tx.epoch_no,createdAt:tx.tx_timestamp}:parsePosition(tx,outputIndex,member);
+      const p=direct?{epoch:tx.epoch_no,createdAt:tx.tx_timestamp}:assignedRegistry(tx,outputIndex,member)??parsePosition(tx,outputIndex,member);
       const mark=tx.metadata?.['674']?.msg;
       // Ordinary change can share a transaction with an assigned output.
       if(!p||direct&&mark?.[0]===version&&mark[3]===member.stake)return unknown;
@@ -240,7 +241,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(!direct&&(!tx.inputs.some(r=>r.payment_addr?.bech32===baseAddress)||
           tx.inputs.some(r=>r.payment_addr?.bech32!==baseAddress&&r.payment_addr?.bech32!==enterprise)))return unknown;
       const stake=direct?member.stake:p.owner.stake;
-      const row={...unknown,kind:direct?'direct':'assigned',owner:p.owner,
+      const row={...unknown,kind:direct?'direct':'assigned',owner:p.owner,...(p.registry?{registry:p.registry,offerId:p.tier}:{}),
         principalLovelace:out.value,stakeCredential:stake,creationEpoch:p.epoch,confirmedBlock:tx.block_height,
         snapshotEpoch:null,snapshotPoolId:null};
       if(spent.get(keys[i]))row.status='exited';
@@ -387,7 +388,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       stakeStatus:account.status==='registered'?(currentPool?'delegated':'registered'):'unregistered'};
   }
   return {
-    membershipEvidence,tip,stakeSlot,delegatedPool,registered,verifyMerchant,
+    membershipEvidence,tip,stakeTip,txInfo,stakeSlot,delegatedPool,registered,verifyMerchant,
     // Batch only public merchant reward accounts (caller filters catalog).
     async publicMerchantPools(owners){
       if(!owners.length)return new Map();
@@ -418,7 +419,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       // This proves a ledger position, not control of that member's wallet.
       const payment=paymentAt(tx.inputs?.[0]?.payment_addr?.bech32);
       if(!payment)return null;
-      const p=parsePosition(tx,outputIndex,{payment,stake:null});
+      const p=assignedRegistry(tx,outputIndex,{payment,stake:null})??parsePosition(tx,outputIndex,{payment,stake:null});
       if(!p)return null;
       if(before.height<p.block)throw Error('chain changed');
       const [rows,currentPool]=await Promise.all([
@@ -437,7 +438,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       }
       const after=await tip();
       if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
-      return {txHash:hash,outputIndex,owner:p.owner,tier:p.tier,minimumLovelace:p.minimumLovelace,memberSelected:p.memberSelected,lovelace:p.lovelace,creationEpoch:p.epoch,
+      return {...(p.registry?{registry:p.registry}:{}),txHash:hash,outputIndex,owner:p.owner,tier:p.tier,minimumLovelace:p.minimumLovelace,memberSelected:p.memberSelected,lovelace:p.lovelace,creationEpoch:p.epoch,
         confirmedBlock:p.block,observedTipBlock:before.height,currentEpoch:before.epoch,confirmations,live,
         poolId:currentPool,snapshotEpoch,snapshotPoolId,rewardStatus};
     },

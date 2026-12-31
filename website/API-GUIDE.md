@@ -4,8 +4,9 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 
 | Goal | Who calls | Reference |
 | --- | --- | --- |
-| Verify on-chain merchants | Public readers | [Registry directory](#registry-directory-candidate) |
+| Verify on-chain merchants | Public readers | [Registry directory](#registry-directory) |
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
+| Register or subscribe on-chain (candidate) | External CIP-30 wallet | [Operations](#registry-transactions-candidate-only) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
 | Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
 | Inspect selected active stake | Holder of payment and stake keys | [Two-level evidence](#two-level-evidence) |
@@ -297,7 +298,7 @@ A split spends the old output while replacements may remain pending.
 L1 continuity during this gap requires joint specification and acceptance
 with Martin. Google identity and multi-wallet linking are future options.
 
-## Registry directory (candidate)
+## Registry directory
 
 Use `GET /api/protocol/v1/registry/merchants` or append `/<registryId>`.
 Public GET and OPTIONS support cross-origin reads. No login or wallet required.
@@ -317,7 +318,7 @@ for (const {registryId, state, metadata} of entries) {
 }
 ```
 
-[Rebuild and verify independently](../spec/merchant-registry.md#rebuild-the-directory-candidate).
+[Rebuild and verify independently](../spec/merchant-registry.md#rebuild-the-directory).
 Registry rows carry `onChainRegistry:true` and `registrySource:cardano-registry`.
 The existing /merchants catalog retains 32-hex IDs and `onChainRegistry:false`.
 Do not match by name or reuse a catalog ID. Scope stable offer IDs to their
@@ -326,17 +327,91 @@ datum minimum in Lovelace and display committed labels only when verified.
 
 V2 Stake lets visitors expand active plans. Merchant settings show records
 matching the connected admin and stake keys, including inactive records.
-This comparison is for display only. Catalog edits and subscriptions still
-target the legacy API. Registry writes need a portable balanced transaction
-preview, collateral selection and witness checks (admin plus stake at creation,
-admin for edits). New joins need explicit registry and revision binding.
-Existing v1–v4 receipts and exact exits keep their original semantics.
+This comparison is for display only. Existing v1–v4 receipts and exact exits retain their original semantics.
+
+### Registry transactions (candidate only)
+
+Use the existing **Stake** section on `/v2/merchant`. Connect an external
+CIP-30 wallet on Preprod. Expand **Register on-chain**, enter the public name
+and 1–24 plans, save the JSON and preview. Use a delegated key/key account,
+a plain funding output at index 0 and separate plain collateral of at least
+5 tADA. Review locked ADA, minimum, fees, pool, commitment and collateral
+risk. Slide to request payment **and stake** witnesses. Wallets that cannot
+produce both cannot register. On the same account expand a matching record
+to edit or disable it. Disable retains the deposit. Editing reactivates it.
+Legacy controls remain independent.
+
+On `/v2` expand an active registry plan and set tADA to at least the minimum
+(up to six decimal places). Preview and sign. Retain the registry ID and
+join outpoint. **Registry positions and exit** accepts those two values,
+even when the current directory is unavailable. Local receipts are specific
+to this browser and address. Each exit spends one position and returns its
+principal less the network fee. Registry v1 has no activation fee.
+
+Third-party HTTPS clients can serve the [SDK](extras/merchant.registry.mjs)
+and sibling modules from the same build. The following example assumes an
+enabled CIP-30 `api`, a configured HTTPS `base` and explicit user actions.
+
+```js
+import {readRegistry, registryMenu, registryRef, quoteRegistry,
+        assembleRegistry, subscriptionReceipt} from './merchant.registry.mjs';
+import {newStakeOfferId} from './merchant.protocol.mjs';
+
+async function preview(intent) {
+  const wallet = {networkId: await api.getNetworkId(),
+    changeAddress: (await api.getChangeAddress()).toLowerCase()};
+  if (intent.action !== 'exit') wallet.utxos = await api.getUtxos();
+  return quoteRegistry(wallet, intent, base);
+}
+// Call only after displaying and approving the preview.
+async function approve(q) {
+  const same = async () => (await api.getNetworkId()) === 0 &&
+    (await api.getChangeAddress()).toLowerCase() === q.request.wallet.changeAddress;
+  if (!await same()) throw Error('Account changed');
+  const result = await assembleRegistry(q, await api.signTx(q.unsignedCbor, true));
+  if (!await same()) throw Error('Account changed');
+  // Persist q.txHash, q.expiresAtSlot and q.position before this one attempt.
+  await api.submitTx(result.signedCbor);
+}
+
+const plans = [{offerId:newStakeOfferId(), name:'Studio', minimumLovelace:'10000000'}];
+const menu = await registryMenu('Club', plans); // retain menu.manifest exactly
+const registration = await preview({action:'register', ...menu});
+// After approval and inclusion, refresh until the expected state is visible.
+const {entry} = await readRegistry(base, registration.registryId);
+const ref = registryRef(entry);
+const edit = {action:'update', ...ref, ...await registryMenu('Club', plans)};
+const disable = {action:'deactivate', ...ref};
+// Use a separate member account and the latest entry for this operation.
+const offer = entry.state.offers.find(o => o.enabled);
+const join = await preview({action:'join', ...ref, offerId:offer.offerId,
+  minimumLovelace:offer.minimumLovelace, principalLovelace:'12345678'});
+// After inclusion, using the same member payment key
+const exit = {action:'exit', registryId:entry.registryId, ...join.position};
+```
+
+Call `subscriptionReceipt(q, base)` in the background for each submitted
+preview, including ambiguous wallet responses. Never automatically resubmit.
+`awaiting-index` is inconclusive. `included` means observed in a block. For
+writes also verify the resulting state. Inclusion does not imply an active
+stake snapshot. Refresh the entry after every edit before preparing another.
+
+`POST /api/protocol/v1/registry/quote` accepts JSON `{network:"preprod", wallet,
+intent}` and returns unsigned CBOR, transaction hash, expiry slot, fee and
+operation-specific deposit/collateral or position fields. `POST .../registry/assemble`
+takes the same request plus `txHash`, `expiresAtSlot` and CIP-30 `witness`.
+It returns `signedCbor` for local submission. Use a trusted HTTPS host since
+assembly receives valid witnesses. No signing keys are transmitted. HTTP 400
+covers invalid rules, missing collateral, mismatched delegation or incomplete
+witnesses. Refresh on 409 stale references or changed quotes. HTTP 503 leaves
+the outcome unverified. See [wire format and self-hosting](../spec/merchant-registry.md#transaction-adapter-candidate).
 
 ## Daily changelog
 
 ### 2026-12-31
 
-- Candidate · Added [Registry directory](#registry-directory-candidate), browser SDK and V2 previews. Local assembled gateway read the real inactive revision 2 below. Active listings, lifecycle and failures used fixtures. No new transaction or deployment.
+- Candidate · Registry quote/assemble, reference-bound subscriptions and V2 wallet flow. Local Preprod fixtures only. No live write or member transaction.
+- [ac9f4bd](https://github.com/kkklaugh/Dyad/commit/ac9f4bd3900c9a3e11c63c3bb4cc9b78dced9021) · Registry reads deployed. Canonical SDK returned the inactive revision 2 below. Five legacy shops remained separate and the Utxos Club v4 exit remained spent.
 
 - [Registry PoC](../spec/merchant-registry.md) · Preprod lifecycle verified on [cd84679](https://github.com/kkklaugh/Dyad/commit/cd84679caaceea90ddde771c13e78de2f34e53fa). No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).
 

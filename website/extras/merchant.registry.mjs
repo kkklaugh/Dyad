@@ -1,0 +1,40 @@
+import {assertRegistryPreview} from './registry-guard.mjs';
+import {assertAssembledPreview} from './autopay-assemble-guard.mjs';
+export {subscriptionReceipt} from './v2.subscription.mjs';
+export {readRegistry} from './merchant.protocol.mjs';
+const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+export function registryRef({registryId,txHash,outputIndex,state}){
+ return {registryId,txHash,outputIndex,revision:state.revision,metadataHash:state.metadataHash,state};
+}
+export async function registryMenu(name,plans){
+ const offers=plans.map(({offerId,minimumLovelace,enabled=true})=>({offerId,minimumLovelace,enabled}));
+ const manifest=JSON.stringify({name,offers:plans.map(({offerId,name,description=''})=>({offerId,name,description}))});
+ const bytes=new TextEncoder().encode(manifest);
+ const manifestHash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+ const uri=bytes.length<=168?'data:application/json;base64,'+btoa(String.fromCharCode(...bytes)):'';
+ return {offers,manifest,manifestHash,uriHex:hex(new TextEncoder().encode(uri))};
+}
+async function post(base,phase,data){
+ const origin=new URL(base).origin;
+ if(!origin.startsWith('https://'))throw Error('HTTPS required');
+ const res=await fetch(origin+'/api/protocol/v1/registry/'+phase,{method:'POST',credentials:'omit',redirect:'error',
+   referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(45000),
+   headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+ const result=await res.json();
+ if(!res.ok||result.network!=='preprod'||result.apiVersion!=='1')throw Error(result.code||'registry-unavailable');
+ return result;
+}
+export async function quoteRegistry(wallet,intent,base='https://stake-to-perk-preprod.vercel.app'){
+ const request=structuredClone({network:'preprod',wallet,intent});
+ const quote=await post(base,'quote',request);
+ assertRegistryPreview(quote,request.wallet,request.intent);
+ return {...quote,request,base};
+}
+export async function assembleRegistry(q,witness){
+ const {txHash,expiresAtSlot,request,base}=q;
+ assertRegistryPreview(q,request.wallet,request.intent);
+ const result=await post(base,'assemble',{...request,txHash,expiresAtSlot,witness});
+ if(result.txHash!==txHash)throw Error('quote-changed');
+ assertAssembledPreview(q.unsignedCbor,result.signedCbor,txHash);
+ return result;
+}

@@ -94,7 +94,7 @@ export function merchantRegistry(blueprint,provider){
   return {policyId,address,read,register,update};
 }
 
-function readState(utxo,address,unit,bytes){
+export function readState(utxo,address,unit,bytes){
   const {input,output:o}=utxo??{};
   need(hex(input?.txHash,32)&&Number.isSafeInteger(input.outputIndex)&&input.outputIndex>=0,'Invalid outpoint');
   need(o?.address===address&&!o.scriptRef&&Array.isArray(o.amount)&&o.amount.length===2&&
@@ -111,7 +111,7 @@ export const registryPolicy='9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51
 export const registryAddress='addr_test1wzwdhjuaykpqjzyqwpk00m82qcdedp798s3h5reju5dfnyclxjcpd';
 
 // Never dereference an arbitrary merchant URL from the server.
-async function presentation(state,resolveMetadata){
+export async function presentation(state,resolveMetadata){
   let uri,bytes;
   try{uri=new TextDecoder('utf8',{fatal:true}).decode(Buffer.from(state.uriHex,'hex'))}
   catch{return {status:'invalid'}}

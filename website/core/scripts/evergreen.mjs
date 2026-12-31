@@ -28,7 +28,8 @@ import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWith
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
 import {registryDirectory,koiosRegistrySnapshot,registryPolicy} from './merchant-registry.mjs';
-import {registryResponse} from './protocol-api.mjs';
+import {registryTransaction} from './registry-tx.mjs';
+import {registryResponse,registryAction} from './protocol-api.mjs';
 import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
 import {verifyWalletProof,verifyStakeProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
@@ -72,7 +73,7 @@ export async function evergreen(req) {
   const v3Preview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-pay-wallet-v3';
   const feePreview=preview&&env.VERCEL_GIT_COMMIT_REF==='staging-member-fee';
   const {origin,protocol,pathname:requestPath}=new URL(req.url);
-  const protocolAction=merchantAction.exec(requestPath)?.[1]??evidenceAction.exec(requestPath)?.[1]??subscriptionAction.exec(requestPath)?.[1];
+  const protocolAction=registryAction.exec(requestPath)?.[1]??merchantAction.exec(requestPath)?.[1]??evidenceAction.exec(requestPath)?.[1]??subscriptionAction.exec(requestPath)?.[1];
   const unavailable=(code='directory-unavailable')=>protocolAction?merchantReject(code,503):
     Response.json({code},{status:503,headers:{'cache-control':'no-store'}});
   const scope=evergreenAutopayScope(env,origin);if(!scope.allowed)return unavailable();
@@ -84,6 +85,10 @@ export async function evergreen(req) {
   if (protocol!=='https:' || (live ? origin!==canonical : !preview || origin===canonical)) return unavailable();
 
   if(scope.readOnly&&!freezeReadOnlyRequest(req))return unavailable('maintenance');
+  if(registryAction.test(requestPath)){
+    const {response,action}=protocolPrecheck(req);
+    return response??registryTransaction(req,action);
+  }
   if(requestPath.startsWith('/api/protocol/v1/registry/'))return registryResponse(req,readRegistrySnapshot,registryPolicy);
   const key=v3Preview?env.DYAD_PAY_WALLET_V3_PREVIEW_SECRET:feePreview?env.DYAD_EVERGREEN_MEMBER_FEE_PREVIEW_SECRET:normalPreview?env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET:preview?env.DYAD_EVERGREEN_PREVIEW_SECRET:env.DYAD_EVERGREEN_SECRET;
   if (!/^[a-f0-9]{64}$/.test(key??'') || key===env.DYAD_CATALOG_SIGNING_SECRET ||

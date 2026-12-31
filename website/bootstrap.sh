@@ -22,6 +22,7 @@ mkdir -p public/google server dist .work/off-chain/dist/client
 cp media/operation.mp4 media/preview.jpg public/
 cp -R client/. .work/off-chain/dist/client/
 cp core/scripts/* .work/off-chain/scripts/
+node -e "const fs=require('fs'),file='.work/blueprint/plutus.json';console.log('export default '+JSON.stringify(fs.existsSync(file)?{validators:require('./'+file).validators.filter(v=>v.title.startsWith('merchant_registry.'))}:null))" > .work/off-chain/scripts/registry-blueprint.mjs
 mkdir -p .work/extras
 # Rebase shared signer STP proof imports into the parent worker package,
 # exactly as the existing worker recovery sources are assembled. This avoids
@@ -46,6 +47,7 @@ node --input-type=commonjs -e 'const {plan,planPolicyId}=require("../deployments
  NODE_PATH="$root/google-src/node_modules" "$es" scripts/merge-witness.mjs --bundle --platform=browser --target=es2022 --format=esm --inject:./scripts/browser-globals.mjs --minify --outfile=dist/client/parity/merge-witness.mjs
  sha256sum -c "$root/recovery/modules.sha256"
  NODE_PATH="$root/google-src/node_modules" "$es" scripts/autopay-assemble-guard.mjs --bundle --platform=browser --target=es2022 --format=esm --inject:./scripts/browser-globals.mjs --minify --outfile="$root/public/autopay-assemble-guard.mjs"
+ NODE_PATH="$root/google-src/node_modules" "$es" scripts/registry-guard.mjs --bundle --platform=browser --target=es2022 --format=esm --inject:./scripts/browser-globals.mjs --minify --outfile="$root/public/registry-guard.mjs"
  NODE_PATH="$root/google-src/node_modules" "$es" scripts/pay-wallet-v3-guard.mjs --bundle --platform=browser --target=es2022 --format=esm --inject:./scripts/browser-globals.mjs --minify --outfile="$root/public/pay-wallet-v3-guard.mjs"
  NODE_PATH="$root/google-src/node_modules" "$es" scripts/wallet-preparation-browser.mjs --bundle --platform=browser --target=es2022 --format=esm --inject:./scripts/browser-globals.mjs --minify --outfile="$root/public/wallet-preparation-browser.mjs"
  node scripts/build.mjs

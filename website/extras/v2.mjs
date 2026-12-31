@@ -1,3 +1,4 @@
+import {registryMenu,registryRef,quoteRegistry,assembleRegistry} from '/merchant.registry.mjs';
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '/v2.subscription.mjs';
 import {readRegistry,merchantOperation,newStakeOfferId} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
@@ -405,28 +406,175 @@ async function refreshRegistry(){
   renderRegistry(false);
   renderRegistry(true);
 }
+const registryText=(zh,en)=>language?en:zh;
+const registryKey=address=>'registry:preprod:'+address;
+let registryPolling=false;
+function registryHistory(address){
+  try{return JSON.parse(localStorage.getItem(registryKey(address))||'[]');}catch{return [];}
+}
+function registryStatus(text){
+  for(const id of ['registry-management-status','registry-list-status'])$(id).textContent=text;
+}
+function registryInput(parent,title,value=''){
+  const label=make('label',title),input=make('input');
+  input.value=value;label.append(input);parent.append(label);return input;
+}
+function registryButton(parent,text,task){
+  const b=make('button',text);b.type='button';
+  b.onclick=async()=>{
+    if(busy||receiptState==='awaiting'||quote)return;
+    if(!session.current||nativeIdentity()){walletUi.transactionChooser();return;}
+    if(registryHistory(session.current.address).some(r=>r.status==='awaiting'))return watchRegistry();
+    b.disabled=true;
+    try{await task();}catch(e){registryStatus(e.message);}finally{b.disabled=false;}
+  };
+  parent.append(b);return b;
+}
+function registryEditor(box,entry){
+  const tr=registryText,form=make('details'),rows=make('div');
+  form.className='registry-form';
+  form.append(make('summary',entry?tr('修改並啟用','Edit and activate'):tr('新增鏈上商家','Register on-chain')));
+  const name=registryInput(form,tr('公開商家名稱','Public merchant name'),entry?.metadata.name);
+  form.append(rows);
+  function add(o){
+    if(rows.children.length>=24)return;
+    const line=make('fieldset'),label=entry?.metadata.offers?.find(x=>x.offerId===o?.offerId);
+    line.dataset.offer=o?.offerId||newStakeOfferId();
+    line.append(make('legend',line.dataset.offer));
+    registryInput(line,tr('方案名稱','Plan'),label?.name);
+    registryInput(line,tr('簡介（選填）','Description (optional)'),label?.description);
+    registryInput(line,tr('最低 tADA','Minimum tADA'),o?amountInput(o.minimumLovelace):'');
+    const on=registryInput(line,tr('啟用','Enabled'));
+    on.type='checkbox';on.checked=o?.enabled??true;
+    if(!o)registryButton(line,tr('移除','Remove'),()=>line.remove());
+    rows.append(line);
+  }
+  if(entry)entry.state.offers.forEach(add);else add();
+  registryButton(form,tr('新增方案','Add plan'),()=>add());
+  form.append(make('p',tr('短名稱資料可能永久公開上鏈。較長內容請保存下方 JSON，鏈上只記錄雜湊。停用後鎖定額仍保留。','Short metadata may be permanently public. Save longer JSON locally. Only its hash is recorded. The deposit stays locked after deactivation.')));
+  const copy=make('textarea');copy.readOnly=true;copy.hidden=true;form.append(copy);
+  registryButton(form,tr('預覽交易','Preview transaction'),async()=>{
+    const plans=Array.from(rows.children,line=>{
+      const [title,description,min,on]=line.querySelectorAll('input');
+      const minimumLovelace=amountToLovelace(min.value);
+      if(!minimumLovelace||!title.value.trim())throw Error(tr('請填寫方案名稱與最低金額','Enter a plan name and minimum'));
+      return {offerId:line.dataset.offer,name:title.value.trim(),description:description.value.trim(),minimumLovelace,enabled:on.checked};
+    });
+    const menu=await registryMenu(name.value.trim(),plans);
+    copy.hidden=false;copy.value=menu.manifest;
+    await previewRegistry({action:entry?'update':'register',...(entry?registryRef(entry):{}),...menu});
+  });
+  box.append(form);
+}
+async function previewRegistry(intent){
+  await run(async active=>{
+    try{
+      const wallet=await session.snapshot({identityOnly:intent.action==='exit'});
+      const q=await quoteRegistry(wallet,intent,location.origin);
+      if(!await recheck(active))return;
+      quote={action:'registry',registryQuote:q,txHash:q.txHash,feeLovelace:q.feeLovelace,principalLovelace:q.principalLovelace,
+        hybridAddress:[q.registryId||q.registry.registryId,q.poolId,intent.manifestHash||q.registry?.metadataHash||intent.metadataHash,
+          intent.manifest,intent.offers?.map(o=>o.offerId+' ≥ '+tAda(o.minimumLovelace)+(o.enabled?'':' (off)')).join(' · ')].filter(Boolean).join(' · ')};
+      registryStatus('');
+    }catch(e){registryStatus(e.message);}
+  });
+}
+function registryReview(q){
+  const tr=registryText;
+  $('review-heading').textContent='Registry · '+q.action;
+  $('review-context-row').hidden=true;
+  $('review-principal-label').textContent=q.depositLovelace?tr('鎖定總額','Locked total'):t('principal');
+  $('review-description').textContent=q.depositLovelace?
+    'Min ADA '+tAda(q.minLovelace)+' · '+tr('抵押品 ','Collateral ')+tAda(q.collateralInputLovelace)+' · '+tr('失敗風險 ','At risk ')+tAda(q.collateralAtRiskLovelace)+
+    (q.action==='register'?tr(' · 需付款與質押雙簽',' · Payment and stake signatures required'):'')+
+    tr(' · 停用不退還鎖定額',' · Deposit stays locked after deactivation'):
+    q.action==='join'?q.offerId+' · ≥ '+tAda(q.minimumLovelace)+' · r'+q.registry.revision:
+    q.position.txHash+'#'+q.position.outputIndex+' · '+tr('返還 ','Refund ')+tAda(String(BigInt(q.principalLovelace)-BigInt(q.feeLovelace)));
+}
+async function signRegistry(q){
+  return run(async active=>{
+    try{
+      if(nativeIdentity()||q.request.wallet.changeAddress!==active.address)throw Error('wallet-changed');
+      const witness=await session.sign(q.unsignedCbor,{identityOnly:true});
+      if(!await recheck(active))return;
+      const result=await assembleRegistry(q,witness);
+      if(!await recheck(active))return;
+      const history=registryHistory(active.address);
+      if(history.some(r=>r.txHash===q.txHash||r.status==='awaiting'))throw Error('already-pending');
+      history.unshift({txHash:q.txHash,action:q.action,registryId:q.registryId||q.registry.registryId,
+        position:q.position,expiresAtSlot:q.expiresAtSlot,status:'awaiting'});
+      localStorage.setItem(registryKey(active.address),JSON.stringify(history));
+      quote=null;render();
+      try{void Promise.resolve(active.api.submitTx(result.signedCbor)).catch(()=>{});}catch{}
+      void watchRegistry();
+    }catch(e){
+      quote=null;
+      registryStatus(e.message==='witness-incomplete'?registryText('錢包缺少必要簽章，註冊需要付款及質押簽章','Missing wallet witnesses. Registration requires payment and stake signatures.'):e.message||'sign-cancelled');
+    }
+  });
+}
+async function watchRegistry(){
+  const active=session.current;
+  if(!active||registryPolling||nativeIdentity())return;
+  const history=registryHistory(active.address),r=history.find(x=>x.status==='awaiting');
+  if(!r)return;
+  registryPolling=true;
+  registryStatus(r.txHash+' · '+t('receiptWaiting'));
+  try{
+    const result=await subscriptionReceipt(r,location.origin);
+    if(session.current!==active||result.status==='awaiting-index')return;
+    if(result.status==='included'&&!r.position){
+      const {entry}=await readRegistry(location.origin,r.registryId);
+      if(entry.txHash!==r.txHash)throw Error('registry-confirmation-pending');
+    }
+    r.status=result.status;
+    localStorage.setItem(registryKey(active.address),JSON.stringify(history));
+    registryStatus(r.txHash+' · '+r.status);
+    await refreshRegistry();
+  }catch{registryStatus(r.txHash+' · '+registryText('等待鏈上核對，請勿重送','Verification pending. Do not resubmit.'));}
+  finally{registryPolling=false;}
+}
+function registryRecovery(box){
+  const tr=registryText,details=make('details');
+  details.append(make('summary',tr('鏈上部位與退出','Registry positions and exit')));
+  const unit=registryInput(details,'Registry ID'),point=registryInput(details,'Tx hash # index');
+  registryButton(details,tr('預覽退出','Preview exit'),()=>{
+    const match=/^([a-f0-9]{64})#([0-9]{1,5})$/.exec(point.value.trim());
+    if(!match)throw Error('invalid-outpoint');
+    return previewRegistry({action:'exit',registryId:unit.value.trim(),txHash:match[1],outputIndex:Number(match[2])});
+  });
+  for(const r of registryHistory(session.current?.address)){
+    const ref=r.position&&r.position.txHash+'#'+r.position.outputIndex;
+    details.append(make('p',r.action+' · '+r.status+' · '+r.txHash));
+    if(r.action==='join'&&r.status==='included')registryButton(details,ref,()=>{unit.value=r.registryId;point.value=ref;});
+  }
+  box.append(details);
+}
+
 function renderRegistry(manage){
   const box=$(manage?'registry-management':'registry-list');
   box.hidden=(manage?merchantMode:marketMode)!=='stake';
   if(box.hidden)return;
-  const id=manage&&walletIdentity(session.current?.address);
-  const key=JSON.stringify([registryRequest,registryRows,language,id]);
+  const id=walletIdentity(session.current?.address);
+  const key=JSON.stringify([registryRows,language,id,manage?null:registryHistory(session.current?.address)]);
   if(box.registryKey===key)return;
   box.registryKey=key;
   const tr=(zh,en)=>language?en:zh;
   box.replaceChildren(make('strong',manage?tr('鏈上登記 · 下方編輯只適用於站內目錄','Registry · edits below affect the off-chain catalog only'):tr('鏈上登記 · 與站內目錄分開','On-chain registry · separate from catalog')));
+  if(!manage)registryRecovery(box);
   if(!registryRows||manage&&!id){
     box.append(make('p',registryRows===null?tr('鏈上目錄暫時無法查詢','Registry unavailable'):
       registryRows===undefined?tr('查詢中…','Loading…'):tr('連接錢包查看相符紀錄','Connect to view matching records')));
     return;
   }
+  if(manage)registryEditor(box);
   const rows=registryRows.filter(({state:s})=>manage?s.admin===id.payment&&s.stake===id.stake:s.active);
   if(!rows.length)box.append(make('p',manage?tr('無相符紀錄','No matching records'):tr('目前無啟用紀錄','No active entries')));
-  for(const {registryId,metadata,state,txHash,outputIndex} of rows){
+  for(const entry of rows){
+    const {registryId,metadata,state,txHash,outputIndex}=entry;
     const row=make('details');
     const labels=metadata.status==='verified'?metadata:null;
     row.append(make('summary',(labels?.name||registryId.slice(-12))+' · r'+state.revision+' · '+(state.active?tr('啟用','Active'):tr('停用','Inactive'))),
-      make('p',tr('僅供預覽，尚未開放鏈上登記操作或訂閱','Preview only. Registry writes and subscriptions unavailable.')),
       make('p','Metadata: '+metadata.status),make('p',registryId),make('p',txHash+'#'+outputIndex));
     for(const offer of state.offers){
       if(!manage&&!offer.enabled)continue;
@@ -435,7 +583,16 @@ function renderRegistry(manage){
       plan.append(make('summary',(label?.name||offer.offerId)+' · ≥ '+tAda(offer.minimumLovelace)+(offer.enabled?'':tr(' · 停用',' · Disabled'))),
         make('p',offer.offerId));
       if(label?.description)plan.append(make('p',label.description));
+      if(!manage){
+        const amount=registryInput(plan,tr('自訂 tADA','Amount tADA'),amountInput(offer.minimumLovelace));
+        registryButton(plan,tr('預覽訂閱','Preview subscription'),()=>previewRegistry({action:'join',...registryRef(entry),
+          offerId:offer.offerId,minimumLovelace:offer.minimumLovelace,principalLovelace:amountToLovelace(amount.value,BigInt(offer.minimumLovelace))}));
+      }
       row.append(plan);
+    }
+    if(manage){
+      registryEditor(row,entry);
+      if(state.active)registryButton(row,tr('預覽停用','Preview deactivation'),()=>previewRegistry({action:'deactivate',...registryRef(entry)}));
     }
     box.append(row);
   }
@@ -858,6 +1015,7 @@ function render() {
     $('review-description').textContent=t(automatic?(opening?'payAutoOpenHelp':memberFeeRecord(quote)?'payAutoCancelHelp':'payAutoCancelHelpLegacy'):quote.action==='pay'?'payReview':quote.action==='join'?'joinReview':quote.action==='exit'?'exitReview':'setupReview')+(nativePreview?' '+t('nativeStpPreviewHelp')+(estimate?.activationMode==='charged'?' '+t('activationPaidHint'):''):quote.action==='join'&&quote.activationMode==='charged'?' '+t('activationPaidHint'):'');
     $('review-technical').hidden=nativePreview||!(quote.hybridAddress||quote.pool);
     $('review-detail').textContent=quote.hybridAddress||quote.pool||'';
+    if(quote.registryQuote)registryReview(quote.registryQuote);
   }else{if(review.open)review.close();review.hidden=true;}
   $('cancel-transaction').disabled=busy;
   $('review-feedback').hidden=!quote||!feedback;
@@ -2268,6 +2426,7 @@ async function sign() {
   if(prepared?.nativeStpPreview===true)return openNativeStpPreview(prepared);
   if(!requireTransactionWallet())return;
   if (!prepared || receiptState==='awaiting') return;
+  if(prepared.registryQuote)return signRegistry(prepared.registryQuote);
   if(prepared.action==='autopay-open'&&(!memberFeeTerms(autopayConfig)||autopayConfig.enrollmentOpen!==true||!memberFeeRecord(prepared))){feedback='autopay-enrollment-paused';render();return;}
   return run(async active=>{
     let witness;
@@ -2437,6 +2596,7 @@ function autoUpdate(){
    if(revenueTab&&now-lastRevenueCheck>=180000)void readRevenue();
   }
 }
+setInterval(watchRegistry,12000);
 setInterval(autoUpdate,4000);
 setInterval(updateRewardCounters,1000);
 window.addEventListener('focus',()=>{if(typedFallback)return;if(session.current) void recheck(session.current);autoUpdate();});

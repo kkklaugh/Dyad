@@ -1,6 +1,7 @@
 // Public STP protocol v1. Registry data and ledger facts are distinct.
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
 import {hash32,merchantId,meetsStakeOffer,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
+export const registryAction=/^\/api\/protocol\/v1\/registry\/(quote|assemble)$/;
 export const subscriptionAction=/^\/api\/protocol\/v1\/subscriptions\/(quote|assemble)$/;
 export const evidenceAction=/^\/api\/protocol\/v1\/evidence\/(challenge|verify)$/;
 export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;
@@ -23,7 +24,7 @@ const projectMerchant=(shop,poolId)=>({
 });
 export function protocolPrecheck(req){
   const url=new URL(req.url),path=url.pathname;
-  const action=merchantAction.exec(path)?.[1]??evidenceAction.exec(path)?.[1]??subscriptionAction.exec(path)?.[1];
+  const action=registryAction.exec(path)?.[1]??merchantAction.exec(path)?.[1]??evidenceAction.exec(path)?.[1]??subscriptionAction.exec(path)?.[1];
   if(action){
     if(req.headers.has('authorization'))return {response:merchantReject('authorization',403)};
     if(url.search)return {response:merchantReject('invalid-query')};
@@ -64,7 +65,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
         if(!result)return respond({code:'position-not-found'},404);
         // Only match published STP merchants. No private catalog data or addresses
         // are included in the response; the name/ID association is catalog evidence.
-        const {state}=await read();
+        const {state}=result.registry?{state:{shops:[]}}:await read();
         const match=state.shops.filter(listedStake).find(s=>{
           const id=owner(s);return id?.payment===result.owner.payment&&id?.stake===result.owner.stake;
         });
@@ -74,8 +75,8 @@ export function createProtocolApi({read,chain,clock=Date.now}){
           ? (result.memberSelected?[{id:tier}]:tiers).findLast(t=>match.offers.some(o=>o.id===t.id&&o.enabled!==false&&meetsStakeOffer(result,o.id,BigInt(stakeLovelace(o)),BigInt(lovelace))))?.id??null
           : null;
         return respond({observedAt:observedAt(),position:{
-          txHash,outputIndex,merchantId:match?.id??null,merchantBinding:match?'dyad-catalog':'unlisted-or-unknown',
-          offerId:tier,declaredOfferId:tier,declaredMinimumLovelace:result.minimumLovelace,currentOfferId:matchedOffer,meetsCurrentOffer:matchedOffer!==null,
+          txHash,outputIndex,merchantId:result.registry?.registryId??match?.id??null,...(result.registry?{registry:result.registry}:{}),merchantBinding:result.registry?'cardano-registry':match?'dyad-catalog':'unlisted-or-unknown',
+          offerId:tier,declaredOfferId:tier,declaredMinimumLovelace:result.minimumLovelace,currentOfferId:matchedOffer,meetsCurrentOffer:result.registry?null:matchedOffer!==null,
           principalLovelace:lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,confirmations,
           status:!live?'spent':confirmations<2?'pending':'unspent',poolId,snapshotEpoch,snapshotPoolId,rewardStatus,
           evidenceSource:'cardano-ledger',ownershipVerified:false
@@ -136,4 +137,20 @@ export async function registryResponse(req,read,policy){
     const entry=entries.find(e=>e.registryId===match[1]);
     return entry?respond({...source,entry},200,true):respond({code:'registry-not-found'},404);
   }catch{return respond({code:'registry-unavailable'},503)}
+}
+
+export async function jsonBody(req,limit=230000) {
+  if (req.headers.get('content-type')?.split(';')[0] !== 'application/json' || !req.body) throw Error('body');
+  const reader = req.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const {value,done} = await reader.read();
+    if (done) break;
+    if ((size += value.length) > limit) { await reader.cancel(); throw Error('body'); }
+    parts.push(value);
+  }
+  const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('body');
+  return raw;
 }

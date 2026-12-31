@@ -14,7 +14,7 @@ import {payWalletPath,createPayWalletApi,createPayWalletAccounting,validPayWalle
 import {autopayPath,createAutopayApi,createAutopayAccounting,autopayOwnerKey,validAutopayRows,validAutopayRevenue} from './autopay-api.mjs';
 import {createPay,manualPayBlocks,payMembershipKey,payAction,payMerchantRevenue,validPayments,validPayRevenue} from './evergreen-pay.mjs';
 import {createPartnerApi,partnerPath} from './partner-api.mjs';
-import {listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
+import {jsonBody,listedStake,createProtocolApi,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {fixedStakeMenu,evaluateAccess,evaluateEligibility,validTierLovelace, getTier, hash32, index, isSelf, merchantId, network, normalizeOffers, observesStake, stakeLovelace, stakeOffer, tiers, version, walletIdentity} from './evergreen-policy.mjs';
 
@@ -53,22 +53,6 @@ function validPaySessions(sessions) {
   return sessions === undefined || (Array.isArray(sessions) && sessions.length <= maxPaySessions &&
     sessions.every(row => row && typeof row.id === 'string' && noncePattern.test(row.id) && index(row.expires)) &&
     new Set(sessions.map(row => row.id)).size === sessions.length);
-}
-
-async function jsonBody(req,limit=maxBody) {
-  if (req.headers.get('content-type')?.split(';')[0] !== 'application/json' || !req.body) throw Error('body');
-  const reader = req.body.getReader();
-  const parts = [];
-  let size = 0;
-  for (;;) {
-    const {value,done} = await reader.read();
-    if (done) break;
-    if ((size += value.length) > limit) { await reader.cancel(); throw Error('body'); }
-    parts.push(value);
-  }
-  const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('body');
-  return raw;
 }
 
 function shopName(raw) {
