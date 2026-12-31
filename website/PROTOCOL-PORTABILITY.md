@@ -135,3 +135,9 @@ with Martin. Google identity and multi-wallet linking are future options.
   Verify network, delegation, spend authority, fee funding and output minima
   independently. Reuse the public API and existing wallet UI after review.
   No SDK or hosting dependency in the experiment.
+
+- **Certificate experiment** · Adjacent `certificates.ak` is a separate
+  validator with its own parameters and offline tests. Keep seed selection,
+  live protocol parameters and CBOR serialization in wallet adapters.
+  Enrollment receipts and final reward evidence remain design work.
+  Never compose the two script hashes as one staking credential.

@@ -418,6 +418,9 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ### 2026-12-31
 
+- [a2a296e](https://github.com/kkklaugh/Dyad/commit/a2a296ed21aa18d91d3ef98e76ec5cb3d092dd7b) · Isolated withdrawal tests and specs merged. Existing HTTP routes unchanged.
+- [Certificate experiment](../spec/reward-rights.md#certificate-experiment--separate-script-never-fund) · Local member-funded enrollment and refund accounting tests only. Deregistration remains denied. No endpoint or live registration.
+
 - Review update · Registry position, evidence and exit reads request Koios script bytecode for historical inline datums. Confirmed writes also clear when a later revision has replaced them.
 - [Reward Rights](../spec/reward-rights.md) and [economics](../spec/reward-economics.md) · Local Aiken experiment only. No reward API, fee collection or changes to existing positions.
 - [8b77ba3](https://github.com/kkklaugh/Dyad/commit/8b77ba39e2502353e200068a9024787f50f41d35) · Registry writes and subscriptions deployed. Preprod setup preceded the fragmented-input fix. The five remaining transactions used the reviewed local API and SDK with dedicated test keys. Deployed HTTP reads confirmed the disabled record and spent position. Browser wallet interaction was simulated.

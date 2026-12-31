@@ -53,3 +53,13 @@ application for development, audit and at least 12 months of maintenance.
 No round is confirmed and funding is uncertain. Hosted API service could
 be optional. Keep public verification and self-hosting independent of
 a paid subscription.
+
+## Per-credential capital
+
+At the example 2 ADA registration deposit, 1,000 distinct credentials
+tie up 2,000 ADA before transaction fees and any state output minimum.
+This capital is separate from operating expenses and member principal.
+Refunds depend on valid deregistration. The local certificate experiment
+does not enable refunds. Recheck the network parameter before modelling
+a rollout. Small payouts can require long accumulation periods as shown
+in the [output calculations](reward-rights.md#withdrawal-predicate).
