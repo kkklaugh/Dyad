@@ -141,3 +141,5 @@ with Martin. Google identity and multi-wallet linking are future options.
   live protocol parameters and CBOR serialization in wallet adapters.
   Enrollment receipts and final reward evidence remain design work.
   Never compose the two script hashes as one staking credential.
+
+[Permanent closure and settlement choices](../spec/reward-settlement.md) · Research only. No live reward collection or change to existing rights.

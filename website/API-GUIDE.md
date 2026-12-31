@@ -418,6 +418,8 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ### 2026-12-31
 
+- [c82626d](https://github.com/kkklaugh/Dyad/commit/c82626de99aaf716d5cf59b775be57106461ac45) · Isolated certificate experiment merged. [Permanent closure and settlement choices](../spec/reward-settlement.md) · Research only. No live reward collection or change to existing rights.
+
 - [a2a296e](https://github.com/kkklaugh/Dyad/commit/a2a296ed21aa18d91d3ef98e76ec5cb3d092dd7b) · Isolated withdrawal tests and specs merged. Existing HTTP routes unchanged.
 - [Certificate experiment](../spec/reward-rights.md#certificate-experiment--separate-script-never-fund) · Local member-funded enrollment and refund accounting tests only. Deregistration remains denied. No endpoint or live registration.
 

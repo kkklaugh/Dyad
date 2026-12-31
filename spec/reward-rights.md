@@ -78,7 +78,7 @@ aggregate payout checks.
   including combined registration/delegation, pool changes and deregistration.
   A standalone registration could strand its deposit.
 - Reject vote delegation, voting and proposals. A future design must handle
-  Conway withdrawal eligibility, including required vote delegation, without
+  Conway withdrawal eligibility for the actual credential type without
   giving a merchant unilateral governance authority.
 
 ## Certificate experiment · separate script, never fund
@@ -109,8 +109,10 @@ Abandon the attempted identity and require a fresh seed and consent.
 The script cannot prevent a third party from stranding their own deposit.
 
 **Refund accounting only.** Conway CBOR can carry an explicit amount
-while the V3 context exposes standalone registration deposit and
-unregistration refund as Never (stdlib v4). The combined certificate
+and the pinned Conway translation passes explicit standalone amounts
+after bootstrap. Legacy forms omit them. Aiken stdlib v4.0.0 models these
+fields as Never. Do not assume that decoder handles a present amount.
+Test the exact ledger translation and decoder before any integration. The combined certificate
 exposes its deposit. Offline Cardano SDK round trips used hex prefixes
 `850d8201581c` + 28 bytes of 44 + `581c` + 28 bytes of 22 +
 `81021a001e8480` for opening and `83088201581c` + 28 bytes of 44 +
@@ -136,6 +138,8 @@ credits are final under the evidence model below. No receipt, finality
 proof or live refund capability exists here. Keep close disabled.
 
 ## Termination remains unsolved
+
+See the [Conway evidence and settlement choices](reward-settlement.md).
 
 Unlisting stops new joins. Existing terms continue. Registry active=false
 can reverse and cannot establish permanent closure. A proposed terminal

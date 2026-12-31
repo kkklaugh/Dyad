@@ -63,3 +63,5 @@ Refunds depend on valid deregistration. The local certificate experiment
 does not enable refunds. Recheck the network parameter before modelling
 a rollout. Small payouts can require long accumulation periods as shown
 in the [output calculations](reward-rights.md#withdrawal-predicate).
+
+[Permanent closure and settlement choices](reward-settlement.md) · Research only. No live reward collection or change to existing rights.
