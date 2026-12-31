@@ -4,6 +4,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 
 | Goal | Who calls | Reference |
 | --- | --- | --- |
+| Verify on-chain merchants | Public readers | [Registry directory](#registry-directory-candidate) |
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
 | Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
@@ -296,9 +297,45 @@ A split spends the old output while replacements may remain pending.
 L1 continuity during this gap requires joint specification and acceptance
 with Martin. Google identity and multi-wallet linking are future options.
 
+## Registry directory (candidate)
+
+Use `GET /api/protocol/v1/registry/merchants` or append `/<registryId>`.
+Public GET and OPTIONS support cross-origin reads. No login or wallet required.
+The list includes inactive entries. HTTP 400 indicates invalid path/query,
+404 an absent unit and 503 an unavailable or inconsistent snapshot. Keep the
+legacy list usable and show a separate error. Never infer deactivation from 503.
+
+```js
+import {readRegistry} from './merchant.protocol.mjs';
+const {entries} = await readRegistry(location.origin); // HTTPS host serving this API
+for (const {registryId, state, metadata} of entries) {
+  if (!state.active) continue;
+  console.log(metadata.name || registryId, state.offers.filter(o => o.enabled));
+  const {entry} = await readRegistry(location.origin, registryId);
+  console.log(entry.txHash, entry.outputIndex, entry.state.revision);
+}
+```
+
+[Rebuild and verify independently](../spec/merchant-registry.md#rebuild-the-directory-candidate).
+Registry rows carry `onChainRegistry:true` and `registrySource:cardano-registry`.
+The existing /merchants catalog retains 32-hex IDs and `onChainRegistry:false`.
+Do not match by name or reuse a catalog ID. Scope stable offer IDs to their
+registry unit. The 24-rule encoding limit includes disabled offers. Use the
+datum minimum in Lovelace and display committed labels only when verified.
+
+V2 Stake lets visitors expand active plans. Merchant settings show records
+matching the connected admin and stake keys, including inactive records.
+This comparison is for display only. Catalog edits and subscriptions still
+target the legacy API. Registry writes need a portable balanced transaction
+preview, collateral selection and witness checks (admin plus stake at creation,
+admin for edits). New joins need explicit registry and revision binding.
+Existing v1–v4 receipts and exact exits keep their original semantics.
+
 ## Daily changelog
 
 ### 2026-12-31
+
+- Candidate · Added [Registry directory](#registry-directory-candidate), browser SDK and V2 previews. Local assembled gateway read the real inactive revision 2 below. Active listings, lifecycle and failures used fixtures. No new transaction or deployment.
 
 - [Registry PoC](../spec/merchant-registry.md) · Preprod lifecycle verified on [cd84679](https://github.com/kkklaugh/Dyad/commit/cd84679caaceea90ddde771c13e78de2f34e53fa). No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).
 

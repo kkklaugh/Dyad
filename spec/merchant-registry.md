@@ -107,8 +107,8 @@ const disable = await api.update(seed.txHash, 1, {active:false}, deposit);
    ledger stake records and the active snapshot pool before counting stake.
 
 Local tests exercise Aiken transaction contexts and real Mesh plan CBOR
-with simulated UTxOs. Maximum-size budgets, catalog migration, discovery
-and a production registry endpoint remain untested or unimplemented. Existing
+with simulated UTxOs. Maximum-size budgets, catalog migration
+and live deployment of the directory remain pending. Existing
 catalog APIs, activation rules, v1–v4 markers and exact exits remain separate.
 A future link needs explicit merchant authorization and historical binding.
 
@@ -131,3 +131,54 @@ All three transactions confirmed on Preprod. Total fees were 957,484 Lovelace.
 The disabled state still holds 2,500,000 Lovelace. Collateral loss was zero
 and Bob’s separate 10 tADA position remained unspent. The website catalog
 has not migrated. The fixture does not establish pool delegation or KYB.
+
+## Rebuild the directory (candidate)
+
+From the repository root, install Node 24 dependencies with
+`npm ci --prefix off-chain --ignore-scripts`. In a root-level ES module run
+
+```js
+import {registryDirectory, koiosRegistrySnapshot} from './off-chain/scripts/merchant-registry.mjs';
+import {registryResponse} from './website/core/scripts/protocol-api.mjs';
+const read = () => registryDirectory(koiosRegistrySnapshot);
+const snapshot = await read();
+console.log(snapshot.entries.map(e => [e.registryId, e.state.revision, e.state.active]));
+// Mount in a Fetch-compatible router at /api/protocol/v1/registry/merchants[/<registryId>].
+export const handle = request => registryResponse(request, read);
+```
+
+No catalog, wallet, API key or Vercel runtime is needed. Pin the script hash
+and address against the trusted build above. To replace Koios pass an async
+function accepting the script address and returning `{networkMagic:1,utxos}`
+from a synchronized Preprod node. Supply complete, current unspent Mesh rows
+with `input.{txHash,outputIndex}` and `output.{address,amount,plutusData,scriptRef}`.
+Include every policy token. Amounts use decimal strings. The ledger enforces
+the unique mint and revision transitions. The reader checks the current output.
+An HTTP response alone cannot prove ledger inclusion, completeness or freshness.
+Re-read from your own node at the same tip to compare evidence. Handle rollbacks
+before relying on membership or preparing an update.
+
+The Preprod adapter checks genesis and queries policy-filtered address UTxOs.
+It rejects over 100 rows instead of publishing a partial page. Larger deployments
+need a complete snapshot adapter. Since this policy already minted and cannot
+burn, zero records also signal an error. A disabled record stays discoverable.
+The list contains all validated entries. Detail returns one `entry` by the
+120-hex policy + seed unit. Both include network, magic, policy and address.
+Each entry includes the unit as `registryId`, exact `txHash` and `outputIndex`,
+`depositLovelace`, `inlineDatum` hex, decoded `state` and `metadata`.
+Check active and enabled separately. The declared pool needs ledger verification.
+
+Optional UTF-8 JSON metadata example
+
+```json
+{"name":"Studio","offers":[{"offerId":"cacacacacacacacacacacacacacacaca","name":"Club","description":"Newsletter"}]}
+```
+
+Hash exact bytes before decoding. Pass an optional second argument to
+`registryDirectory`, a trusted `(hash, uri) => Uint8Array` resolver backed by
+your content store. The default supports only inline
+`data:application/json;base64,` within the 256-byte URI limit. It never requests
+merchant-controlled URLs. Names allow 1–100 characters, optional descriptions
+up to 500. Only existing offer IDs may be labelled. Status is `verified`,
+`unavailable`, `invalid` or `mismatch`. Use IDs alone on failure. Metadata cannot
+override prices, keys, revision or visibility. Keep labels as plain text.

@@ -3,6 +3,7 @@ const moduleURL=source=>({url:'data:text/javascript,'+encodeURIComponent(source)
 // Exercise both gateway wrappers, live-entry, production admission, request handling and CAS.
 // Replace generated assets, storage and provider dependencies only in this test process.
 registerHooks({resolve(s,ctx,next){
+  if(s==='./merchant-registry.mjs')return {url:new URL('../../off-chain/scripts/merchant-registry.mjs',import.meta.url).href,shortCircuit:true};
   if(s==='../dist/index.js')return {url:new URL('../core/scripts/live-entry.mjs',import.meta.url).href,shortCircuit:true};
   if(s.endsWith('/wallet-proof.mjs'))return {url:new URL('../gate/dyad-preprod-gate/api/wallet-proof.mjs',import.meta.url).href,shortCircuit:true};
   if(ctx.parentURL?.endsWith('/wallet-proof.mjs'))return next(s,{...ctx,parentURL:new URL('../google-src/package.json',import.meta.url).href});

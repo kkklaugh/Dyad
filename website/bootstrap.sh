@@ -14,7 +14,7 @@ if [[ "${1:-}" != --assemble ]]; then
 fi
 cp ../off-chain/package*.json .work/off-chain/
 ln -sfn "$root/../off-chain/node_modules" .work/off-chain/node_modules
-cp ../off-chain/scripts/bundle-blueprint.mjs .work/off-chain/scripts/
+cp ../off-chain/scripts/{bundle-blueprint,merchant-registry}.mjs .work/off-chain/scripts/
 cp ../off-chain/src/{subscription,contract,settings}.ts .work/off-chain/src/
 cp -R recovery/{creator-https,src,worker-beta} .work/off-chain/
 es="$root/google-src/node_modules/.bin/esbuild"

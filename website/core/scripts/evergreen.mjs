@@ -27,6 +27,8 @@ import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
+import {registryDirectory,koiosRegistrySnapshot} from './merchant-registry.mjs';
+import {registryResponse} from './protocol-api.mjs';
 import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
 import {verifyWalletProof,verifyStakeProof} from '../../../gate/dyad-preprod-gate/api/wallet-proof.mjs';
@@ -82,6 +84,7 @@ export async function evergreen(req) {
   if (protocol!=='https:' || (live ? origin!==canonical : !preview || origin===canonical)) return unavailable();
 
   if(scope.readOnly&&!freezeReadOnlyRequest(req))return unavailable('maintenance');
+  if(requestPath.startsWith('/api/protocol/v1/registry/'))return registryResponse(req,()=>registryDirectory(koiosRegistrySnapshot));
   const key=v3Preview?env.DYAD_PAY_WALLET_V3_PREVIEW_SECRET:feePreview?env.DYAD_EVERGREEN_MEMBER_FEE_PREVIEW_SECRET:normalPreview?env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET:preview?env.DYAD_EVERGREEN_PREVIEW_SECRET:env.DYAD_EVERGREEN_SECRET;
   if (!/^[a-f0-9]{64}$/.test(key??'') || key===env.DYAD_CATALOG_SIGNING_SECRET ||
       (preview && key===env.DYAD_EVERGREEN_SECRET) || (normalPreview&&key===env.DYAD_EVERGREEN_PREVIEW_SECRET) || (feePreview&&(key===env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET||key===env.DYAD_EVERGREEN_PREVIEW_SECRET)) || (v3Preview&&[env.DYAD_EVERGREEN_MEMBER_FEE_PREVIEW_SECRET,env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET,env.DYAD_EVERGREEN_PREVIEW_SECRET].includes(key)) || env.BLOB_READ_WRITE_TOKEN) return unavailable();

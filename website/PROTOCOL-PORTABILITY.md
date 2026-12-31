@@ -33,7 +33,7 @@ version status and Preprod evidence.
    or a retained legacy ID. Bind even the minimum purchase to that ID.
    Port `customerStakeAmount` and marker fixtures with the Stake adapter.
    Keep mutable names and descriptions in catalog projections. The frozen
-   native parser remains separate. The local registry PoC below remains separate.
+   native parser remains separate. The Preprod registry below keeps a separate identity namespace.
    Match the hybrid output to the member payment credential and merchant
    stake credential. Check the exact hash, index, value and unspent status.
    The issuer MAC supports instant access and depends on the current service.
@@ -50,7 +50,7 @@ version status and Preprod evidence.
    failure cases before switching any adapter. Fixed-minimum isolation was
    verified on Preprod at `d19ddc1`. Custom principal and exact exit passed at `41b498c`.
    Ouro Pass active-member acceptance, shared-repository extraction,
-   live multi-position snapshot verification and an on-chain registry remain pending.
+   live multi-position snapshot verification and catalog migration remain pending.
 
 ## Two-level evidence
 
@@ -93,3 +93,15 @@ with Martin. Google identity and multi-wallet linking are future options.
 - **contracts/** · `on-chain/validators/merchant_registry.ak` includes mint and spend tests. Export CIP-57 through `blueprint/plutus.json`.
 - **sdk/adapters/** · `off-chain/scripts/merchant-registry.mjs` consumes that blueprint and emits Mesh actions. Node hashing and provider lookup are replaceable. Keep wallet signing, finality and actual delegation checks outside the datum codec.
 - **tests/** · `off-chain/scripts/merchant-registry.test.mjs` exercises plan outputs using a simulated provider. No Vercel dependency, live mint or automatic catalog migration.
+- **Directory** · [Self-host instructions and evidence](../spec/merchant-registry.md#rebuild-the-directory-candidate).
+  Keep `registryDirectory` and the shared state decoder with the SDK.
+  Replace `koiosRegistrySnapshot` with a complete magic-1 ledger snapshot.
+  The optional metadata resolver supplies exact bytes. The reader checks SHA-256.
+- **HTTP and UI** · `core/scripts/protocol-api.mjs#registryResponse` accepts a
+  Fetch request and reader. `evergreen.mjs` mounts it ahead of private catalog
+  access. `extras/merchant.protocol.mjs#readRegistry` and `extras/v2.mjs` consume
+  the same public evidence. Keep signing, catalog migration and registry-bound
+  subscriptions separate until their transaction flows are verified.
+- **Verification** · `checks/registry-directory.mjs` exercises SDK and gateway
+  with provider fixtures. The previously minted inactive Preprod state was
+  read via the local bundle. No live active listing or registry UI write was tested.

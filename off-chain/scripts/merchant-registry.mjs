@@ -67,16 +67,7 @@ export function merchantRegistry(blueprint,provider){
     const unit=unitFor(seed);
     const rows=await provider.fetchAddressUTxOs(address,unit);
     need(Array.isArray(rows)&&rows.length===1,'Expected one current state');
-    const [utxo]=rows,{input,output:o}=utxo??{};
-    need(hex(input?.txHash,32)&&Number.isSafeInteger(input.outputIndex)&&input.outputIndex>=0,'Invalid outpoint');
-    need(o?.address===address&&!o.scriptRef&&Array.isArray(o.amount)&&o.amount.length===2&&
-      o.amount.some(a=>a?.unit===unit&&a.quantity==='1')&&
-      o.amount.some(a=>a?.unit==='lovelace'&&typeof a.quantity==='string'&&/^[1-9][0-9]*$/.test(a.quantity)),
-      'Invalid registry output');
-    need(typeof o.plutusData==='string'&&/^(?:[a-f0-9]{2})+$/i.test(o.plutusData),'Missing inline datum');
-    const state=decode(o.plutusData);
-    if(bytes!==undefined)need(state.metadataHash===metadataHash(bytes),'Metadata mismatch');
-    return {unit,utxo,state};
+    return readState(rows[0],address,unit,bytes);
   }
   function plan(seed,state,deposit,actions){
     need(typeof deposit==='bigint'&&deposit>0n,'Supply min-ADA funding');
@@ -101,4 +92,91 @@ export function merchantRegistry(blueprint,provider){
       [spend.plutus({utxo,script,redeemer:{data:mConStr0([])}})]);
   }
   return {policyId,address,read,register,update};
+}
+
+function readState(utxo,address,unit,bytes){
+  const {input,output:o}=utxo??{};
+  need(hex(input?.txHash,32)&&Number.isSafeInteger(input.outputIndex)&&input.outputIndex>=0,'Invalid outpoint');
+  need(o?.address===address&&!o.scriptRef&&Array.isArray(o.amount)&&o.amount.length===2&&
+    o.amount.some(a=>a?.unit===unit&&a.quantity==='1')&&
+    o.amount.some(a=>a?.unit==='lovelace'&&typeof a.quantity==='string'&&/^[1-9][0-9]*$/.test(a.quantity)),
+    'Invalid registry output');
+  need(typeof o.plutusData==='string'&&/^(?:[a-f0-9]{2})+$/i.test(o.plutusData),'Missing inline datum');
+  const state=decode(o.plutusData);
+  if(bytes!==undefined)need(state.metadataHash===metadataHash(bytes),'Metadata mismatch');
+  return {unit,utxo,state};
+}
+
+export const registryPolicy='9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993';
+export const registryAddress='addr_test1wzwdhjuaykpqjzyqwpk00m82qcdedp798s3h5reju5dfnyclxjcpd';
+
+// Never dereference an arbitrary merchant URL from the server.
+async function presentation(state,resolveMetadata){
+  let bytes;
+  try{
+    const uri=Buffer.from(state.uriHex,'hex').toString('utf8');
+    const prefix='data:application/json;base64,';
+    bytes=uri.startsWith(prefix)?Buffer.from(uri.slice(prefix.length),'base64'):
+      await resolveMetadata?.(state.metadataHash,uri);
+  }catch{}
+  if(!(bytes instanceof Uint8Array))return {status:'unavailable'};
+  if(metadataHash(bytes)!==state.metadataHash)return {status:'mismatch'};
+  try{
+    const {name,offers=[]}=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
+    const label=x=>typeof x==='string'&&x.trim()&&x.length<=100;
+    need(label(name)&&Array.isArray(offers)&&offers.length<=24&&new Set(offers.map(o=>o.offerId)).size===offers.length,'Invalid labels');
+    return {status:'verified',name,offers:offers.map(({offerId,name,description=''})=>{
+      need(state.offers.some(o=>o.offerId===offerId)&&label(name)&&typeof description==='string'&&description.length<=500,'Invalid offer label');
+      return {offerId,name,description};
+    })};
+  }catch{return {status:'invalid'}}
+}
+
+// The adapter supplies a complete current UTxO set, never a list of claimed merchants.
+export async function registryDirectory(snapshot,resolveMetadata){
+  const {networkMagic,utxos}=await snapshot(registryAddress);
+  need(networkMagic===1&&Array.isArray(utxos),'Expected Preprod snapshot');
+  const seen=new Set(),entries=[];
+  for(const row of utxos){
+    const assets=row.output.amount;
+    need(Array.isArray(assets)&&assets.length&&assets.every(a=>typeof a.unit==='string'),'Missing assets');
+    const token=assets.find(a=>a.unit.startsWith(registryPolicy));
+    if(!token)continue; // unrelated donations
+    const registryId=token.unit;
+    need(hex(registryId,60),'Invalid token name');
+    const {state}=readState(row,registryAddress,registryId);
+    const {txHash,outputIndex}=row.input,ref=txHash+'#'+outputIndex;
+    need(!seen.has(registryId)&&!seen.has(ref),'Ambiguous state');
+    seen.add(registryId);
+    seen.add(ref);
+    entries.push({registryId,onChainRegistry:true,registrySource:'cardano-registry',txHash,outputIndex,
+      depositLovelace:assets.find(a=>a.unit==='lovelace').quantity,inlineDatum:row.output.plutusData,
+      state,metadata:await presentation(state,resolveMetadata)});
+  }
+  // Preprod has already minted a state. This policy has no burn path.
+  need(entries.length>0,'Missing registry states');
+  return {network:'preprod',networkMagic,apiVersion:'1',policyId:registryPolicy,address:registryAddress,entries};
+}
+
+export async function koiosRegistrySnapshot(address){
+  const base='https://preprod.koios.rest/api/v1/',signal=AbortSignal.timeout(10000);
+  async function get(path,body){
+    const res=await fetch(base+path,{signal,redirect:'error',cache:'no-store',...(body&&{
+      method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})});
+    need(res.status===200,'Incomplete ledger response');
+    return res.json();
+  }
+  const filter=encodeURIComponent(JSON.stringify([{policy_id:registryPolicy}]));
+  const [genesis,rows]=await Promise.all([get('genesis'),get('address_utxos?limit=101&asset_list=cs.'+filter,{_addresses:[address],_extended:true})]);
+  need(genesis.length===1&&genesis[0].networkid==='Testnet'&&String(genesis[0].networkmagic)==='1','Wrong network');
+  need(Array.isArray(rows)&&rows.length<=100,'Incomplete directory');
+  return {networkMagic:1,utxos:rows.map(r=>{
+    need(r.address===address&&r.is_spent===false&&Array.isArray(r.asset_list)&&r.reference_script!==undefined,'Invalid ledger row');
+    return {input:{txHash:r.tx_hash,outputIndex:r.tx_index},output:{
+      address,scriptRef:r.reference_script,plutusData:r.inline_datum?.bytes,
+      amount:[{unit:'lovelace',quantity:r.value},...r.asset_list.map(a=>{
+        need(hex(a.policy_id,28)&&typeof a.asset_name==='string','Invalid asset');
+        return {unit:a.policy_id+a.asset_name,quantity:a.quantity};
+      })]}};
+  })};
 }

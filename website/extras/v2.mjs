@@ -1,5 +1,5 @@
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '/v2.subscription.mjs';
-import {merchantOperation,newStakeOfferId} from '/merchant.protocol.mjs';
+import {readRegistry,merchantOperation,newStakeOfferId} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
 import {bindPullRefresh} from '/v2.pull-refresh.mjs';
 import {bindWalletDirectory} from '/v2.wallet-directory.mjs';
@@ -395,6 +395,52 @@ const copy = {
 
 const API='/api/v2/evergreen',AUTO='/api/v2/autopay';
 const merchantDirectory='/api/protocol/v1/merchants';
+let registryRows,registryRequest=0;
+async function refreshRegistry(){
+  const request=++registryRequest;
+  let entries;
+  try{({entries}=await readRegistry(location.origin));}catch{entries=null;}
+  if(request!==registryRequest)return;
+  registryRows=entries;
+  renderRegistry(false);
+  renderRegistry(true);
+}
+function renderRegistry(manage){
+  const box=$(manage?'registry-management':'registry-list');
+  box.hidden=(manage?merchantMode:marketMode)!=='stake';
+  if(box.hidden)return;
+  const id=manage&&walletIdentity(session.current?.address);
+  const key=JSON.stringify([registryRequest,registryRows,language,id]);
+  if(box.registryKey===key)return;
+  box.registryKey=key;
+  const tr=(zh,en)=>language?en:zh;
+  box.replaceChildren(make('strong',manage?tr('鏈上登記 · 下方編輯只適用於站內目錄','Registry · edits below affect the off-chain catalog only'):tr('鏈上登記 · 與站內目錄分開','On-chain registry · separate from catalog')));
+  if(!registryRows||manage&&!id){
+    box.append(make('p',registryRows===null?tr('鏈上目錄暫時無法查詢','Registry unavailable'):
+      registryRows===undefined?tr('查詢中…','Loading…'):tr('連接錢包查看相符紀錄','Connect to view matching records')));
+    return;
+  }
+  const rows=registryRows.filter(({state:s})=>manage?s.admin===id.payment&&s.stake===id.stake:s.active);
+  if(!rows.length)box.append(make('p',manage?tr('無相符紀錄','No matching records'):tr('目前無啟用紀錄','No active entries')));
+  for(const {registryId,metadata,state,txHash,outputIndex} of rows){
+    const row=make('details');
+    row.style.overflowWrap='anywhere';
+    const labels=metadata.status==='verified'?metadata:null;
+    row.append(make('summary',(labels?.name||registryId.slice(-12))+' · r'+state.revision+' · '+(state.active?tr('啟用','Active'):tr('停用','Inactive'))),
+      make('p',tr('僅供預覽，尚未開放鏈上登記操作或訂閱','Preview only. Registry writes and subscriptions unavailable.')),
+      make('p','Metadata: '+metadata.status),make('p',registryId),make('p',txHash+'#'+outputIndex));
+    for(const offer of state.offers){
+      if(!manage&&!offer.enabled)continue;
+      const label=labels?.offers?.find(o=>o.offerId===offer.offerId);
+      const plan=make('details');
+      const amount=offer.minimumLovelace.padStart(7,'0');
+      plan.append(make('summary',(label?.name||offer.offerId)+' · ≥ '+amount.slice(0,-6)+'.'+amount.slice(-6)+' tADA'+(offer.enabled?'':tr(' · 停用',' · Disabled'))),
+        make('p',offer.offerId),make('p',label?.description));
+      row.append(plan);
+    }
+    box.append(row);
+  }
+}
 const nativeStpEstimatePath=API+'/native-handoff-stp-preview';
 const publicPreprod=location.origin==='https://stake-to-perk-preprod.vercel.app';
 const isAutoAction=action=>action==='autopay-open'||action==='autopay-cancel';
@@ -1061,6 +1107,7 @@ async function syncPublicProfile(active){
 }
 const openShops=new Set();
 function renderMerchantMode(locked){
+  renderRegistry(true);
   const pay=merchantMode==='pay',control=$('merchant-mode-switch');
   control.dataset.active=pay?'0':'1';
   control.setAttribute('aria-label',language?'Subscription mode':'訂閱方式');
@@ -1095,6 +1142,7 @@ function renderMarketMode(){
   refreshState('retry',status==='checking');
 }
 function renderCatalogue() {
+  renderRegistry(false);
   const pay=marketMode==='pay',items=pay?payListings:listings;
   const key=JSON.stringify([marketMode,items,language,autopayConfig?.periodMs,shop,selectedTier,busy,receiptState,membershipGroups.map(g=>[g.shop,g.positions.map(p=>p.tier)]),payMemberships,autopayPositions]);
   if(key===directoryRenderKey)return;
@@ -1669,6 +1717,7 @@ async function readCreator(foreground=false,showWait=foreground) {
 async function readDirectory(foreground=false,showWait=foreground) {
   if(directoryRequest)return;
   directoryRequest=true;lastDirectoryCheck=Date.now();
+  void refreshRegistry();
   const wait=showWait?startWait():null;
   if(foreground||!listings.length)directoryState='checking';
   render();

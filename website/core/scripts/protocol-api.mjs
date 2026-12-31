@@ -123,3 +123,17 @@ export async function lookupReceipt(hash,expiry,clock=Date.now){
     rows[0].block_height<1||rows[0].valid_contract===false)throw Error();
   return {txHash:hash,status:'included',block:rows[0].block_height};
 }
+
+// Separate namespace. No legacy storage, identity session or catalog fallback.
+export async function registryResponse(req,read){
+  const url=new URL(req.url);
+  if(req.method!=='GET'||url.search)return protocolPrecheck(req).response;
+  const match=/^\/api\/protocol\/v1\/registry\/merchants(?:\/([a-f0-9]{120}))?$/.exec(url.pathname);
+  if(!match)return respond({code:'invalid-registry-path'},400);
+  try{
+    const {entries,...source}=await read();
+    if(!match[1])return respond({...source,entries});
+    const entry=entries.find(e=>e.registryId===match[1]);
+    return entry?respond({...source,entry}):respond({code:'registry-not-found'},404);
+  }catch{return respond({code:'registry-unavailable'},503)}
+}

@@ -30,3 +30,21 @@ export async function merchantOperation(wallet, request, base='https://stake-to-
 export function newStakeOfferId(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 }
+
+// HTTP projection for display. Independent verification uses registryDirectory.
+export async function readRegistry(base='https://stake-to-perk-preprod.vercel.app',registryId){
+  const policy='9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993';
+  const valid=id=>typeof id==='string'&&id.startsWith(policy)&&/^[a-f0-9]{120}$/.test(id);
+  const api=new URL(base);
+  if(api.protocol!=='https:'||registryId!==undefined&&!valid(registryId))throw Error('Invalid registry request');
+  const res=await fetch(api.origin+'/api/protocol/v1/registry/merchants'+(registryId?'/'+registryId:''),{
+    signal:AbortSignal.timeout(14000),credentials:'omit',redirect:'error',cache:'no-store'});
+  const data=await res.json();
+  if(!res.ok)throw Object.assign(Error(data.code||'registry-unavailable'),{status:res.status});
+  const rows=registryId?[data.entry]:data.entries;
+  if(data.network!=='preprod'||data.networkMagic!==1||data.apiVersion!=='1'||data.policyId!==policy||
+     !Array.isArray(rows)||!rows.every(e=>valid(e.registryId)&&(!registryId||registryId===e.registryId)&&
+       e.onChainRegistry===true&&typeof e.state.active==='boolean'&&Array.isArray(e.state.offers)&&e.metadata?.status))
+    throw Error('Invalid registry response');
+  return data;
+}

@@ -15,6 +15,7 @@ node checks/hosted-sign-data.mjs
 
 node checks/partner-api.mjs
 node checks/protocol-api.mjs
+node checks/registry-directory.mjs
 node checks/merchant-protocol.mjs
 google-src/node_modules/.bin/esbuild .work/off-chain/scripts/evergreen-chain.mjs --bundle --platform=node --packages=external --format=esm --outfile=.work/off-chain/evergreen-chain.mjs
 node checks/subscription-protocol.mjs
