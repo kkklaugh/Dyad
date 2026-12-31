@@ -38,13 +38,17 @@ export async function readRegistry(base='https://stake-to-perk-preprod.vercel.ap
   const api=new URL(base);
   if(api.protocol!=='https:'||registryId!==undefined&&!valid(registryId))throw Error('Invalid registry request');
   const res=await fetch(api.origin+'/api/protocol/v1/registry/merchants'+(registryId?'/'+registryId:''),{
-    signal:AbortSignal.timeout(14000),credentials:'omit',redirect:'error',cache:'no-store'});
+    signal:AbortSignal.timeout(14000),referrerPolicy:'no-referrer',credentials:'omit',redirect:'error',cache:'no-store'});
   const data=await res.json();
-  if(!res.ok)throw Object.assign(Error(data.code||'registry-unavailable'),{status:res.status});
-  const rows=registryId?[data.entry]:data.entries;
-  if(data.network!=='preprod'||data.networkMagic!==1||data.apiVersion!=='1'||data.policyId!==policy||
-     !Array.isArray(rows)||!rows.every(e=>valid(e.registryId)&&(!registryId||registryId===e.registryId)&&
-       e.onChainRegistry===true&&typeof e.state.active==='boolean'&&Array.isArray(e.state.offers)&&e.metadata?.status))
+  if(!res.ok)throw Object.assign(Error(data?.code||'registry-unavailable'),{status:res.status});
+  const rows=registryId?[data?.entry]:data?.entries;
+  if(data?.network!=='preprod'||data.networkMagic!==1||data.apiVersion!=='1'||data.policyId!==policy||
+     !Array.isArray(rows)||!rows.every(e=>valid(e?.registryId)&&(!registryId||registryId===e.registryId)&&
+       e.onChainRegistry===true&&typeof e.state?.active==='boolean'&&Array.isArray(e.state.offers)&&
+       e.state.offers.every(o=>typeof o?.offerId==='string'&&/^[a-f0-9]{32}$/.test(o.offerId)&&
+         typeof o.minimumLovelace==='string'&&/^[1-9][0-9]{0,12}$/.test(o.minimumLovelace)&&
+         BigInt(o.minimumLovelace)>=2000000n&&BigInt(o.minimumLovelace)<=1000000000000n&&typeof o.enabled==='boolean')&&
+       e.metadata?.status&&(e.metadata.status!=='verified'||Array.isArray(e.metadata.offers)&&e.metadata.offers.every(o=>o?.offerId))))
     throw Error('Invalid registry response');
   return data;
 }

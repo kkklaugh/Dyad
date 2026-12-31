@@ -112,32 +112,44 @@ export const registryAddress='addr_test1wzwdhjuaykpqjzyqwpk00m82qcdedp798s3h5rej
 
 // Never dereference an arbitrary merchant URL from the server.
 async function presentation(state,resolveMetadata){
-  let bytes;
-  try{
-    const uri=Buffer.from(state.uriHex,'hex').toString('utf8');
-    const prefix='data:application/json;base64,';
-    bytes=uri.startsWith(prefix)?Buffer.from(uri.slice(prefix.length),'base64'):
-      await resolveMetadata?.(state.metadataHash,uri);
-  }catch{}
+  let uri,bytes;
+  try{uri=new TextDecoder('utf8',{fatal:true}).decode(Buffer.from(state.uriHex,'hex'))}
+  catch{return {status:'invalid'}}
+  const prefix='data:application/json;base64,';
+  if(uri.startsWith(prefix)){
+    const payload=uri.slice(prefix.length);
+    bytes=Buffer.from(payload,'base64');
+    if(!payload||bytes.toString('base64')!==payload)return {status:'invalid'};
+  }else{
+    try{bytes=await resolveMetadata?.(state.metadataHash,uri)}catch{}
+  }
   if(!(bytes instanceof Uint8Array))return {status:'unavailable'};
+  if(bytes.byteLength>32768)return {status:'invalid'};
   if(metadataHash(bytes)!==state.metadataHash)return {status:'mismatch'};
   try{
     const {name,offers=[]}=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
-    const label=x=>typeof x==='string'&&x.trim()&&x.length<=100;
-    need(label(name)&&Array.isArray(offers)&&offers.length<=24&&new Set(offers.map(o=>o.offerId)).size===offers.length,'Invalid labels');
-    return {status:'verified',name,offers:offers.map(({offerId,name,description=''})=>{
-      need(state.offers.some(o=>o.offerId===offerId)&&label(name)&&typeof description==='string'&&description.length<=500,'Invalid offer label');
-      return {offerId,name,description};
+    function label(x,optional=false){
+      need(typeof x==='string'&&!/[\p{Cc}\p{Cf}]/u.test(x),'Invalid characters');
+      const text=x.normalize('NFC').trim();
+      need((optional||text)&&[...text].length<=(optional?500:100),'Invalid length');
+      return text;
+    }
+    need(Array.isArray(offers)&&offers.length<=24&&new Set(offers.map(o=>o.offerId)).size===offers.length,'Invalid labels');
+    return {status:'verified',name:label(name),offers:offers.map(({offerId,name,description=''})=>{
+      need(state.offers.some(o=>o.offerId===offerId),'Invalid offer label');
+      return {offerId,name:label(name),description:label(description,true)};
     })};
   }catch{return {status:'invalid'}}
 }
 
 // The adapter supplies a complete current UTxO set, never a list of claimed merchants.
 export async function registryDirectory(snapshot,resolveMetadata){
-  const {networkMagic,utxos}=await snapshot(registryAddress);
+  const {networkMagic,utxos,observedTipBlock=null}=await snapshot(registryAddress);
   need(networkMagic===1&&Array.isArray(utxos),'Expected Preprod snapshot');
+  const observedAt=new Date(Date.now()).toISOString();
   const seen=new Set(),entries=[];
   for(const row of utxos){
+    need(row?.output?.address===registryAddress,'Wrong script address');
     const assets=row.output.amount;
     need(Array.isArray(assets)&&assets.length&&assets.every(a=>typeof a.unit==='string'),'Missing assets');
     const token=assets.find(a=>a.unit.startsWith(registryPolicy));
@@ -155,7 +167,7 @@ export async function registryDirectory(snapshot,resolveMetadata){
   }
   // Preprod has already minted a state. This policy has no burn path.
   need(entries.length>0,'Missing registry states');
-  return {network:'preprod',networkMagic,apiVersion:'1',policyId:registryPolicy,address:registryAddress,entries};
+  return {network:'preprod',networkMagic,observedAt,observedTipBlock,apiVersion:'1',policyId:registryPolicy,address:registryAddress,entries};
 }
 
 export async function koiosRegistrySnapshot(address){
@@ -167,10 +179,13 @@ export async function koiosRegistrySnapshot(address){
     return res.json();
   }
   const filter=encodeURIComponent(JSON.stringify([{policy_id:registryPolicy}]));
-  const [genesis,rows]=await Promise.all([get('genesis'),get('address_utxos?limit=101&asset_list=cs.'+filter,{_addresses:[address],_extended:true})]);
+  const [genesis,tips,rows]=await Promise.all([get('genesis'),get('tip'),get('address_utxos?limit=101&asset_list=cs.'+filter,{_addresses:[address],_extended:true})]);
   need(genesis.length===1&&genesis[0].networkid==='Testnet'&&String(genesis[0].networkmagic)==='1','Wrong network');
   need(Array.isArray(rows)&&rows.length<=100,'Incomplete directory');
-  return {networkMagic:1,utxos:rows.map(r=>{
+  const tip=tips?.[0],age=Date.now()/1000-tip?.block_time;
+  need(Array.isArray(tips)&&tips.length===1&&Number.isSafeInteger(tip?.block_no)&&tip.block_no>=0&&
+    Number.isSafeInteger(tip.block_time)&&age>=-15&&age<=180,'Invalid or stale tip');
+  return {networkMagic:1,observedTipBlock:tip.block_no,utxos:rows.map(r=>{
     need(r.address===address&&r.is_spent===false&&Array.isArray(r.asset_list)&&r.reference_script!==undefined,'Invalid ledger row');
     return {input:{txHash:r.tx_hash,outputIndex:r.tx_index},output:{
       address,scriptRef:r.reference_script,plutusData:r.inline_datum?.bytes,

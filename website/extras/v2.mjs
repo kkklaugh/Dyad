@@ -424,7 +424,6 @@ function renderRegistry(manage){
   if(!rows.length)box.append(make('p',manage?tr('無相符紀錄','No matching records'):tr('目前無啟用紀錄','No active entries')));
   for(const {registryId,metadata,state,txHash,outputIndex} of rows){
     const row=make('details');
-    row.style.overflowWrap='anywhere';
     const labels=metadata.status==='verified'?metadata:null;
     row.append(make('summary',(labels?.name||registryId.slice(-12))+' · r'+state.revision+' · '+(state.active?tr('啟用','Active'):tr('停用','Inactive'))),
       make('p',tr('僅供預覽，尚未開放鏈上登記操作或訂閱','Preview only. Registry writes and subscriptions unavailable.')),
@@ -433,9 +432,9 @@ function renderRegistry(manage){
       if(!manage&&!offer.enabled)continue;
       const label=labels?.offers?.find(o=>o.offerId===offer.offerId);
       const plan=make('details');
-      const amount=offer.minimumLovelace.padStart(7,'0');
-      plan.append(make('summary',(label?.name||offer.offerId)+' · ≥ '+amount.slice(0,-6)+'.'+amount.slice(-6)+' tADA'+(offer.enabled?'':tr(' · 停用',' · Disabled'))),
-        make('p',offer.offerId),make('p',label?.description));
+      plan.append(make('summary',(label?.name||offer.offerId)+' · ≥ '+tAda(offer.minimumLovelace)+(offer.enabled?'':tr(' · 停用',' · Disabled'))),
+        make('p',offer.offerId));
+      if(label?.description)plan.append(make('p',label.description));
       row.append(plan);
     }
     box.append(row);

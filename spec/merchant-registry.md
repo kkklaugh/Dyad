@@ -138,13 +138,13 @@ From the repository root, install Node 24 dependencies with
 `npm ci --prefix off-chain --ignore-scripts`. In a root-level ES module run
 
 ```js
-import {registryDirectory, koiosRegistrySnapshot} from './off-chain/scripts/merchant-registry.mjs';
+import {registryDirectory, koiosRegistrySnapshot, registryPolicy} from './off-chain/scripts/merchant-registry.mjs';
 import {registryResponse} from './website/core/scripts/protocol-api.mjs';
 const read = () => registryDirectory(koiosRegistrySnapshot);
 const snapshot = await read();
 console.log(snapshot.entries.map(e => [e.registryId, e.state.revision, e.state.active]));
 // Mount in a Fetch-compatible router at /api/protocol/v1/registry/merchants[/<registryId>].
-export const handle = request => registryResponse(request, read);
+export const handle = request => registryResponse(request, read, registryPolicy);
 ```
 
 No catalog, wallet, API key or Vercel runtime is needed. Pin the script hash
@@ -178,7 +178,7 @@ Hash exact bytes before decoding. Pass an optional second argument to
 `registryDirectory`, a trusted `(hash, uri) => Uint8Array` resolver backed by
 your content store. The default supports only inline
 `data:application/json;base64,` within the 256-byte URI limit. It never requests
-merchant-controlled URLs. Names allow 1–100 characters, optional descriptions
+merchant-controlled URLs. Reject Unicode controls and format characters. Trim and normalize to NFC. Metadata is limited to 32 KiB. Names allow 1–100 code points, optional descriptions
 up to 500. Only existing offer IDs may be labelled. Status is `verified`,
 `unavailable`, `invalid` or `mismatch`. Use IDs alone on failure. Metadata cannot
 override prices, keys, revision or visibility. Keep labels as plain text.

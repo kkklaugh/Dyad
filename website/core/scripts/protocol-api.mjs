@@ -125,15 +125,15 @@ export async function lookupReceipt(hash,expiry,clock=Date.now){
 }
 
 // Separate namespace. No legacy storage, identity session or catalog fallback.
-export async function registryResponse(req,read){
+export async function registryResponse(req,read,policy){
   const url=new URL(req.url);
   if(req.method!=='GET'||url.search)return protocolPrecheck(req).response;
   const match=/^\/api\/protocol\/v1\/registry\/merchants(?:\/([a-f0-9]{120}))?$/.exec(url.pathname);
-  if(!match)return respond({code:'invalid-registry-path'},400);
+  if(!match||match[1]&&!match[1].startsWith(policy))return respond({code:'invalid-registry-path'},400);
   try{
     const {entries,...source}=await read();
-    if(!match[1])return respond({...source,entries});
+    if(!match[1])return respond({...source,entries},200,true);
     const entry=entries.find(e=>e.registryId===match[1]);
-    return entry?respond({...source,entry}):respond({code:'registry-not-found'},404);
+    return entry?respond({...source,entry},200,true):respond({code:'registry-not-found'},404);
   }catch{return respond({code:'registry-unavailable'},503)}
 }

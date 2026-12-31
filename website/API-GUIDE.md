@@ -301,6 +301,7 @@ with Martin. Google identity and multi-wallet linking are future options.
 
 Use `GET /api/protocol/v1/registry/merchants` or append `/<registryId>`.
 Public GET and OPTIONS support cross-origin reads. No login or wallet required.
+The hosted reader coalesces concurrent reads and caches successful snapshots for five seconds. HTTP 200 responses may be cached another five seconds. Errors are uncached. `observedAt` is the original read time and `observedTipBlock` the parallel Koios tip, without an atomic snapshot guarantee. Tips older than 180 seconds or over 15 seconds ahead fail closed.
 The list includes inactive entries. HTTP 400 indicates invalid path/query,
 404 an absent unit and 503 an unavailable or inconsistent snapshot. Keep the
 legacy list usable and show a separate error. Never infer deactivation from 503.

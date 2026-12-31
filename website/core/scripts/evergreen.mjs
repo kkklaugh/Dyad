@@ -27,7 +27,7 @@ import {createAutopayChain,memberFeeScheme} from './autopay-chain.mjs';
 import {canonicalPreprod,evergreenAutopayScope,requireMonthlyCatalog,canOpenWithHeartbeat,freezeReadOnlyRequest} from './autopay-scope.mjs';
 import {createAutopayHealth,createAutopayHealthBridge} from './autopay-health.mjs';
 import {parsePartnerConfig,partnerPath,partnerPrecheck} from './partner-api.mjs';
-import {registryDirectory,koiosRegistrySnapshot} from './merchant-registry.mjs';
+import {registryDirectory,koiosRegistrySnapshot,registryPolicy} from './merchant-registry.mjs';
 import {registryResponse} from './protocol-api.mjs';
 import {receiptResponse,protocolPath,protocolPrecheck,merchantAction,evidenceAction,subscriptionAction,merchantReject} from './protocol-api.mjs';
 import {getVercelOidcToken} from '@vercel/oidc';
@@ -84,7 +84,7 @@ export async function evergreen(req) {
   if (protocol!=='https:' || (live ? origin!==canonical : !preview || origin===canonical)) return unavailable();
 
   if(scope.readOnly&&!freezeReadOnlyRequest(req))return unavailable('maintenance');
-  if(requestPath.startsWith('/api/protocol/v1/registry/'))return registryResponse(req,()=>registryDirectory(koiosRegistrySnapshot));
+  if(requestPath.startsWith('/api/protocol/v1/registry/'))return registryResponse(req,readRegistrySnapshot,registryPolicy);
   const key=v3Preview?env.DYAD_PAY_WALLET_V3_PREVIEW_SECRET:feePreview?env.DYAD_EVERGREEN_MEMBER_FEE_PREVIEW_SECRET:normalPreview?env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET:preview?env.DYAD_EVERGREEN_PREVIEW_SECRET:env.DYAD_EVERGREEN_SECRET;
   if (!/^[a-f0-9]{64}$/.test(key??'') || key===env.DYAD_CATALOG_SIGNING_SECRET ||
       (preview && key===env.DYAD_EVERGREEN_SECRET) || (normalPreview&&key===env.DYAD_EVERGREEN_PREVIEW_SECRET) || (feePreview&&(key===env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET||key===env.DYAD_EVERGREEN_PREVIEW_SECRET)) || (v3Preview&&[env.DYAD_EVERGREEN_MEMBER_FEE_PREVIEW_SECRET,env.DYAD_EVERGREEN_NORMAL_PREVIEW_SECRET,env.DYAD_EVERGREEN_PREVIEW_SECRET].includes(key)) || env.BLOB_READ_WRITE_TOKEN) return unavailable();
@@ -278,4 +278,14 @@ export async function evergreenSubscriptionVolume(){
   const {state}=await store.read();
   const owners=state.shops.filter(observesStake).map(shop=>walletIdentity(shop.address));
   return evergreenChain().volume(owners);
+}
+
+// Share only successful public reads across list and detail requests.
+let registryPending,registryCache;
+function readRegistrySnapshot(){
+  if(registryCache?.until>Date.now())return registryCache.data;
+  return registryPending??=registryDirectory(koiosRegistrySnapshot).then(data=>{
+    registryCache={data,until:Date.now()+5000};
+    return data;
+  }).finally(()=>{registryPending=undefined});
 }
