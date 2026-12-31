@@ -418,6 +418,10 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ## Daily changelog
 
+### 2027-01-01
+
+- [Unsigned Preprod CLI](../spec/reward-settlement.md#unsigned-preprod-preview). Two observed inputs, four projected follow-ups. Estimated fees 1.825953 tADA and unavailable state/deposit 7.809880. No reward quote or live endpoint. See the linked six-step caps and separate reward gates.
+
 ### 2026-12-31
 
 - [Terminal routing](../spec/reward-settlement.md#option-a-local-experiment) · Local Aiken and [signed CBOR emulator checks](../spec/reward-settlement.md#offline-transaction-check) only. Synthetic rewards, no live wallet or chain validation. No API changes. Never infer closure from Registry deactivation.

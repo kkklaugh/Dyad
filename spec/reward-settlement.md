@@ -294,7 +294,7 @@ parameters or encoding change. Funding the floor initially avoids a second fee.
 
 A separate simulated enrollment deliberately places 3000000 under this
 new script. The payer signs a transaction spending exactly the current
-receipt and one ordinary ADA-only enterprise input of their own covering
+receipt and one ordinary ADA-only enterprise or exact member base input covering
 the fee. Require separate ordinary collateral. Recreate the same script
 address, H.H token and inline datum with strictly less ADA. Pay the full
 original member address the ordinary input plus surplus minus fee.
@@ -303,7 +303,60 @@ The new outpoint supersedes the old one. Recheck the unique live unit.
 The script checks datum equality as Plutus Data. The fixture additionally
 checks byte equality. Skip uneconomic recovery in the client.
 
-Example in Lovelace: gross 1086360, fee 440136, net 646224. Change from
-30000000 is 30646224. The receipt retains 1913640. The separate 2000000
+Example in Lovelace: gross 1086360, fee 444201, net 642159. Change from
+30000000 is 30642159. The receipt retains 1913640. The separate 2000000
 stake deposit stays registered and the 12345678 principal stays unspent.
 No deregistration, deposit refund or final reward proof. No live use.
+
+### Unsigned Preprod preview
+
+Read-only CLI for two pinned public test outpoints. No wallet, signing,
+submission or v2 route. Use Node 24 with the locked off-chain dependencies,
+root Registry blueprint and fresh experimental Aiken build. From repo root:
+
+```sh
+NODE_PATH="$PWD/off-chain/node_modules" node experiments/reward-rights/preprod.mjs
+```
+
+Append `--cbor` for unsigned bodies in transaction envelopes. Never sign
+them. The lab still uses a dummy treasury and test manifest. This routing
+build explicitly requires positive receipt ADA and accepts the exact member
+base address for recovery fees in addition to enterprise. Exclude legacy
+hybrids during input selection. TopUp still requires enterprise.
+
+The [adapter](../experiments/reward-rights/preprod.mjs) reads Koios tip,
+epoch parameters, cost models, two ordinary unspent outputs, delegation,
+pool and reward accounts. Mesh evaluates scripts locally. It checks input
+sets, output floors, reference inputs for join, fee balance, collateral
+return and expiry. Only the preparation inputs exist. Later steps depend on
+projected output IDs. Empty script lookup means unknown. No withdrawal
+quote, no authorization, no claim of registration or ledger acceptance.
+
+Epoch 334, slot 143057099 sample in Lovelace. Fees may vary.
+
+| Action | Fee | Collateral at risk | Effect |
+|---|---:|---:|---|
+| Prepare merchant |168405|0|6500000 seed and 2054244 reserve |
+| Prepare member |168405|0|9800000 seed and 2211728 reserve |
+| Co-mint |508164|762246|Registry 2021390 and lifecycle 1874850 |
+| Join |476042|714063|4000000 principal, 1913640 receipt, 2000000 deposit |
+| Close |339392|509088|Preserve lifecycle ADA, irreversible |
+| Exit |165545|0|Only principal #0, return 3834455 to member |
+
+Total fees 1825953 including exit. Budget all 7809880 state and deposit
+funds as unavailable. No surplus at the floor. Closing the lifecycle
+does not automatically unlist the separate Registry. No deregistration.
+The pool reported margin 1 (100%) and merchant rewards 0. It is unsuitable
+for testing delegator income. Do not use these projections for a live run.
+
+Proposed gates only: six actions, 8 tADA state/deposit cap, 4 principal,
+2.5 fees and 1.5 cumulative collateral loss cap, stop on first failure.
+First establish a recoverable design or explicit risk decision, controlled
+test destinations, a suitable producing pool and reviewed signing flow.
+Refresh every input, account, pool, parameters and TTL after each confirmed
+step. Stop on missing evidence, stale state, excess costs or unknown
+submission. Never retry an uncertain submission. A separate approval would
+cover two additional withdrawals. Wait for active Set evidence and actual
+positive credit before closing, then another real credit for member payout.
+Observe for 3–4 epochs then reassess, without guaranteed rewards. No
+automatic subsidy, withdrawal, closure or change to final-reward policy.

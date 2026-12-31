@@ -102,7 +102,7 @@ const drain=(label,utxo,id,final)=>build(label,[ref(utxo),
 const before=await drain('before',open,'66',false)
 const after=await drain('after',closed,'88',true)
 const initial=['aa','ab','45','44','55','66','87','88','97','98','99'].map(id=>
-  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['87','88','97'].includes(id)?third:id==='45'?addr('60'+member):shop,new Value(30000000n)))
+  new Utxo(id.repeat(32),0,['44','98'].includes(id)?wallet:['87','88','97'].includes(id)?third:id==='45'?wallet:shop,new Value(30000000n)))
 const ledger=Emulator.create(info,{utxos:initial,slot:100000000,poolRegistrations:[{poolId:pool}]})
 function apply(l,tx){
   const result=l.submitTx(tx.signed)
@@ -114,7 +114,7 @@ apply(ledger,paired)
 const rich=ledger.snapshot()
 const over=await enroll(3000000n)
 apply(rich,over)
-const cash=fund('45',addr('60'+member))
+const cash=fund('45',wallet)
 const resize=next=>build('recover',[sign(member),spend.plutus({utxo:over.outputs[1],script:route,redeemer}),
   spend.pubKey({utxo:cash}),next],{address:wallet})
 const forged=C([1,1,C([seed.txHash,0]),hash(route),member,admin,C([base]),2000000n])
