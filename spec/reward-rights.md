@@ -147,4 +147,4 @@ must freeze merchant withdrawals without member signatures. Only previously
 settled balances keep their original split. All unpaid or delayed credits
 go to the member. Exact earning attribution (C) requires authenticated
 complete history and replay protection. B is an optional dispute path.
-Neither validator implements closure. Never fund these experiments.
+Neither original validator implements closure. See the separate [Option A experiment](reward-settlement.md#option-a-local-experiment). Never fund these experiments.

@@ -420,6 +420,8 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ### 2026-12-31
 
+- [Terminal routing](../spec/reward-settlement.md#option-a-local-experiment) · Offline handler tests only. No API changes. Never infer closure from Registry deactivation.
+
 - Bilingual review draft · [Option A](../spec/reward-settlement.md) proposed for new terms only. No runtime changes. Keep translations and wire examples in the same commit.
 
 - [c82626d](https://github.com/kkklaugh/Dyad/commit/c82626de99aaf716d5cf59b775be57106461ac45) · Isolated certificate experiment merged. [Permanent closure and settlement choices](../spec/reward-settlement.md) · Research only. No live reward collection or change to existing rights.

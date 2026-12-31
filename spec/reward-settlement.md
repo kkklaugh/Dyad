@@ -124,3 +124,66 @@ No hosted API is a trusted oracle.
   sponsor costs, treasury governance and final residual handling before
   launch. New fees require new terms. Existing key-key positions cannot
   be redirected by a script. Member payment keys alone control principal.
+
+## Option A local experiment
+
+[Source and fixtures](../experiments/reward-rights/validators/terminal.ak) ·
+[繁體中文](../docs/zh-TW/reward-settlement.md#local-a)
+
+**Never register or fund.** No production transaction path. This third
+experiment is independent of the two earlier scripts. From
+`experiments/reward-rights` with Aiken v1.1.24 and stdlib v4.0.0:
+
+```sh
+aiken check -m 'terminal.{..}'
+aiken build
+node -e "const v=require('./plutus.json').validators; for(const h of ['mint','spend'])require('node:assert').equal(v.find(x=>x.title==='terminal.lifecycle.'+h).hash,'db595365759803ad71c3da7d9ec32e8daec93df2598fcbb8f204dcbb')"
+```
+
+1. **One new unit, one selected offer.** Co-mint exactly the existing
+   [Registry](merchant-registry.md#identity-and-state) token and a lifecycle
+   token with the same 32-byte seed transaction name. Both use input index
+   zero. The pinned Registry policy independently enforces genesis and
+   signatures. The lifecycle policy checks the Registry script output,
+   enabled rule, minimum, payee, pool and admin. Only the unique lifecycle
+   output at its own script holds the open inline terms. Version 1 pins
+   300 bps (cap 500) and a dummy treasury. No later issue, burn, migration
+   or second covered offer for that Registry. Existing units cannot opt in.
+2. **Join.** Pin the network and the exact release code. Apply routing to
+   the full terms, member key and one-time funding outpoint. The resulting
+   script hash identifies the enrollment. Require both live reference
+   inputs, matching active listing and open lifecycle. Only combined fresh
+   registration with pinned pool and Always Abstain passes. Require member
+   signature, one enterprise seed, 2 ADA fixture deposit, member change and
+   a member-key principal output at or above minimum with that script stake
+   hash. No standalone delegation or deregistration. A witnessless prior
+   registration blocks opening. Never adopt it. The member can spend
+   principal without either validator or a merchant signature.
+3. **Close.** Only the original admin signs the state transition. Consume
+   the token and recreate exactly the same output with closed=true. No
+   withdrawal, certificate or mint in that transaction. Closed cannot be
+   spent, so its minimum ADA stays locked permanently. No per-member
+   signature. Registry relisting cannot restore the open token.
+4. **Drain.** Require the sole live lifecycle reference and exact terms.
+   Ignore catalog visibility. Before closure require admin approval. With
+   150000001 Lovelace gross, pay merchant 145500001 and treasury 4500000.
+   After closure pay 150000001 to the bound member only, even for delayed
+   credits. A separate key-controlled enterprise input funds fees with
+   exact change. The sponsor may be anyone. No principal input, mint,
+   second withdrawal, certificate or extra payout. The ledger binds the
+   executing script to the withdrawal credential. Reusing the terminal
+   reference for later credits is intended. Full drains and spent sponsor
+   inputs prevent replay of the same funds. No separate epoch cursor is
+   claimed for this aggregate-only path.
+
+**Trust boundary.** Pin both script identities independently. The routing
+template hash before parameter application is not an enrollment ID.
+Wrong or missing evidence must halt signing and display unknown. Stale
+CIP-31 references fail ledger resolution after a close consumes open state,
+even within a block. The script cannot check liveness of a fabricated
+off-chain context. Tests invoke handlers with synthetic contexts, without
+joint Registry execution, ledger ordering, real deposits, budget, min-ADA
+or finality checks. No proof of source stake, ongoing principal, exclusive
+funding or earning epoch. No abandonment path, dust rescue, refund,
+governance agreement or live treasury. Legacy key positions are unchanged.
+Next validate co-mint and competing transactions in an offline ledger.
