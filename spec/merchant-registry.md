@@ -183,7 +183,7 @@ up to 500. Only existing offer IDs may be labelled. Status is `verified`,
 `unavailable`, `invalid` or `mismatch`. Use IDs alone on failure. Metadata cannot
 override prices, keys, revision or visibility. Keep labels as plain text.
 
-## Transaction adapter (candidate)
+## Transaction adapter
 
 Use Node 24 and Aiken 1.1.24. From `website/` run `bash bootstrap.sh` to
 assemble the existing workspace and extract only the registry validators
@@ -201,7 +201,7 @@ Mount the resulting `registryFetch(request)` under HTTPS for
 off-chain dependencies alongside the bundle. Serve the built
 `merchant.registry.mjs`, `merchant.protocol.mjs`, `registry-guard.mjs`,
 `autopay-assemble-guard.mjs` and `v2.subscription.mjs` together.
-[Wallet examples](../website/API-GUIDE.md#registry-transactions-candidate-only).
+[Wallet examples](../website/API-GUIDE.md#registry-transactions).
 The deployment adapter adds host and freeze admission. No server key,
 catalog approval or Registry database participates in building a transaction.
 
@@ -239,5 +239,5 @@ catalog approval or Registry database participates in building a transaction.
 - Both phases rebuild the transaction with the same absolute expiry and
   verify its hash before assembling witnesses. A quote is valid for up to
   180 slots. Local tests exercise a 24-rule quote and a smaller lifecycle.
-  Real wallet stake signing, live reference input indexing and active
-  cross-epoch evidence still require Preprod acceptance.
+  The [Preprod lifecycle](../website/API-GUIDE.md#2026-12-31) verified live
+  reference indexing. Physical wallet signing and cross-epoch evidence remain open.

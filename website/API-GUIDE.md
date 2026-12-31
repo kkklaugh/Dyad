@@ -6,7 +6,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 | --- | --- | --- |
 | Verify on-chain merchants | Public readers | [Registry directory](#registry-directory) |
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
-| Register or subscribe on-chain (candidate) | External CIP-30 wallet | [Operations](#registry-transactions-candidate-only) |
+| Register or subscribe on-chain | External CIP-30 wallet | [Operations](#registry-transactions) |
 | Manage a shop from your own site | Merchant with a CIP-30 wallet | [Merchant guide](MERCHANT-PROTOCOL.md) · [JavaScript SDK](extras/merchant.protocol.mjs) |
 | Subscribe or exit | Member with a CIP-30 wallet | [Stake subscriptions](#stake-subscriptions) · [SDK](extras/v2.subscription.mjs) |
 | Inspect selected active stake | Holder of payment and stake keys | [Two-level evidence](#two-level-evidence) |
@@ -329,7 +329,7 @@ V2 Stake lets visitors expand active plans. Merchant settings show records
 matching the connected admin and stake keys, including inactive records.
 This comparison is for display only. Existing v1–v4 receipts and exact exits retain their original semantics.
 
-### Registry transactions (candidate only)
+### Registry transactions
 
 Use the existing **Stake** section on `/v2/merchant`. Connect an external
 CIP-30 wallet on Preprod. Expand **Register on-chain**, enter the public name
@@ -412,14 +412,30 @@ It returns `signedCbor` for local submission. Use a trusted HTTPS host since
 assembly receives valid witnesses. No signing keys are transmitted. HTTP 400
 covers invalid rules, missing collateral, mismatched delegation or incomplete
 witnesses. Refresh on 409 stale references or changed quotes. HTTP 503 leaves
-the outcome unverified. See [wire format and self-hosting](../spec/merchant-registry.md#transaction-adapter-candidate).
+the outcome unverified. See [wire format and self-hosting](../spec/merchant-registry.md#transaction-adapter).
 
 ## Daily changelog
 
 ### 2026-12-31
 
 - Review update · Registry position, evidence and exit reads request Koios script bytecode for historical inline datums. Confirmed writes also clear when a later revision has replaced them.
-- Candidate · Registry quote/assemble, reference-bound subscriptions and V2 wallet flow. Local Preprod fixtures only. No live write or member transaction.
+- [Reward Rights](../spec/reward-rights.md) and [economics](../spec/reward-economics.md) · Local Aiken experiment only. No reward API, fee collection or changes to existing positions.
+- [8b77ba3](https://github.com/kkklaugh/Dyad/commit/8b77ba39e2502353e200068a9024787f50f41d35) · Registry writes and subscriptions deployed. Preprod setup preceded the fragmented-input fix. The five remaining transactions used the reviewed local API and SDK with dedicated test keys. Deployed HTTP reads confirmed the disabled record and spent position. Browser wallet interaction was simulated.
+
+| Step | Preprod hash and output | Block | Fee (Lovelace) |
+|---|---|---:|---:|
+| Register stake, delegate, fund member | `ad284b56b4ee7c40c61f3a9ed587f5e4d9b2acbb19d91596253c82319dc6b700#1` | 5594492 | 180549 |
+| Register rev0 | `529d5145dd2ab7f90ad561f96a8fe572916e2a38f7c3663cc18fea49a7a613c6#0` | 5594597 | 330820 |
+| Update rev1 | `b37c09d89521ab4740e6fd4274df6ac8d8948bf67baa18ce47d42bcb9b3070a4#0` | 5594600 | 325345 |
+| Subscribe | `d21740ef43425db056df2129a2177e83fab240324a7f674077c50fbf7298cc4a#0` | 5594603 | 186753 |
+| Disable rev2 | `00e83e61fd973d9ff0072b35bfb80d870933972f1f86a5d1f62346208959d962#0` | 5594607 | 325093 |
+| Exit after disable | `5931734875b9601a68a796b429290f370c5ab77e7b85f0f8407b45ab21f1e64d#0` | 5594609 | 165545 |
+
+All figures in Lovelace. Fees total 1514105. Stake deposit 2000000,
+Registry locked 2784260, collateral lost 0. The 12345678 position kept its
+rev1 reference and returned 12180133. Bob's 10 tADA and the earlier 2.5 tADA
+Registry remained unspent. Epoch 334 only, no active snapshot or reward claim.
+
 - [ac9f4bd](https://github.com/kkklaugh/Dyad/commit/ac9f4bd3900c9a3e11c63c3bb4cc9b78dced9021) · Registry reads deployed. Canonical SDK returned the inactive revision 2 below. Five legacy shops remained separate and the Utxos Club v4 exit remained spent.
 
 - [Registry PoC](../spec/merchant-registry.md) · Preprod lifecycle verified on [cd84679](https://github.com/kkklaugh/Dyad/commit/cd84679caaceea90ddde771c13e78de2f34e53fa). No change to deployed routes or catalog IDs. See [Leo pool examples](#selected-output-examples-for-a-leo-pool-merchant).

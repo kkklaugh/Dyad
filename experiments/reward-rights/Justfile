@@ -1,0 +1,8 @@
+build:
+    aiken build
+
+test:
+    aiken check
+
+clean:
+    rm -rf build plutus.json

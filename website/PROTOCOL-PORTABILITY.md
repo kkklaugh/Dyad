@@ -87,7 +87,7 @@ A split spends the old output while replacements may remain pending.
 L1 continuity during this gap requires joint specification and acceptance
 with Martin. Google identity and multi-wallet linking are future options.
 
-## Merchant registry candidate
+## Merchant registry
 
 - **spec/** · [Identity, datum schema and flow](../spec/merchant-registry.md).
 - **contracts/** · `on-chain/validators/merchant_registry.ak` includes mint and spend tests. Export CIP-57 through `blueprint/plutus.json`.
@@ -104,9 +104,9 @@ with Martin. Google identity and multi-wallet linking are future options.
   subscriptions separate until their transaction flows are verified.
 - **Verification** · `checks/registry-directory.mjs` exercises SDK and gateway
   with provider fixtures. The previously minted inactive Preprod state was
-  read via the local bundle. No live active listing or registry UI write was tested.
+  read via the local bundle. See the later [six Preprod receipts](API-GUIDE.md#2026-12-31) for active and disabled reads, historical reference and exit. Live browser signing remains untested.
 
-### Registry transaction candidate
+### Registry transactions
 
 - `core/scripts/registry-tx.mjs` composes the Mesh plans, fresh Preprod
   reads, verified ordinary inputs, STP exit and witness assembly. A standalone
@@ -120,6 +120,18 @@ with Martin. Google identity and multi-wallet linking are future options.
   receipt journal in the integrating client.
 - `checks/registry-transactions.mjs` exercises the public gateway with
   simulated chain data, real script evaluation and disposable Ed25519
-  fixtures. [Rebuild instructions](../spec/merchant-registry.md#transaction-adapter-candidate).
+  fixtures. [Rebuild instructions](../spec/merchant-registry.md#transaction-adapter).
   Hosted dual-proof challenges still use the existing replay store. Registry
   transactions and independent output verification do not require that store.
+
+## Reward Rights · local only
+
+- **spec/** · [Scope and termination evidence](../spec/reward-rights.md) and
+  [economic assumptions](../spec/reward-economics.md). No governance agreement.
+- **contracts/ and tests/** · `experiments/reward-rights/validators/rights.ak`
+  contains the withdrawal predicate and fixtures. Build inside that package.
+  Its local blueprint stays outside the production contract and web builds.
+- **Future adapters** · Agree on attribution and closure evidence first.
+  Verify network, delegation, spend authority, fee funding and output minima
+  independently. Reuse the public API and existing wallet UI after review.
+  No SDK or hosting dependency in the experiment.
