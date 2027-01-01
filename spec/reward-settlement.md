@@ -2,7 +2,7 @@
 
 [繁體中文](../docs/zh-TW/reward-settlement.md) · [Language sync](../docs/zh-TW/README.md#sync)
 
-Preprod experiment. See the [candidate adapter](#settlement-adapter) and confirmed enrollment below. See [Reward Rights](reward-rights.md),
+Preprod experiment. See the [deployed Preprod adapter](#settlement-adapter) and confirmed enrollment below. See [Reward Rights](reward-rights.md),
 [economics](reward-economics.md), [API scope](../website/API-GUIDE.md)
 and [portable components](../website/PROTOCOL-PORTABILITY.md).
 
@@ -343,7 +343,7 @@ Close and exact exit require later approval. Close preserves state and does not 
 
 [API usage](../website/API-GUIDE.md#reward-rights) · [Preprod receipts](../website/API-GUIDE.md#2027-01-01). The four confirmed transactions end at enrollment. No withdrawal, closure or principal exit was submitted for this enrollment.
 
-The candidate reads a base-address enrollment by Registry unit and exact join transaction. Output 0 carries the member payment key and script stake hash H. Output 1 must have issued H.H. Resolve its current unique receipt and the lifecycle policy plus Registry seed name at their script addresses. Re-encode both inline datums and reapply routing to the terms, member, base stake key and funding seed. Match H. Return both units, current outpoints, CBOR datums and balances in decimal Lovelace. Current Registry metadata and listing status do not override these terms. Validate results against a complete Preprod ledger source. A hosted response alone does not prove ownership or finality.
+The deployed API reads a base-address enrollment by Registry unit and exact join transaction. Output 0 carries the member payment key and script stake hash H. Output 1 must have issued H.H. Resolve its current unique receipt and the lifecycle policy plus Registry seed name at their script addresses. Re-encode both inline datums and reapply routing to the terms, member, base stake key and funding seed. Match H. Return both units, current outpoints, CBOR datums and balances in decimal Lovelace. Current Registry metadata and listing status do not override these terms. Validate results against a complete Preprod ledger source. A hosted response alone does not prove ownership or finality.
 
 For creation epoch E, pending through E+1. Active requires the unspent output and matching Set history for the current epoch, pool and sufficient active stake. Exited refers to spent principal. Missing history stays unknown. Terminal is independent and irreversible. Only the registered account's actual rewards_available authorizes an amount, never an estimate from stake. The balance covers the whole script credential and cannot identify the earning epoch or exclude third-party credits. Missing account evidence yields null or HTTP 503. Missing canonical state blocks construction.
 

@@ -5,7 +5,7 @@
 Dyad and Ouro Pass are intended as core modules of one open protocol.
 This inventory covers the Dyad implementation visible here. Ouro Pass
 interfaces, implementation choices and repository layout remain open for
-joint review. Nothing has been moved or published as a standalone package.
+joint review. The export kit and comparison vectors are on main. No standalone package has been published. Go and Ouro Pass interoperability remains unverified.
 
 ## Portable Preprod kit
 
@@ -224,6 +224,6 @@ with Martin. Google identity and multi-wallet linking are future options.
 
 [Permanent closure and settlement choices](../spec/reward-settlement.md) · Preprod enrollment confirmed. No live reward collection or change to legacy rights.
 
-### Settlement candidate
+### Settlement adapter on Preprod
 
 Build the isolated Aiken package before website assembly. Keep its compiled lifecycle and parameterized routing templates separate from the main Registry blueprint and frozen runtimes. Move enrollment verification and settlement construction in `core/scripts/reward-tx.mjs` with its Mesh dependencies. Replace the Koios query transport in `evergreen-chain.mjs`, parameter reads and ordinary input verification with equivalent full ledger reads. Preserve exact token, inline datum, outpoint, active Set and account semantics. The HTTP adapter is `registry-tx.mjs`, browser checks are in `registry-guard.mjs`, the SDK in `extras/merchant.registry.mjs` and UI in `extras/v2.mjs`. Run `checks/registry-transactions.mjs` after web assembly and gateway bundling. [API and fixtures](API-GUIDE.md#reward-rights).

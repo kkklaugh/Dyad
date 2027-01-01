@@ -153,7 +153,7 @@ POST `/evidence/challenge` 傳上述四欄加 network，依首次出現順序去
 
 ## 真實驗收界線
 
-[永久終止與收益轉向](reward-settlement.md#local-a)已通過本機 Aiken 與[已簽署 CBOR 模擬帳本檢查](reward-settlement.md#離線交易驗證)，收益由模擬器注入，實際分帳仍待驗證，候選端點見下節。Registry 停用不能當作永久終止。
+[永久終止與收益轉向](reward-settlement.md#local-a)已通過本機 Aiken 與[已簽署 CBOR 模擬帳本檢查](reward-settlement.md#離線交易驗證)，收益由模擬器注入，實際分帳仍待驗證，Preprod 端點見下節。Registry 停用不能當作永久終止。
 參閱[小額提領與押金安全](reward-settlement.md#小額提領與押金安全)。本機可延後或自願補差額，未開放註銷退款。
 [ALFA 唯讀預覽與風險上限](reward-settlement.md#preprod-未簽署交易預覽)只建構未簽署 CBOR，四筆預估占用 9.939180 tADA，獨立測試金庫已參與共同鑄造，未實際提領。
 [押金收據](reward-settlement.md#押金收據)新版[本機差額回收](reward-settlement.md#收據差額回收)示例另留 1.913640 ADA，與 2 ADA 質押押金分開，無退款 API。
@@ -162,11 +162,11 @@ Preprod 已驗註冊、委託及準備會員資金，Registry 註冊、更新、
 
 <a id="reward-api"></a>
 
-## 收益權查詢與結算（Preprod 候選）
+## 收益權查詢與結算（Preprod 已發布）
 
 收益收據核對區塊、交易雜湊、有效期限及 CBOR 有效旗標。確認腳本第二階段失敗時回 HTTP 200 與 `failed`，結束等待。缺少 CBOR 或明示的 `valid_contract` 與 CBOR 矛盾時回 503，只重查收據，勿重送交易。舊收據路徑維持原行為。
 
-沿用商家管理及我的訂閱頁的「收益權」，輸入 Registry ID 與加入交易雜湊。公開查詢不必連接錢包。在支援候選的 HTTPS 來源下使用 [Registry SDK](../../website/extras/merchant.registry.mjs)。原站尚未發布這組路徑。下列識別碼只供唯讀查詢。
+沿用商家管理及我的訂閱頁的「收益權」，輸入 Registry ID 與加入交易雜湊。公開查詢不必連接錢包。原站（`origin` 為 `https://stake-to-perk-preprod.vercel.app`）已提供 [Registry SDK](../../website/extras/merchant.registry.mjs) 及結算介面。以下新合約部位已實測加入及查詢，尚未跨期驗證真實收益分帳、永久終止或本金退出。舊雙金鑰部位沿用原流程。下列識別碼只供唯讀查詢。
 
 ```js
 import {readRewards, rewardIntent, quoteRegistry, assembleRegistry, rewardReceipt}
@@ -198,7 +198,9 @@ async function checkSubmission(q) {
 [四筆交易完整雜湊、區塊及費用](../../website/API-GUIDE.md#2027-01-01)均已確認。Epoch 335 唯讀查核仍 pending，可提領 0。[結算規格](reward-settlement.md#結算介面)只完成本機模擬，未實領或退出。
 
 <a id="portable"></a>
-## 自架 Preprod 與 Go 對照案例（2027/1/1 候選）
+## 自架 Preprod 與 Go 對照案例（2027/1/1 已合併）
+
+匯出工具與向量已納入 main，尚未與 Martin 實測 Go 或 Ouro Pass 對接。
 
 維護者從專案根目錄用 Aiken v1.1.24 和 Node 24 建構。匯出路徑必須尚未存在，兩份 CIP-57 檔案的 SHA-256 都要符合版本。拿到匯出目錄的人只需 Node，從該目錄的 npm ci 開始，保留開發依賴。
 

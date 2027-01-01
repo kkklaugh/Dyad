@@ -6,7 +6,7 @@
 
 給 Jim、Leo、Martin 與開發者。Dyad 與 Ouro Pass 的共同介面仍待討論，沒有預設對方的程式架構。先讀[永久終止與結算](reward-settlement.md)，再看[收益權與押金](reward-rights.md)、[經濟試算](reward-economics.md)與[Preprod API 操作手冊](API.md)。
 
-**會議先決定兩件事**。商家是否接受正式終止後放棄所有未結算收益？商家失聯時，誰有權在何種公開條件下終止？A 是 Jim 的首版提案，待 Leo、Martin 確認。現行官網尚未啟用此規則。
+**會議先決定兩件事**。商家是否接受正式終止後放棄所有未結算收益？商家失聯時，誰有權在何種公開條件下終止？A 是 Jim 的首版提案，待 Leo、Martin 確認。Preprod 官網已提供新合約部位的[收益權查詢與結算介面](API.md#reward-api)。真實跨期收益分配與永久終止仍待驗收，舊部位維持原條款。
 
 ## 可移植核心與分工建議
 

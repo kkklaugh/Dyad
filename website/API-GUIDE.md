@@ -419,7 +419,7 @@ the outcome unverified. See [wire format and self-hosting](../spec/merchant-regi
 
 ## Reward rights
 
-Preprod candidate. Use the [Registry SDK](extras/merchant.registry.mjs) with a compatible HTTPS origin. Public POST `/api/protocol/v1/registry/rewards` accepts `{network:"preprod",registryId,joinHash}`. No wallet required. The example reads a real enrollment through a local candidate adapter. The new routes are not on the live site yet.
+Available on Preprod in the merchant and subscription views. Use the [Registry SDK](extras/merchant.registry.mjs) with a compatible HTTPS origin. Public POST `/api/protocol/v1/registry/rewards` accepts `{network:"preprod",registryId,joinHash}`. No wallet required. The example reads a confirmed enrollment with `origin` set to `https://stake-to-perk-preprod.vercel.app`. Cross-epoch rewards, real payouts, permanent closure and principal exit for this enrollment remain unverified.
 
 ```js
 import {readRewards, rewardIntent, quoteRegistry, assembleRegistry, rewardReceipt}

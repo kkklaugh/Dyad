@@ -2,7 +2,7 @@
 
 [中文入口](README.md) · [英文規格](../../spec/reward-rights.md) · [經濟模型](reward-economics.md) · [終止結算](reward-settlement.md)
 
-本頁原始 rights.ak 實驗與後來的 terminal.ak 分開。Preprod 已確認的加入和候選 API 見[結算介面](reward-settlement.md#結算介面)。
+本頁原始 rights.ak 實驗與後來的 terminal.ak 分開。Preprod 已確認的加入和已發布的查詢與結算 API 見[結算介面](reward-settlement.md#結算介面)。
 
 **僅限本機。請勿註冊、轉入資金或當成主網合約。** 金庫使用測試雜湊，沒有可用的完整收益路徑。使用 Aiken v1.1.24 在 `experiments/reward-rights` 執行 `aiken check` 和 `aiken build`。CIP-57 產物留在該套件，不進正式網站或錢包。
 
