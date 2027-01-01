@@ -100,7 +100,7 @@ export async function receiptResponse([,hash,slot],clock=Date.now){
   }catch{return respond({code:'read-unavailable'},503);}
 }
 
-export async function lookupReceipt(hash,expiry,clock=Date.now){
+export async function lookupReceipt(hash,expiry,clock=Date.now,verifyIncluded){
   const query=async(path,options={})=>{
     const response=await fetch('https://preprod.koios.rest/api/v1/'+path,{
       ...options,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)
@@ -121,8 +121,13 @@ export async function lookupReceipt(hash,expiry,clock=Date.now){
   }
   if(Array.isArray(rows)&&!rows.length)return {txHash:hash,status:pastWindow?'expired':'awaiting-index'};
   if(!Array.isArray(rows)||rows.length!==1||rows[0].tx_hash!==hash||!Number.isSafeInteger(rows[0].block_height)||
-    rows[0].block_height<1||rows[0].valid_contract===false)throw Error();
-  return {txHash:hash,status:'included',block:rows[0].block_height};
+    rows[0].block_height<1)throw Error();
+  const {block_height:block,valid_contract:reported}=rows[0];
+  // Only reward receipts verify the ledger validity bit and expose Phase-2 failures.
+  if(!verifyIncluded&&reported===false)throw Error();
+  const valid=verifyIncluded?await verifyIncluded(block):true;
+  if(verifyIncluded&&reported!==undefined&&reported!==valid)throw Error('receipt mismatch');
+  return {txHash:hash,status:valid?'included':'failed',block};
 }
 
 // Separate namespace. No legacy storage, identity session or catalog fallback.

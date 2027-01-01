@@ -191,11 +191,11 @@ import {readRewards,rewardIntent,rewardReceipt} from '../public/merchant.registr
  const principal={...row(addr('20'+member.hash+h),4000000,joinHash),epoch_no:9};
  const state=closed=>tagged(life,seed,C([terms,closed?T([]):C([])]),closed?'77'.repeat(32):seed,1);
  let current=state(false),amount='0';
- let included;
+ let included,disagree=false;
  const original=globalThis.fetch;
  globalThis.fetch=(url,init)=>{
    const path=new URL(url).pathname.split('/').at(-1);
-   if(path==='tx_info')return Response.json([{tx_hash:included.getId(),block_height:555}]);
+   if(path==='tx_info')return Response.json([{tx_hash:included.getId(),block_height:555,valid_contract:disagree?!included.isValid():included.isValid()}]);
    if(path==='tx_cbor')return Response.json([{block_height:555,cbor:included.toCbor()}]);
    if(path==='utxo_info')return Response.json([principal,receipt]);
    if(path==='asset_utxos')return Response.json([current,receipt]);
@@ -222,6 +222,10 @@ import {readRewards,rewardIntent,rewardReceipt} from '../public/merchant.registr
  assert.equal((await rewardReceipt(normal)).status,'included');
  included=Serialization.Transaction.fromCbor(included.toCbor().replace(/f5f6$/,'f4f6'));
  assert.equal((await rewardReceipt(normal)).status,'failed');
+ assert.equal((await fetch(canonicalPreprod+'/api/protocol/v1/subscriptions/receipts/'+normal.txHash+'/'+normal.expiresAtSlot,{method:'GET'})).status,503);
+ disagree=true;
+ await assert.rejects(rewardReceipt(normal),/registry-unavailable/);
+ disagree=false;
  await assert.rejects(preview(buyer,'close'),/wrong-owner/);
  await commit(await preview(seller,'close'),admin);
  current=state(true);

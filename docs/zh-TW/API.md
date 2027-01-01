@@ -164,6 +164,8 @@ Preprod 已驗註冊、委託及準備會員資金，Registry 註冊、更新、
 
 ## 收益權查詢與結算（Preprod 候選）
 
+收益收據核對區塊、交易雜湊、有效期限及 CBOR 有效旗標。確認腳本第二階段失敗時回 HTTP 200 與 `failed`，結束等待。缺少 CBOR 或明示的 `valid_contract` 與 CBOR 矛盾時回 503，只重查收據，勿重送交易。舊收據路徑維持原行為。
+
 沿用商家管理及我的訂閱頁的「收益權」，輸入 Registry ID 與加入交易雜湊。公開查詢不必連接錢包。在支援候選的 HTTPS 來源下使用 [Registry SDK](../../website/extras/merchant.registry.mjs)。原站尚未發布這組路徑。下列識別碼只供唯讀查詢。
 
 ```js

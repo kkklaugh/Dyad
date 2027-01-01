@@ -453,6 +453,8 @@ See [evidence and failure semantics](../spec/reward-settlement.md#settlement-ada
 
 ### 2027-01-01
 
+Reward receipts verify the indexed block, hash, expiry and CBOR validity bit. A confirmed Phase-2 failure returns HTTP 200 with `failed` and ends polling. Missing CBOR or a conflicting explicit `valid_contract` returns 503. Recheck without resubmitting. Legacy receipt routes are unchanged.
+
 - [e5cd95b](https://github.com/kkklaugh/Dyad/commit/e5cd95b8e26247d38c68a5b2ae5905b87e3e8a5b) · Four confirmed ALFA transactions. Independent test vault, no collateral loss. Fees 1359940, principal 4000000, state and deposits 9939180 Lovelace. No confirmed withdrawal, terminal closure, exit or active snapshot for this enrollment.
 - [Settlement candidate](#reward-rights) · Local API, signed fixture CBOR and simulated wallet only. Read-only Preprod check at epoch 335 returned pending and zero available.
 

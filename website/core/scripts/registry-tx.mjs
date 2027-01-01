@@ -150,13 +150,13 @@ export async function registryTransaction(req,phase){
   if(phase==='reward-receipt'){
     const {network,txHash,expiresAtSlot}=data??{};
     check(network==='preprod'&&typeof txHash==='string'&&hash32.test(txHash)&&Number.isSafeInteger(expiresAtSlot)&&expiresAtSlot>0);
-    const result=await lookupReceipt(txHash,expiresAtSlot);
-    if(result.status==='included'){
-      const [row]=await evergreenChain().query('tx_cbor',{_tx_hashes:[txHash]});
+    const result=await lookupReceipt(txHash,expiresAtSlot,Date.now,async block=>{
+      const [row,extra]=await evergreenChain().query('tx_cbor',{_tx_hashes:[txHash]});
+      if(extra||!row?.cbor||row.block_height!==block)throw Error('missing receipt evidence');
       const tx=Serialization.Transaction.fromCbor(row.cbor);
-      check(row.block_height===result.block&&tx.getId()===txHash&&Number(tx.body().ttl())===expiresAtSlot);
-      if(!tx.isValid())result.status='failed';
-    }
+      if(tx.getId()!==txHash||Number(tx.body().ttl())!==expiresAtSlot)throw Error('receipt mismatch');
+      return tx.isValid();
+    });
     return Response.json({...result,network,apiVersion:'1'},{headers:{'cache-control':'no-store','access-control-allow-origin':'*'}});
   }
   if(phase==='rewards'){
