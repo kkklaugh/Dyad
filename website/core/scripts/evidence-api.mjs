@@ -38,7 +38,15 @@ export async function evidenceApi(action,input,{origin,caller,clock,seal,open,co
   if(!Array.isArray(listed))return listed;
   const {epoch,observedTipBlock,positions}=await chain.membershipEvidence(member,claim.outpoints);
   if(clock()>=claim.expires)return reject('expired',409);
-  const rows=positions.map(({owner,...row})=>{
+  const rows=resolveMerchants(positions,listed);
+  return reply({scope:'selected-outpoints',ownershipVerified:true,subject:member,
+    nonce:claim.nonce,poolId:claim.poolId,merchantId:claim.merchantId,epoch,observedTipBlock,
+    positions:rows,...aggregateEvidence(claim,epoch,rows)});
+}
+
+// A chain-only reader has no legacy listing to bind an owner to a catalog ID.
+export function resolveMerchants(positions,listed=[]){
+  return positions.map(({owner,...row})=>{
     if(row.registry)return {...row,merchantId:row.registry.registryId};
     if(!owner)return row;
     const matches=listed.filter(s=>{
@@ -47,7 +55,4 @@ export async function evidenceApi(action,input,{origin,caller,clock,seal,open,co
     });
     return matches.length===1?{...row,merchantId:matches[0].id}:{...row,status:'unknown'};
   });
-  return reply({scope:'selected-outpoints',ownershipVerified:true,subject:member,
-    nonce:claim.nonce,poolId:claim.poolId,merchantId:claim.merchantId,epoch,observedTipBlock,
-    positions:rows,...aggregateEvidence(claim,epoch,rows)});
 }

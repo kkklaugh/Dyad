@@ -451,6 +451,18 @@ See [evidence and failure semantics](../spec/reward-settlement.md#settlement-ada
 
 ## Daily changelog
 
+### 2027-01-01 · Portable v1 candidate
+
+[Export, install, start and verify](PROTOCOL-PORTABILITY.md#portable-preprod-kit).
+Same Registry HTTP paths, explicit SDK origin, no new hosted route. The evidence
+schema now also accepts the pinned Registry policy plus a 32-byte asset name.
+Local unsigned Registry quote and seven [Go comparison cases](../portable/vectors.json)
+passed. Independent Koios reads at epoch 335 showed revision 0, a pending
+4 tADA enrollment with zero withdrawable rewards, a live legacy 10 tADA output
+and an exited 12.345678 tADA Registry output. No signatures, submissions,
+reward collection or cross-epoch integration were tested in this check.
+
+
 ### 2027-01-01
 
 Reward receipts verify the indexed block, hash, expiry and CBOR validity bit. A confirmed Phase-2 failure returns HTTP 200 with `failed` and ends polling. Missing CBOR or a conflicting explicit `valid_contract` returns 503. Recheck without resubmitting. Legacy receipt routes are unchanged.

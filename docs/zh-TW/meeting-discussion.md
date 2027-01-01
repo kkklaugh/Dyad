@@ -155,3 +155,7 @@ Catalyst：待確認合適輪次、資格、里程碑與團隊責任／預算；
 - [原 Preprod 示範](https://stake-to-perk-preprod.vercel.app/v2)
 
 本會議文件是討論快照，正式工程細節以對應 commit 與共同確認後的版本化規格為準。
+
+## 2027/1/1 對接進度（待共同驗收）
+
+[獨立 Node 操作與向量](API.md#portable)已在隔離目錄完成公開 Preprod 唯讀查驗及離線未簽署報價。請共同核對 Go 與 Node 七組輸出、雙憑證證明格式、重播保護、回滾與等待期資格。Ouro Pass 尚未對接，跨期獎勵另待觀察。建議共用 spec/、contracts/、core/、sdk/、tests/，各方的鏈資料來源與部署留在 adapters/。

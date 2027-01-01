@@ -196,3 +196,29 @@ async function checkSubmission(q) {
 4. 核對預覽及風險，使用者同意後才呼叫 CIP-30 signTx(unsignedCbor, true)。`assemble` 重送原請求並加 txHash、expiresAtSlot、witness。錢包自行 submitTx(signedCbor)。`reward-receipt` 帶 network、txHash、expiresAtSlot，回報 awaiting-index、included、failed 或 expired。結果不明勿重送，收錄後重新查驗。
 
 [四筆交易完整雜湊、區塊及費用](../../website/API-GUIDE.md#2027-01-01)均已確認。Epoch 335 唯讀查核仍 pending，可提領 0。[結算規格](reward-settlement.md#結算介面)只完成本機模擬，未實領或退出。
+
+<a id="portable"></a>
+## 自架 Preprod 與 Go 對照案例（2027/1/1 候選）
+
+維護者從專案根目錄用 Aiken v1.1.24 和 Node 24 建構。匯出路徑必須尚未存在，兩份 CIP-57 檔案的 SHA-256 都要符合版本。拿到匯出目錄的人只需 Node，從該目錄的 npm ci 開始，保留開發依賴。
+
+```sh
+(cd on-chain && aiken build)
+mkdir -p blueprint
+cp on-chain/plutus.json blueprint/plutus.json
+(cd experiments/reward-rights && aiken build)
+node portable/export.mjs ../stp-v1
+cd ../stp-v1
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm test
+node check.mjs --live
+```
+
+npm test 使用模擬資料走原 SDK、路由及建構器，解碼未簽署註冊 CBOR。最後一行在程序內啟動同一處理器，只讀公開鏈資料。epoch 335 查到 Registry revision 0、4 tADA 仍 pending、可領 0、舊 10 tADA 尚在、另一筆 12.345678 tADA 已退出。沒有簽名、送交易或跨期驗收。
+
+把 stp.mjs 匯出的 registryFetch 掛到自己的 HTTPS Fetch 主機，沿用 /api/protocol/v1/registry/* 及 GET /api/protocol/v1/subscriptions/receipts/*。用 scripts/merchant.registry.mjs 時務必明傳自己的 HTTPS origin，省略可能連至官網。每個程序在載入前可設定 STP_KOIOS_BASE，須為結尾有 / 的 HTTPS Koios 相容 Preprod API。可用 `STP_KOIOS_BASE=https://fixture.invalid/v1/ npm test` 離線測試替換。其他資料格式需轉接，仍須信任來源的完整性與最終性。
+
+observeSelected 使用[共同請求格式](../../website/membership-evidence.schema.json)與鏈上 Registry ID，回傳 ownershipVerified:false。沒有目錄對照的舊商家歸屬維持 unknown。正式驗證須自行提供 evidenceApi 的來源綁定、挑戰封裝、單次 nonce 原子消耗與兩份 CIP-8 驗證。套件不含舊私有目錄、Partner 權限或全帳戶搜尋。
+
+Go 端讀取[七組向量](../../portable/vectors.json)，每案用 refs 指向 positions，取代範例 request.outpoints 的交易雜湊及索引。模擬列只供測試，不接受客戶端自報金額。相同會員雙憑證下先依 outpoint 去重，同池同 Set epoch 才認列，使用任意精度整數比較 expected。原一萬拆五千與原五千再加五千皆為一級一萬、二級五千。直接委託別池時兩級各五千。pending、exited 不計，unknown 或有效期別矛盾時 totals 為 null。其他商家的同池部位只進第一級。詳見[移植分工](../../website/PROTOCOL-PORTABILITY.md#go-interoperability-checklist)。

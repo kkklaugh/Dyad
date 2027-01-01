@@ -1,0 +1,232 @@
+{
+  "request": {
+    "network": "preprod",
+    "address": "001111111111111111111111111111111111111111111111111111111122222222222222222222222222222222222222222222222222222222",
+    "poolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+    "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab",
+    "outpoints": [
+      {
+        "txHash": "0101010101010101010101010101010101010101010101010101010101010101",
+        "outputIndex": 0
+      },
+      {
+        "txHash": "0202020202020202020202020202020202020202020202020202020202020202",
+        "outputIndex": 0
+      }
+    ]
+  },
+  "epoch": 335,
+  "positions": {
+    "split": {
+      "txHash": "0101010101010101010101010101010101010101010101010101010101010101",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "direct",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "22222222222222222222222222222222222222222222222222222222",
+      "creationEpoch": 330,
+      "confirmedBlock": 500,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v"
+    },
+    "assigned": {
+      "txHash": "0202020202020202020202020202020202020202020202020202020202020202",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "assigned",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 501,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab"
+    },
+    "original": {
+      "txHash": "0303030303030303030303030303030303030303030303030303030303030303",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "direct",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "22222222222222222222222222222222222222222222222222222222",
+      "creationEpoch": 330,
+      "confirmedBlock": 502,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v"
+    },
+    "added": {
+      "txHash": "0404040404040404040404040404040404040404040404040404040404040404",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "assigned",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 503,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab"
+    },
+    "otherPool": {
+      "txHash": "0505050505050505050505050505050505050505050505050505050505050505",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "direct",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "22222222222222222222222222222222222222222222222222222222",
+      "creationEpoch": 330,
+      "confirmedBlock": 504,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool1yv3jxgeryv3jxgeryv3jxgeryv3jxgeryv3jxgeryv3jx76umwa"
+    },
+    "pending": {
+      "txHash": "0606060606060606060606060606060606060606060606060606060606060606",
+      "outputIndex": 0,
+      "status": "pending",
+      "kind": "assigned",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 335,
+      "confirmedBlock": 505,
+      "snapshotEpoch": null,
+      "snapshotPoolId": null,
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab"
+    },
+    "unknown": {
+      "txHash": "0707070707070707070707070707070707070707070707070707070707070707",
+      "outputIndex": 0,
+      "status": "unknown"
+    },
+    "oldEpoch": {
+      "txHash": "0808080808080808080808080808080808080808080808080808080808080808",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "assigned",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 507,
+      "snapshotEpoch": 334,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab"
+    },
+    "otherShop": {
+      "txHash": "0909090909090909090909090909090909090909090909090909090909090909",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "assigned",
+      "principalLovelace": "5000000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 508,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+      "merchantId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  },
+  "cases": [
+    {
+      "name": "split 10k",
+      "refs": [
+        "split",
+        "assigned",
+        "assigned"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "5000000000",
+          "assignedLovelace": "5000000000",
+          "level1Lovelace": "10000000000",
+          "level2Lovelace": "5000000000"
+        }
+      }
+    },
+    {
+      "name": "add 5k",
+      "refs": [
+        "original",
+        "added"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "5000000000",
+          "assignedLovelace": "5000000000",
+          "level1Lovelace": "10000000000",
+          "level2Lovelace": "5000000000"
+        }
+      }
+    },
+    {
+      "name": "other pool",
+      "refs": [
+        "otherPool",
+        "assigned"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "0",
+          "assignedLovelace": "5000000000",
+          "level1Lovelace": "5000000000",
+          "level2Lovelace": "5000000000"
+        }
+      }
+    },
+    {
+      "name": "pending",
+      "refs": [
+        "original",
+        "pending"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "5000000000",
+          "assignedLovelace": "0",
+          "level1Lovelace": "5000000000",
+          "level2Lovelace": "0"
+        }
+      }
+    },
+    {
+      "name": "unknown",
+      "refs": [
+        "original",
+        "unknown"
+      ],
+      "expected": {
+        "status": "unknown",
+        "totals": null
+      }
+    },
+    {
+      "name": "epoch mismatch",
+      "refs": [
+        "original",
+        "oldEpoch"
+      ],
+      "expected": {
+        "status": "unknown",
+        "totals": null
+      }
+    },
+    {
+      "name": "different merchant",
+      "refs": [
+        "assigned",
+        "otherShop"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "0",
+          "assignedLovelace": "10000000000",
+          "level1Lovelace": "10000000000",
+          "level2Lovelace": "5000000000"
+        }
+      }
+    }
+  ]
+}

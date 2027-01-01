@@ -7,6 +7,84 @@ This inventory covers the Dyad implementation visible here. Ouro Pass
 interfaces, implementation choices and repository layout remain open for
 joint review. Nothing has been moved or published as a standalone package.
 
+## Portable Preprod kit
+
+From a checkout, the release maintainer needs Node 24 and Aiken v1.1.24.
+Build both CIP-57 inputs from locked sources. Export checks both file hashes
+before creating a **new** directory. Review changes to either hash against the
+deployed scripts before accepting a new version.
+
+```sh
+(cd on-chain && aiken build)
+mkdir -p blueprint
+cp on-chain/plutus.json blueprint/plutus.json
+(cd experiments/reward-rights && aiken build)
+node portable/export.mjs ../stp-v1
+cd ../stp-v1
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm test
+node check.mjs --live
+```
+
+A recipient of the exported directory starts at `npm ci` with Node only.
+Keep dev dependencies for build and the pinned npm layout. No Dyad account,
+signing key, Blob, Vercel or HTTP listener is needed. The offline check uses
+a synthetic wallet and provider, the real SDK, Fetch handler and transaction
+builder, and decodes the unsigned registration CBOR. Try
+`STP_KOIOS_BASE=https://fixture.invalid/v1/ npm test` to check transport replacement.
+The live check reads public Preprod data only. It exercises the SDK through
+an in-process origin, checks a historical Registry subscription and a legacy
+position, and reports available rewards separately from snapshot status.
+
+### Hosting and trust
+
+- Mount the named `registryFetch(request)` export from `stp.mjs` on the existing
+  HTTPS `/api/protocol/v1/registry/*` and GET `/api/protocol/v1/subscriptions/receipts/*`
+  paths. Use standard Fetch Request/Response and enforce body limits at ingress.
+  For example, a Fetch host can use `import {registryFetch} from './stp.mjs'; export default {fetch: registryFetch}`.
+  No Vercel rewrite is needed. This is a handler, not a complete deployment.
+  Import `scripts/merchant.registry.mjs` in Node and pass your HTTPS origin
+  explicitly to readRegistry, readRewards, quoteRegistry and receipt helpers.
+  assembleRegistry uses the quote base. Omitted origins can select the hosted
+  default. Browser use requires bundling the SDK dependencies as in website bootstrap.
+- One trusted Koios-compatible API per process, configured before import via
+  `STP_KOIOS_BASE` (HTTPS, trailing slash). Preserve magic 1 and Koios semantics
+  for genesis, head, parameters, transactions with scripts and inline data,
+  UTxOs, account balances and snapshots. Other providers need a translation
+  adapter. Provider completeness and finality are trust assumptions. Never
+  accept a caller-specified upstream. A provider exception or unknown amount
+  cannot authorize access or a withdrawal.
+- `publicPosition(hash,index)` returns chain facts. `observeSelected(request)`
+  accepts a Registry unit and the [v1 request](membership-evidence.schema.json).
+  It deduplicates before querying, returns `ownershipVerified:false`, and
+  does not issue a nonce. Never pass that result as a successful signed exchange.
+  The exported evidenceApi needs the host's origin binding, clock, seal/open,
+  atomic single-use consume and both CIP-8 proof verifiers. No issuer is bundled.
+  The legacy catalog, Partner access, whole-account discovery and legacy subscription
+  writes are outside this kit. Missing legacy owner mappings remain unknown.
+  Importing a shared worker does not expose Pay or Wallet routes.
+
+### Go interoperability checklist
+
+Use [vectors.json](../portable/vectors.json) with the schema above. For each
+case resolve refs against positions, then compare status and totals with expected.
+The request illustrates the first selection. For other cases replace outpoints
+with the corresponding txHash/outputIndex pairs. Rows simulate provider observations
+under the same payment and stake subject, never HTTP input or signatures.
+Use arbitrary-precision decimal Lovelace strings. Deduplicate by outpoint before
+snapshot checks. Count only active rows in the requested pool and Set epoch.
+Level 1 includes direct plus all assigned, level 2 only that merchant's assigned.
+Pending and exited contribute nothing. Unknown or mismatched active epoch yields
+null totals. A matching number grants no benefit by itself.
+
+Proposed shared tree: spec/ for schema and signing bytes, contracts/ for Aiken
+and CIP-57 releases, core/ for evidence and builders, sdk/ for client modules,
+tests/ for vectors and unsigned CBOR checks, adapters/ for Fetch, provider,
+nonce storage and deployment. Martin and Dyad still need to compare Go results,
+agree on proof transport, rollback/finality and pending continuity, and test
+cross-epoch evidence together. No Ouro Pass or Mainnet acceptance is implied.
+
 ## Current boundary
 
 Paths below are relative to `website/`. [API guide](API-GUIDE.md) records

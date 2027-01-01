@@ -9,7 +9,7 @@
     "amount":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
     "credential":{"type":"string","pattern":"^[0-9a-f]{56}$"},
     "pool":{"type":"string","pattern":"^pool1[0-9a-z]{51}$"},
-    "merchant":{"type":"string","pattern":"^[0-9a-f]{32}$"},
+    "merchant":{"type":"string","pattern":"^([0-9a-f]{32}|9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993[0-9a-f]{64})$"},
     "nonce":{"type":"string","pattern":"^[A-Za-z0-9_-]{22}$"},
     "outpoint":{
       "type":"object","required":["txHash","outputIndex"],

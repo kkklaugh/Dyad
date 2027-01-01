@@ -1,5 +1,7 @@
 # 共同協議討論入口｜繁體中文
 
+[自架 Preprod 與 Go 對照案例](API.md#portable) · [英文移植清單](../../website/PROTOCOL-PORTABILITY.md#portable-preprod-kit)
+
 [共同會議草案與待決議事項](meeting-discussion.md)
 
 給祐韶、Leo、Martin 與開發者。Dyad 與 Ouro Pass 的共同介面仍待討論，沒有預設對方的程式架構。先讀[永久終止與結算](reward-settlement.md)，再看[收益權與押金](reward-rights.md)、[經濟試算](reward-economics.md)與[Preprod API 操作手冊](API.md)。
