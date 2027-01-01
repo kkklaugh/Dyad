@@ -153,9 +153,44 @@ POST `/evidence/challenge` 傳上述四欄加 network，依首次出現順序去
 
 ## 真實驗收界線
 
-[永久終止與收益轉向](reward-settlement.md#local-a)已通過本機 Aiken 與[已簽署 CBOR 模擬帳本檢查](reward-settlement.md#離線交易驗證)，收益由模擬器注入，未驗證實際錢包或上鏈，沒有新增 API。Registry 停用不能當作永久終止。
+[永久終止與收益轉向](reward-settlement.md#local-a)已通過本機 Aiken 與[已簽署 CBOR 模擬帳本檢查](reward-settlement.md#離線交易驗證)，收益由模擬器注入，實際分帳仍待驗證，候選端點見下節。Registry 停用不能當作永久終止。
 參閱[小額提領與押金安全](reward-settlement.md#小額提領與押金安全)。本機可延後或自願補差額，未開放註銷退款。
-[ALFA 唯讀預覽與風險上限](reward-settlement.md#preprod-未簽署交易預覽)只建構未簽署 CBOR，四筆預估占用 9.939180 tADA，獨立金庫證明待驗，未開放提領。
+[ALFA 唯讀預覽與風險上限](reward-settlement.md#preprod-未簽署交易預覽)只建構未簽署 CBOR，四筆預估占用 9.939180 tADA，獨立測試金庫已參與共同鑄造，未實際提領。
 [押金收據](reward-settlement.md#押金收據)新版[本機差額回收](reward-settlement.md#收據差額回收)示例另留 1.913640 ADA，與 2 ADA 質押押金分開，無退款 API。
 
 Preprod 已驗註冊、委託及準備會員資金，Registry 註冊、更新、會員訂閱、停用及退出。12.345678 tADA 退出實退 12.180133，保留 revision 1 歷史引用。六筆共費 1.514105 tADA。候選 SDK 搭配獨立測試簽章器上鏈，部署後 HTTP 唯讀核對。瀏覽器錢包操作為模擬，未跨 epoch，沒有驗證主網、真實收益分配、永久終止或 Ouro Pass 整合。
+
+<a id="reward-api"></a>
+
+## 收益權查詢與結算（Preprod 候選）
+
+沿用商家管理及我的訂閱頁的「收益權」，輸入 Registry ID 與加入交易雜湊。公開查詢不必連接錢包。在支援候選的 HTTPS 來源下使用 [Registry SDK](../../website/extras/merchant.registry.mjs)。原站尚未發布這組路徑。下列識別碼只供唯讀查詢。
+
+```js
+import {readRewards, rewardIntent, quoteRegistry, assembleRegistry, rewardReceipt}
+  from './merchant.registry.mjs'
+const registryId = '9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a99931f810d565424b15d1b2735809589525ba59b973458a97ac750392386e229c5d3'
+const joinHash = '7b4a89f8f3704f8803bec365e1e45bea6258a27f593fc2895a229268a46cfc25'
+const e = await readRewards(registryId, joinHash, origin)
+console.log(e.terminal, e.stakeStatus, e.snapshotEpoch, e.availableLovelace)
+
+// Separate user-approved actions only. No automatic signing or retries.
+async function preview(action, wallet, evidence) {
+  return quoteRegistry(wallet, rewardIntent(action, evidence), origin)
+}
+async function assemble(q, cip30WitnessHex) {
+  return (await assembleRegistry(q, cip30WitnessHex)).signedCbor
+}
+async function checkSubmission(q) {
+  return rewardReceipt(q, origin)
+}
+```
+
+路徑以 `/api/protocol/v1/registry/` 為前綴，均採 POST JSON。
+
+1. `rewards` 帶 network="preprod"、registryId、joinHash。核對 account、lifecycle、receipt、position、terminal、stakeStatus、snapshotEpoch 及 availableLovelace。未知為 null，零為字串 "0"，兩者都不可提領。
+2. `quote` 帶 network、wallet、intent。錢包提供 networkId 0、base changeAddress 十六進位與 utxos CBOR 十六進位陣列。腳本交易須同一找零地址的普通費用輸入與獨立抵押品。只有退出可省略 utxos。
+3. `reward-withdraw` 在未終止時由原管理者簽章，終止後由會員簽章。金額太小收到 `accumulate-rewards` 時等待累積。`reward-close` 由原管理者永久終止整個方案，所有會員未結與未來收益歸各會員。`reward-exit` 僅花費該會員 joinHash#0，原地址收回本金扣費，不註銷、不退押金。
+4. 核對預覽及風險，使用者同意後才呼叫 CIP-30 signTx(unsignedCbor, true)。`assemble` 重送原請求並加 txHash、expiresAtSlot、witness。錢包自行 submitTx(signedCbor)。`reward-receipt` 帶 network、txHash、expiresAtSlot，回報 awaiting-index、included、failed 或 expired。結果不明勿重送，收錄後重新查驗。
+
+[四筆交易完整雜湊、區塊及費用](../../website/API-GUIDE.md#2027-01-01)均已確認。Epoch 335 唯讀查核仍 pending，可提領 0。[結算規格](reward-settlement.md#結算介面)只完成本機模擬，未實領或退出。

@@ -2,7 +2,7 @@
 
 [繁體中文](../docs/zh-TW/reward-settlement.md) · [Language sync](../docs/zh-TW/README.md#sync)
 
-Research only. No new terms, endpoint or authority. See [Reward Rights](reward-rights.md),
+Preprod experiment. See the [candidate adapter](#settlement-adapter) and confirmed enrollment below. See [Reward Rights](reward-rights.md),
 [economics](reward-economics.md), [API scope](../website/API-GUIDE.md)
 and [portable components](../website/PROTOCOL-PORTABILITY.md).
 
@@ -310,6 +310,8 @@ No deregistration, deposit refund or final reward proof. No live use.
 
 ### Unsigned Preprod preview
 
+Historical plan before the four approved transactions. [Actual results](../website/API-GUIDE.md#2027-01-01) supersede its estimates and proof status. Do not replay.
+
 Use Node 24, locked off-chain dependencies, the Registry blueprint and a fresh experimental Aiken build. From repo root run
 
 ```sh
@@ -336,3 +338,13 @@ ALFA (unchanged IOG3 delegation on the old credential), margin 0, epoch 332 had 
 First four fees 1360185. The last preparation outputs are independent collateral returned intact on success. Stop at first failure, maximum single exposure 785300. State, minimum receipt and script deposit tie up 7939180 with no recovery here. Budget the separate merchant registration deposit too, total 9939180 exceeds 8 tADA. Seek 10 tADA approval plus 4 principal, 2 fees and 1.5 collateral loss cap. No deregistration or refund. No signing, submission or public API.
 
 Close and exact exit require later approval. Close preserves state and does not unlist Registry. Six fees 1871210 exclude withdrawals. Observe 3–4 epochs then reassess active Set and actual positive credit before ordinary settlement, then require new credit after closure for member settlement. No guaranteed rewards, automatic subsidies or withdrawal quotes. Unknown accounts stay blocked.
+
+## Settlement adapter
+
+[API usage](../website/API-GUIDE.md#reward-rights) · [Preprod receipts](../website/API-GUIDE.md#2027-01-01). The four confirmed transactions end at enrollment. No withdrawal, closure or principal exit was submitted for this enrollment.
+
+The candidate reads a base-address enrollment by Registry unit and exact join transaction. Output 0 carries the member payment key and script stake hash H. Output 1 must have issued H.H. Resolve its current unique receipt and the lifecycle policy plus Registry seed name at their script addresses. Re-encode both inline datums and reapply routing to the terms, member, base stake key and funding seed. Match H. Return both units, current outpoints, CBOR datums and balances in decimal Lovelace. Current Registry metadata and listing status do not override these terms. Validate results against a complete Preprod ledger source. A hosted response alone does not prove ownership or finality.
+
+For creation epoch E, pending through E+1. Active requires the unspent output and matching Set history for the current epoch, pool and sufficient active stake. Exited refers to spent principal. Missing history stays unknown. Terminal is independent and irreversible. Only the registered account's actual rewards_available authorizes an amount, never an estimate from stake. The balance covers the whole script credential and cannot identify the earning epoch or exclude third-party credits. Missing account evidence yields null or HTTP 503. Missing canonical state blocks construction.
+
+Rebuild at quote and assembly. A stale lifecycle reference, balance or body fails with 409. Closure consumes the unique state and preserves value and terms. Withdrawal references that state, so a closure mined first invalidates a pending open withdrawal. One ordinary fee input and separate collateral are required. Exact mode only. Floor the vault cut at 300 bps before closure, pay the remainder to the merchant, and pay the entire balance to the member after closure. Wait below minimum output (400 accumulate-rewards). No automatic sponsorship. Exit only spends the exact member output, independent of available rewards. No deregistration. Receipts check indexed block and CBOR validity, not permanent finality.

@@ -6,6 +6,7 @@ Cardano **Preprod only** · [Daily changelog](#daily-changelog) · [Protocol por
 
 | Goal | Who calls | Reference |
 | --- | --- | --- |
+| Inspect and settle script rewards | Public read, role-specific CIP-30 actions | [Reward rights](#reward-rights) |
 | Verify on-chain merchants | Public readers | [Registry directory](#registry-directory) |
 | Browse shops or inspect an output | Anyone, including browsers | [Public reads](PROTOCOL-READ-API.md) |
 | Register or subscribe on-chain | External CIP-30 wallet | [Operations](#registry-transactions) |
@@ -416,11 +417,53 @@ covers invalid rules, missing collateral, mismatched delegation or incomplete
 witnesses. Refresh on 409 stale references or changed quotes. HTTP 503 leaves
 the outcome unverified. See [wire format and self-hosting](../spec/merchant-registry.md#transaction-adapter).
 
+## Reward rights
+
+Preprod candidate. Use the [Registry SDK](extras/merchant.registry.mjs) with a compatible HTTPS origin. Public POST `/api/protocol/v1/registry/rewards` accepts `{network:"preprod",registryId,joinHash}`. No wallet required. The example reads a real enrollment through a local candidate adapter. The new routes are not on the live site yet.
+
+```js
+import {readRewards, rewardIntent, quoteRegistry, assembleRegistry, rewardReceipt}
+  from './merchant.registry.mjs'
+const registryId = '9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a99931f810d565424b15d1b2735809589525ba59b973458a97ac750392386e229c5d3'
+const joinHash = '7b4a89f8f3704f8803bec365e1e45bea6258a27f593fc2895a229268a46cfc25'
+const e = await readRewards(registryId, joinHash, origin)
+console.log(e.terminal, e.stakeStatus, e.snapshotEpoch, e.availableLovelace)
+
+// Separate user-approved actions only. No automatic signing or retries.
+async function preview(action, wallet, evidence) {
+  return quoteRegistry(wallet, rewardIntent(action, evidence), origin)
+}
+async function assemble(q, cip30WitnessHex) {
+  return (await assembleRegistry(q, cip30WitnessHex)).signedCbor
+}
+async function checkSubmission(q) {
+  return rewardReceipt(q, origin)
+}
+```
+
+The merchant and subscriptions views use these same two identifiers. Supply a CIP-30 snapshot with networkId 0, base changeAddress hex and utxos in CBOR hex. Only exit can omit utxos. POST `/api/protocol/v1/registry/quote` with network, wallet and intent from rewardIntent. The server reconstructs the enrollment. Wallet funding for script actions needs a plain fee input plus independent plain collateral at the change address. Review the exact outputs, risk and fee. After explicit consent use wallet signTx(unsignedCbor, true), POST to the sibling `assemble` with the same request plus txHash, expiresAtSlot and witness. Only the wallet submits signedCbor. Poll `reward-receipt` with network, txHash and expiresAtSlot for awaiting-index, included, failed or expired. Never resubmit on uncertainty. Refresh the enrollment after inclusion.
+
+- `reward-withdraw` requires a positive balance and exact lifecycle reference. Open terms pay merchant and test vault. After closure the enrolled member receives all rewards. Wait on `accumulate-rewards`. No automatic TopUp.
+- `reward-close` requires the original admin. Irreversible for **all** enrollments of the lifecycle. It redirects even unsettled prior credits and does not unlist Registry.
+- `reward-exit` spends only joinHash#0, returning principal less fee to the original member base address. It does not deregister, refund deposits or erase later reward rights.
+
+See [evidence and failure semantics](../spec/reward-settlement.md#settlement-adapter). Never use this flow for legacy key-key positions.
+
 ## Daily changelog
 
 ### 2027-01-01
 
-- [ALFA unsigned preview](../spec/reward-settlement.md#unsigned-preprod-preview) · Four live ordinary inputs. First four actions project 1.360185 tADA fees and 9.939180 unavailable including new merchant registration. Independent test vault proofs pending. No live endpoint or withdrawal.
+- [e5cd95b](https://github.com/kkklaugh/Dyad/commit/e5cd95b8e26247d38c68a5b2ae5905b87e3e8a5b) · Four confirmed ALFA transactions. Independent test vault, no collateral loss. Fees 1359940, principal 4000000, state and deposits 9939180 Lovelace. No confirmed withdrawal, terminal closure, exit or active snapshot for this enrollment.
+- [Settlement candidate](#reward-rights) · Local API, signed fixture CBOR and simulated wallet only. Read-only Preprod check at epoch 335 returned pending and zero available.
+
+| Preprod · Epoch 334 | Transaction | Block | Fee (Lovelace) |
+|---|---|---:|---:|
+| Merchant + ALFA | [1f810d565424b15d1b2735809589525ba59b973458a97ac750392386e229c5d3](https://preprod.cardanoscan.io/transaction/1f810d565424b15d1b2735809589525ba59b973458a97ac750392386e229c5d3) | 5596376 | 186665 |
+| Member funding | [4d3bee54ff8445e91907c9eafafb8977c8fe1635bd6506ab180e845860177a37](https://preprod.cardanoscan.io/transaction/4d3bee54ff8445e91907c9eafafb8977c8fe1635bd6506ab180e845860177a37) | 5596378 | 168405 |
+| Registry #0 + lifecycle #1 | [b4c4627bc00560d28b6a500459832e4ab7801f097a8afec76441f10e8950efc9](https://preprod.cardanoscan.io/transaction/b4c4627bc00560d28b6a500459832e4ab7801f097a8afec76441f10e8950efc9) | 5596379 | 523288 |
+| Principal #0 + receipt #1 | [7b4a89f8f3704f8803bec365e1e45bea6258a27f593fc2895a229268a46cfc25](https://preprod.cardanoscan.io/transaction/7b4a89f8f3704f8803bec365e1e45bea6258a27f593fc2895a229268a46cfc25) | 5596382 | 481582 |
+
+- [ALFA unsigned preview](../spec/reward-settlement.md#unsigned-preprod-preview) · Four live ordinary inputs. First four actions project 1.360185 tADA fees and 9.939180 unavailable including new merchant registration. Historical estimate. See confirmed fees above. No live withdrawal.
 
 ### 2026-12-31
 

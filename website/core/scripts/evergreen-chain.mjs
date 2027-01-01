@@ -388,7 +388,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       stakeStatus:account.status==='registered'?(currentPool?'delegated':'registered'):'unregistered'};
   }
   return {
-    membershipEvidence,tip,stakeTip,txInfo,stakeSlot,delegatedPool,registered,verifyMerchant,
+    query,membershipEvidence,tip,stakeTip,txInfo,stakeSlot,delegatedPool,registered,verifyMerchant,
     // Batch only public merchant reward accounts (caller filters catalog).
     async publicMerchantPools(owners){
       if(!owners.length)return new Map();

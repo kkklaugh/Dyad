@@ -1,6 +1,7 @@
 // Stateless. Both phases reconstruct the same transaction from fresh ledger data.
 import {Cardano,Serialization} from '@cardano-sdk/core';
 import {TxBuilder,collateral,collateralReturn,referenceInput,validity,message,output,minCoin,cst} from '@meshsdk/core';
+import {enrollment,balances,buildReward} from './reward-tx.mjs';
 import blueprint from './registry-blueprint.mjs';
 import {merchantRegistry,registryPolicy,registryAddress,koiosRegistrySnapshot,registryDirectory,metadataHash,presentation} from './merchant-registry.mjs';
 import {assembleWalletWitness,decodeWallet,verifiedJoinInputs,createKoiosPreprodReads,record,parseProtocol} from '../worker-beta/unsigned-preprod.ts';
@@ -8,7 +9,7 @@ import {buildEvergreenExit} from '../worker-beta/evergreen-preprod.ts';
 import {evergreenChain} from './evergreen-chain.mjs';
 import {assignedRegistry,binding,marker} from './registry-position.mjs';
 import {walletIdentity,hash32} from './evergreen-policy.mjs';
-import {merchantReject,jsonBody,registryAction,protocolPrecheck,registryResponse,receiptResponse} from './protocol-api.mjs';
+import {merchantReject,jsonBody,registryAction,protocolPrecheck,registryResponse,receiptResponse,lookupReceipt} from './protocol-api.mjs';
 
 function check(ok,code='invalid-request'){
  if(!ok)throw Object.assign(Error(code),{reason:code});
@@ -35,11 +36,12 @@ async function loadParameters(epoch){
 export async function buildRegistry({intent:i,wallet,network,expiresAtSlot},chain=evergreenChain()){
  const action=i?.action,register=action==='register',join=action==='join',exit=action==='exit';
  const member=walletIdentity(wallet?.changeAddress);
- check(network==='preprod'&&member&&['register','update','deactivate','join','exit'].includes(action));
+ check(network==='preprod'&&member&&['register','update','deactivate','join','exit','reward-close','reward-withdraw','reward-exit'].includes(action));
  if(!register)check(typeof i.registryId==='string'&&i.registryId.startsWith(registryPolicy)&&/^[a-f0-9]{120}$/.test(i.registryId));
- const payer=await decodeWallet(wallet,!exit);
+ const payer=await decodeWallet(wallet,!exit&&action!=='reward-exit');
  const head=await chain.stakeTip(),expires=expiresAtSlot??head.slot+180;
  check(Number.isSafeInteger(expires)&&expires>head.slot+5&&expires<=head.slot+180,'expired');
+ if(action.startsWith('reward-'))return buildReward(i,chain,head,payer,expires,parameters);
  const reads=createKoiosPreprodReads();
  if(exit){
   check(typeof i.txHash==='string'&&hash32.test(i.txHash)&&Number.isSafeInteger(i.outputIndex));
@@ -145,6 +147,25 @@ export async function registryTransaction(req,phase){
  try{
   let data;
   try{data=await jsonBody(req,400000)}catch{return merchantReject('invalid-json')}
+  if(phase==='reward-receipt'){
+    const {network,txHash,expiresAtSlot}=data??{};
+    check(network==='preprod'&&typeof txHash==='string'&&hash32.test(txHash)&&Number.isSafeInteger(expiresAtSlot)&&expiresAtSlot>0);
+    const result=await lookupReceipt(txHash,expiresAtSlot);
+    if(result.status==='included'){
+      const [row]=await evergreenChain().query('tx_cbor',{_tx_hashes:[txHash]});
+      const tx=Serialization.Transaction.fromCbor(row.cbor);
+      check(row.block_height===result.block&&tx.getId()===txHash&&Number(tx.body().ttl())===expiresAtSlot);
+      if(!tx.isValid())result.status='failed';
+    }
+    return Response.json({...result,network,apiVersion:'1'},{headers:{'cache-control':'no-store','access-control-allow-origin':'*'}});
+  }
+  if(phase==='rewards'){
+    check(data?.network==='preprod');
+    const chain=evergreenChain();
+    const {evidence}=await enrollment(data,chain,await chain.stakeTip());
+    try{await balances(evidence,chain)}catch{evidence.availableLovelace=null}
+    return Response.json({...evidence,apiVersion:'1'},{headers:{'cache-control':'no-store','access-control-allow-origin':'*'}});
+  }
   check(data?.intent&&(phase==='assemble'?Number.isSafeInteger(data.expiresAtSlot)&&typeof data.txHash==='string'&&hash32.test(data.txHash)&&typeof data.witness==='string':data.expiresAtSlot===undefined));
   const {previewRecord,...q}=await buildRegistry(data);
   let result=q;
@@ -154,7 +175,7 @@ export async function registryTransaction(req,phase){
   }
   return Response.json({...result,apiVersion:'1'},{headers:{'cache-control':'no-store, private','access-control-allow-origin':'*','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
  }catch(e){
-  const reason=e.reason??(e.code==='INSUFFICIENT_FUNDS'?'no-funds':/^(wallet-|witness-|no-funds|unverified-wallet|no-stake)/.test(e.code)?e.code:null);
-  return merchantReject(reason||'registry-unavailable',!reason||reason==='registry-unavailable'?503:['quote-changed','expired','stale-registry'].includes(reason)?409:400);
+  const reason=e.reason??(phase==='rewards'?'reward-unknown':null)??(e.code==='INSUFFICIENT_FUNDS'?'no-funds':/^(wallet-|witness-|no-funds|unverified-wallet|no-stake)/.test(e.code)?e.code:null);
+  return merchantReject(reason||'registry-unavailable',!reason||reason==='registry-unavailable'||reason==='reward-unknown'?503:['quote-changed','expired','stale-registry','stale-lifecycle','reward-changed'].includes(reason)?409:400);
  }
 }

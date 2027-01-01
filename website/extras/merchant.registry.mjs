@@ -38,3 +38,21 @@ export async function assembleRegistry(q,witness){
  assertAssembledPreview(q.unsignedCbor,result.signedCbor,txHash);
  return result;
 }
+
+export async function readRewards(registryId,joinHash,base='https://stake-to-perk-preprod.vercel.app'){
+ const evidence=await post(base,'rewards',{network:'preprod',registryId,joinHash});
+ if(evidence.registryId!==registryId||evidence.joinHash!==joinHash)throw Error('invalid-enrollment');
+ return evidence;
+}
+export function rewardIntent(action,evidence){
+ const {registryId,joinHash,lifecycle,terminal,availableLovelace}=evidence;
+ if(!['reward-close','reward-withdraw','reward-exit'].includes(action))throw Error('invalid-action');
+ if(action==='reward-withdraw'&&(!availableLovelace||availableLovelace==='0'))throw Error('no-rewards');
+ return {action,registryId,joinHash,lifecycleRef:lifecycle.txHash+'#'+lifecycle.outputIndex,terminal,availableLovelace,evidence};
+}
+
+export async function rewardReceipt({txHash,expiresAtSlot},base='https://stake-to-perk-preprod.vercel.app'){
+ const r=await post(base,'reward-receipt',{network:'preprod',txHash,expiresAtSlot});
+ if(r.txHash!==txHash||!['included','failed','expired','awaiting-index'].includes(r.status))throw Error('invalid-receipt');
+ return r;
+}

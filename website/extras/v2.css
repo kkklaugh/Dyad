@@ -1679,9 +1679,9 @@ body.v2-shell #wallet-view #pay-smart-wallet .v3-wallet-warning{color:#694b1a;ba
 #add-plan{margin-top:10px}
 #add-plan[hidden]{display:none}
 .directory-plan-tile .tier-card-title{overflow-wrap:anywhere}
-#registry-list details,#registry-management details{overflow-wrap:anywhere}
-#registry-list label,#registry-management label{display:grid;gap:4px;margin:8px 0}
-#registry-list input,#registry-management input,#registry-management textarea{max-width:100%;min-width:0;padding:8px;border:1px solid #b6c9be;border-radius:8px}
+#member-rewards details,#registry-list details,#registry-management details{overflow-wrap:anywhere}
+#member-rewards label,#registry-list label,#registry-management label{display:grid;gap:4px;margin:8px 0}
+#member-rewards input,#registry-list input,#registry-management input,#registry-management textarea{max-width:100%;min-width:0;padding:8px;border:1px solid #b6c9be;border-radius:8px}
 .registry-form fieldset{min-width:0;border:1px solid #b6c9be;margin:10px 0;border-radius:12px}
 .registry-form legend{font-size:.75rem}
-#registry-list-status,#registry-management-status,#registry-list button,#evergreen-review #review-description{overflow-wrap:anywhere}
+#reward-status,#member-rewards button,#registry-list-status,#registry-management-status,#registry-list button,#evergreen-review #review-description{overflow-wrap:anywhere}

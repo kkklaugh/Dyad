@@ -11,6 +11,7 @@ if [[ "${1:-}" != --assemble ]]; then
   npm ci --prefix "$d" --ignore-scripts --no-audit --no-fund --prefer-offline
  done
  (cd .work/on-chain && "$aiken" build && cp plutus.json ../blueprint/)
+ (cd ../experiments/reward-rights && "$aiken" build)
 fi
 cp ../off-chain/package*.json .work/off-chain/
 ln -sfn "$root/../off-chain/node_modules" .work/off-chain/node_modules
@@ -23,6 +24,7 @@ cp media/operation.mp4 media/preview.jpg public/
 cp -R client/. .work/off-chain/dist/client/
 cp core/scripts/* .work/off-chain/scripts/
 node -e "const fs=require('fs'),file='.work/blueprint/plutus.json';console.log('export default '+JSON.stringify(fs.existsSync(file)?{validators:require('./'+file).validators.filter(v=>v.title.startsWith('merchant_registry.'))}:null))" > .work/off-chain/scripts/registry-blueprint.mjs
+node -e "const fs=require('fs'),file='../experiments/reward-rights/plutus.json';console.log('export default '+JSON.stringify(fs.existsSync(file)?require(file).validators.filter(v=>['terminal.lifecycle.mint','terminal.routing.publish'].includes(v.title)):[]))" > .work/off-chain/scripts/reward-blueprint.mjs
 mkdir -p .work/extras
 # Rebase shared signer STP proof imports into the parent worker package,
 # exactly as the existing worker recovery sources are assembled. This avoids

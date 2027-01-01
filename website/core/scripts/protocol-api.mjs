@@ -1,7 +1,7 @@
 // Public STP protocol v1. Registry data and ledger facts are distinct.
 // Do not return addresses, credential hashes, account-level balances or private catalog rows.
 import {hash32,merchantId,meetsStakeOffer,stakeLovelace,tiers,walletIdentity} from './evergreen-policy.mjs';
-export const registryAction=/^\/api\/protocol\/v1\/registry\/(quote|assemble)$/;
+export const registryAction=/^\/api\/protocol\/v1\/registry\/(quote|assemble|rewards|reward-receipt)$/;
 export const subscriptionAction=/^\/api\/protocol\/v1\/subscriptions\/(quote|assemble)$/;
 export const evidenceAction=/^\/api\/protocol\/v1\/evidence\/(challenge|verify)$/;
 export const merchantAction=/^\/api\/protocol\/v1\/merchant\/(challenge|prove)$/;

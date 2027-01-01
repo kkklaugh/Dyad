@@ -132,8 +132,8 @@ with Martin. Google identity and multi-wallet linking are future options.
   [economic assumptions](../spec/reward-economics.md). No governance agreement.
 - **contracts/ and tests/** · `experiments/reward-rights/validators/rights.ak`
   contains the withdrawal predicate and fixtures. Build inside that package.
-  Its local blueprint stays outside the production contract and web builds.
-- **Future adapters** · Agree on attribution and closure evidence first.
+  Its own handlers stay outside web bundles. Only terminal lifecycle and routing are extracted from the separate experimental blueprint.
+- **Original rights.ak experiment** · Agree on attribution and closure evidence first.
   Verify network, delegation, spend authority, fee funding and output minima
   independently. Reuse the public API and existing wallet UI after review.
   No SDK or hosting dependency in the experiment.
@@ -141,7 +141,11 @@ with Martin. Google identity and multi-wallet linking are future options.
 - **Certificate experiment** · Adjacent `certificates.ak` is a separate
   validator with its own parameters and offline tests. Keep seed selection,
   live protocol parameters and CBOR serialization in wallet adapters.
-  Enrollment receipts and final reward evidence remain design work.
+  Enrollment receipts exist in terminal.ak. Final reward evidence remains unresolved.
   Never compose the two script hashes as one staking credential.
 
-[Permanent closure and settlement choices](../spec/reward-settlement.md) · Research only. No live reward collection or change to existing rights.
+[Permanent closure and settlement choices](../spec/reward-settlement.md) · Preprod enrollment confirmed. No live reward collection or change to legacy rights.
+
+### Settlement candidate
+
+Build the isolated Aiken package before website assembly. Keep its compiled lifecycle and parameterized routing templates separate from the main Registry blueprint and frozen runtimes. Move enrollment verification and settlement construction in `core/scripts/reward-tx.mjs` with its Mesh dependencies. Replace the Koios query transport in `evergreen-chain.mjs`, parameter reads and ordinary input verification with equivalent full ledger reads. Preserve exact token, inline datum, outpoint, active Set and account semantics. The HTTP adapter is `registry-tx.mjs`, browser checks are in `registry-guard.mjs`, the SDK in `extras/merchant.registry.mjs` and UI in `extras/v2.mjs`. Run `checks/registry-transactions.mjs` after web assembly and gateway bundling. [API and fixtures](API-GUIDE.md#reward-rights).

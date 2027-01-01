@@ -1,4 +1,4 @@
-import {registryMenu,registryRef,quoteRegistry,assembleRegistry} from '/merchant.registry.mjs';
+import {rewardReceipt,readRewards,rewardIntent,registryMenu,registryRef,quoteRegistry,assembleRegistry} from '/merchant.registry.mjs';
 import {quoteSubscription,assembleSubscription,subscriptionReceipt} from '/v2.subscription.mjs';
 import {readRegistry,merchantOperation,newStakeOfferId} from '/merchant.protocol.mjs';
 import {stpSelection,stpCapability,stpModeAllows,stpPending,stpReceipt} from '/v2.stp-product-wire.mjs';
@@ -416,7 +416,7 @@ function registryHistory(address){
   }catch{return [];}
 }
 function registryStatus(text){
-  for(const id of ['registry-management-status','registry-list-status'])$(id).textContent=text;
+  for(const id of ['registry-management-status','registry-list-status','reward-status'])$(id).textContent=text;
 }
 function registryInput(parent,title,value=''){
   const label=make('label',title),input=make('input');
@@ -475,14 +475,14 @@ function registryEditor(box,entry){
 async function previewRegistry(intent){
   await run(async active=>{
     try{
-      const wallet=await session.snapshot({identityOnly:intent.action==='exit'});
+      const wallet=await session.snapshot({identityOnly:['exit','reward-exit'].includes(intent.action)});
       const q=await quoteRegistry(wallet,intent,location.origin);
       if(!await recheck(active))return;
       quote={action:'registry',registryQuote:q,txHash:q.txHash,feeLovelace:q.feeLovelace,principalLovelace:q.principalLovelace,
-        hybridAddress:[q.registryId||q.registry.registryId,q.poolId,intent.manifestHash||q.registry?.metadataHash||intent.metadataHash,
+        hybridAddress:[q.registryId||q.registry.registryId,q.poolId,q.reward?.account,q.reward?.joinHash,intent.manifestHash||q.registry?.metadataHash||intent.metadataHash,
           intent.manifest,intent.offers?.map(o=>o.offerId+' ≥ '+tAda(o.minimumLovelace)+(o.enabled?'':' (off)')).join(' · ')].filter(Boolean).join(' · ')};
       registryStatus('');
-    }catch(e){registryStatus(e.message);}
+    }catch(e){registryStatus(e.message==='accumulate-rewards'?registryText('收益不足最低輸出，請等待累積','Below minimum output. Wait for rewards to accumulate.'):e.message);}
   });
 }
 function registryReview(q){
@@ -490,6 +490,14 @@ function registryReview(q){
   $('review-heading').textContent='Registry · '+q.action;
   $('review-context-row').hidden=true;
   $('review-principal-label').textContent=q.depositLovelace?tr('鎖定總額','Locked total'):t('principal');
+  if(q.reward){
+    const risk=tr(' · 抵押風險 ',' · Collateral at risk ')+tAda(q.collateralAtRiskLovelace);
+    $('review-description').textContent=q.action==='reward-close'?
+      tr('不可逆，整個方案的未結與未來收益歸會員。無法退押金。','Irreversible for this offer. All unsettled and future rewards go to members. No deposit refund.')+risk:
+      q.action==='reward-withdraw'?(q.reward.terminal?tr('會員 ','Member '):tr('商家 ','Merchant '))+tAda(q.payoutLovelace)+tr(' · 測試金庫 ',' · Test vault ')+tAda(q.protocolLovelace)+risk:
+      q.position.txHash+'#0 · '+tr('返還本金（扣費後），不退押金 ','Net principal, no deposit refund ')+tAda(String(BigInt(q.principalLovelace)-BigInt(q.feeLovelace)));
+    return;
+  }
   $('review-description').textContent=q.depositLovelace?
     'Min ADA '+tAda(q.minLovelace)+' · '+tr('抵押品 ','Collateral ')+tAda(q.collateralInputLovelace)+' · '+tr('失敗風險 ','At risk ')+tAda(q.collateralAtRiskLovelace)+
     (q.action==='register'?tr(' · 需付款與質押雙簽',' · Payment and stake signatures required'):'')+
@@ -527,7 +535,7 @@ async function watchRegistry(){
   registryPolling=true;
   registryStatus(r.txHash+' · '+t('receiptWaiting'));
   try{
-    const result=await subscriptionReceipt(r,location.origin);
+    const result=await (r.action?.startsWith('reward-')?rewardReceipt:subscriptionReceipt)(r,location.origin);
     if(session.current!==active||result.status==='awaiting-index')return;
     if(result.status==='included'&&!r.position){
       const {entry}=await readRegistry(location.origin,r.registryId);
@@ -535,6 +543,11 @@ async function watchRegistry(){
     }
     r.status=result.status;
     localStorage.setItem(registryKey(active.address),JSON.stringify(history.slice(0,20)));
+    if(r.action?.startsWith('reward-')){
+      $('member-rewards').registryKey=null;
+      $('registry-management').registryKey=null;
+      renderPosition();
+    }
     registryStatus(r.txHash+' · '+r.status);
     await refreshRegistry();
   }catch{registryStatus(r.txHash+' · '+registryText('等待鏈上核對，請勿重送','Verification pending. Do not resubmit.'));}
@@ -557,6 +570,36 @@ function registryRecovery(box){
   box.append(details);
 }
 
+function rewardPanel(box,manage){
+  const tr=registryText,section=make('details'),result=make('div');
+  section.className='reward-rights';
+  section.append(make('summary',tr('收益權 · 查詢與結算','Reward rights · inspect and settle')));
+  const registry=registryInput(section,'Registry ID'),join=registryInput(section,tr('加入交易雜湊','Enrollment transaction hash'));
+  const clear=()=>result.replaceChildren();
+  registry.oninput=join.oninput=clear;
+  localRegistryButton(section,tr('查詢收益','Check rewards'),async()=>{
+    const unit=registry.value.trim(),hash=join.value.trim();
+    result.replaceChildren(make('p',tr('查詢中…','Checking…')));
+    try{
+      const e=await readRewards(unit,hash,location.origin);
+      if(registry.value.trim()!==unit||join.value.trim()!==hash)return;
+      const available=e.availableLovelace;
+      result.replaceChildren(make('p',(e.terminal?tr('永久終止','Terminal'):tr('未終止','Open'))+' · '+e.stakeStatus+
+        ' · Epoch '+(e.snapshotEpoch??'—')+' · '+tr('可提領 ','Available ')+(available===null?tr('未知','Unknown'):tAda(available))),
+        make('p',e.account),make('p',e.poolId),make('p',tr('收據 ','Receipt ')+e.receipt.txHash+'#'+e.receipt.outputIndex));
+      const id=walletIdentity(session.current?.address);
+      const owner=id?.payment===e.member&&id.stake===e.baseStake;
+      const preview=(label,action)=>registryButton(result,label,()=>previewRegistry(rewardIntent(action,e)));
+      if(manage?!e.terminal&&id?.payment===e.admin:e.terminal&&owner){
+        if(available!==null&&BigInt(available)>0n)preview(tr('預覽收益結算','Preview withdrawal'),'reward-withdraw');
+        if(manage)preview(tr('預覽永久終止方案','Preview permanent closure'),'reward-close');
+      }
+      if(!manage&&owner&&!e.position.spent)preview(tr('預覽退出 ','Preview exit ')+tAda(e.position.principalLovelace),'reward-exit');
+    }catch{result.replaceChildren(make('p',tr('無法驗證，請核對識別碼或稍後重試','Unknown · check identifiers or retry later')));}
+  });
+  section.append(result);box.append(section);
+}
+
 function renderRegistry(manage){
   const box=$(manage?'registry-management':'registry-list');
   box.hidden=(manage?merchantMode:marketMode)!=='stake';
@@ -568,6 +611,7 @@ function renderRegistry(manage){
   const tr=(zh,en)=>language?en:zh;
   box.replaceChildren(make('strong',manage?tr('鏈上登記 · 下方編輯只適用於站內目錄','Registry · edits below affect the off-chain catalog only'):tr('鏈上登記 · 與站內目錄分開','On-chain registry · separate from catalog')));
   if(!manage)registryRecovery(box);
+  else rewardPanel(box,true);
   if(!registryRows||manage&&!id){
     box.append(make('p',registryRows===null?tr('鏈上目錄暫時無法查詢','Registry unavailable'):
       registryRows===undefined?tr('查詢中…','Loading…'):tr('連接錢包查看相符紀錄','Connect to view matching records')));
@@ -1434,6 +1478,8 @@ function renderSubscriptionOverview(){
   $('subscription-event-list').replaceChildren(...rows);
 }
 function renderPosition() {
+  const panel=$('member-rewards'),key=language+':'+session.current?.address;
+  if(panel.registryKey!==key){panel.registryKey=key;panel.replaceChildren();rewardPanel(panel,false);}
   const state=!session.current?'noWallet':portfolioAuthorizing?'portfolioConnecting':memberState==='checking'||payMemberState==='checking'?'checking':memberState==='unknown'||payMemberState==='unknown'?'updateFailed':'';
   $('position-result').hidden=!state;
   $('position-result').textContent=state?t(state):'';

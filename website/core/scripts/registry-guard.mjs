@@ -11,11 +11,13 @@ export function assertRegistryPreview(q,wallet,i){
  const admin=addr.slice(2,58),stake=addr.slice(58);
  const inputs=b.inputs().values(),[first,...change]=b.outputs();
  const join=i.action==='join',register=i.action==='register',exit=i.action==='exit';
- check(['register','update','deactivate','join','exit'].includes(i.action)&&b.validityStartInterval()===undefined);
+ const reward=['reward-close','reward-exit','reward-withdraw'].includes(i.action);
+ check((reward||['register','update','deactivate','join','exit'].includes(i.action))&&b.validityStartInterval()===undefined);
  check((register||i.registryId?.startsWith(policy))&&wallet.networkId===0&&/^00[a-f0-9]{112}$/.test(addr)&&tx.isValid()&&q.action===i.action&&
    tx.getId()===q.txHash&&String(b.fee())===q.feeLovelace&&b.fee()>0n&&b.fee()<=1000000n&&
-   Number(b.ttl())===q.expiresAtSlot&&(!b.networkId()||b.networkId()===0)&&!b.withdrawals()?.size&&
+   Number(b.ttl())===q.expiresAtSlot&&(!b.networkId()||b.networkId()===0)&&(reward||!b.withdrawals()?.size)&&
    !b.certs()?.size()&&!b.update()&&!b.votingProcedures()&&!b.proposalProcedures()?.size()&&!b.donation());
+ if(reward)return rewardPreview(q,wallet,i,b,addr);
  if(join||exit)check(!b.collateralReturn()&&b.totalCollateral()===undefined&&!b.requiredSigners()?.size());
  if(exit){
   check(point(i)===point(q.position)&&q.registry.registryId===i.registryId);
@@ -75,4 +77,47 @@ export function assertRegistryPreview(q,wallet,i){
      fields(enabled,r.enabled?1n:0n,0);
      return hex(id)===r.offerId&&String(min)===r.minimumLovelace;
    }));
+}
+
+// Validate every input and destination against the inspected enrollment before CIP-30.
+function rewardPreview(q,wallet,i,b,addr){
+ const e=i.evidence,l=e.lifecycle,exit=i.action==='reward-exit',close=i.action==='reward-close';
+ const inputs=b.inputs().values().map(ref),outs=b.outputs(),refs=b.referenceInputs()?.values().map(ref)??[];
+ const member='00'+e.member+e.baseStake,back=outs.at(-1),withdrawals=b.toCore().withdrawals??[];
+ const id='18fe48d060e7b12bfc0dd7958ff944afd3dc4b00f9ce7e50ca69ea9f';
+ check(e.registryId===i.registryId&&e.joinHash===i.joinHash&&q.registryId===i.registryId&&
+   q.principalLovelace===e.position.principalLovelace&&q.reward.account===e.account&&
+   q.reward.terminal===e.terminal&&point(l)===i.lifecycleRef&&l.unit===id+i.registryId.slice(56)&&
+   e.terminal===i.terminal&&!b.mint()?.size&&!b.auxiliaryDataHash()&&plain(back)&&back.address().toBytes()===addr);
+ const keys=b.toCore().requiredExtraSignatures??[];
+ if(exit){
+   check(addr===member&&!e.position.spent&&inputs.length===1&&inputs[0]===i.joinHash+'#0'&&!refs.length&&
+     !withdrawals.length&&!keys.length&&!b.collateral()?.size()&&!b.collateralReturn()&&b.totalCollateral()===undefined&&
+     outs.length===1&&back.amount().coin()+b.fee()===BigInt(q.principalLovelace));
+   return;
+ }
+ const known=new Map(wallet.utxos.map(raw=>Serialization.TransactionUnspentOutput.fromCbor(raw))
+   .filter(u=>u.output().address().toBytes()===addr&&plain(u.output())).map(u=>[ref(u.input()),u.output().amount().coin()]));
+ const reserves=b.collateral().values().map(ref),ret=b.collateralReturn(),risk=b.totalCollateral();
+ const payment=inputs.filter(x=>known.has(x));
+ check((e.terminal?addr===member:addr.slice(2,58)===e.admin)&&keys.length===(e.terminal?0:1)&&
+   keys.every(k=>k===e.admin)&&reserves.length===1&&!inputs.includes(reserves[0])&&plain(ret)&&
+   ret.address().toBytes()===addr&&risk>0n&&risk<=1500000n&&String(risk)===q.collateralAtRiskLovelace&&
+   known.get(reserves[0])===ret.amount().coin()+risk&&payment.length===1&&
+   known.get(payment[0])===back.amount().coin()+b.fee());
+ if(close){
+   const first=outs[0];
+   check(!e.terminal&&!withdrawals.length&&!refs.length&&inputs.length===2&&inputs.includes(point(l))&&
+     outs.length===2&&first.address().toBytes()==='70'+id&&!first.scriptRef()&&
+     first.amount().multiasset()?.size===1&&first.amount().multiasset().get(l.unit)===1n&&
+     String(first.amount().coin())===l.lovelace&&l.datum.endsWith('d87980ff')&&
+     first.datum().asInlineData().toCbor()===l.datum.slice(0,-8)+'d87a80ff');
+   return;
+ }
+ const gross=BigInt(e.availableLovelace),cut=e.terminal?0n:gross*300n/10000n;
+ check(gross>0n&&withdrawals.length===1&&withdrawals[0].stakeAddress===e.account&&withdrawals[0].quantity===gross&&
+   refs.length===1&&refs[0]===point(l)&&inputs.length===1&&outs.length===(cut?3:2)&&
+   plain(outs[0])&&outs[0].address().toBytes()===(e.terminal?member:'60'+e.merchant)&&outs[0].amount().coin()===gross-cut&&
+   String(cut)===q.protocolLovelace&&String(gross-cut)===q.payoutLovelace&&
+   (!cut||plain(outs[1])&&outs[1].address().toBytes()==='60'+e.vault&&outs[1].amount().coin()===cut));
 }

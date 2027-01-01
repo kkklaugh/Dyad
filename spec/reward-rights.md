@@ -2,6 +2,8 @@
 
 [繁體中文](../docs/zh-TW/reward-rights.md) · [Language sync](../docs/zh-TW/README.md#sync)
 
+This section describes the original rights.ak experiment. For the distinct terminal.ak enrollment and candidate API see [settlement adapter](reward-settlement.md#settlement-adapter).
+
 [Economics and decisions](reward-economics.md) · [Aiken validator and fixtures](../experiments/reward-rights/validators/rights.ak)
 
 Local tests only. **Do not register or fund this script.** Certificate
