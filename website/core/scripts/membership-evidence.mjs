@@ -19,7 +19,7 @@ export function aggregateEvidence({poolId,merchantId},epoch,positions){
     if(p.kind==='direct')direct+=value;
     else{
       assigned+=value;
-      if(p.merchantId===merchantId)merchant+=value;
+      if(p.merchantId===merchantId&&p.terminal!==true)merchant+=value;
     }
   }
   return {status:'verified',totals:{directLovelace:String(direct),assignedLovelace:String(assigned),

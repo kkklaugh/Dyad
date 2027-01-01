@@ -75,6 +75,9 @@ under the same payment and stake subject, never HTTP input or signatures.
 Use arbitrary-precision decimal Lovelace strings. Deduplicate by outpoint before
 snapshot checks. Count only active rows in the requested pool and Set epoch.
 Level 1 includes direct plus all assigned, level 2 only that merchant's assigned.
+For script assignments, retain the optional boolean `terminal` in Go.
+The terminal vector counts active stake in assigned and level 1 only.
+The exited vector counts neither level. The original seven cases are unchanged.
 Pending and exited contribute nothing. Unknown or mismatched active epoch yields
 null totals. A matching number grants no benefit by itself.
 

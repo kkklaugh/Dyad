@@ -77,6 +77,7 @@ export function createProtocolApi({read,chain,clock=Date.now}){
         return respond({observedAt:observedAt(),position:{
           txHash,outputIndex,merchantId:result.registry?.registryId??match?.id??null,...(result.registry?{registry:result.registry}:{}),merchantBinding:result.registry?'cardano-registry':match?'dyad-catalog':'unlisted-or-unknown',
           offerId:tier,declaredOfferId:tier,declaredMinimumLovelace:result.minimumLovelace,currentOfferId:matchedOffer,meetsCurrentOffer:result.registry?null:matchedOffer!==null,
+          ...(typeof result.terminal==='boolean'?{terminal:result.terminal}:{}),
           principalLovelace:lovelace,creationEpoch,confirmedBlock,observedTipBlock,currentEpoch,confirmations,
           status:!live?'spent':confirmations<2?'pending':'unspent',poolId,snapshotEpoch,snapshotPoolId,rewardStatus,
           evidenceSource:'cardano-ledger',ownershipVerified:false

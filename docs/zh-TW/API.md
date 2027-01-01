@@ -149,6 +149,10 @@ POST `/evidence/challenge` 傳上述四欄加 network，依首次出現順序去
 
 `directLovelace`、`assignedLovelace`、`level1Lovelace`、`level2Lovelace` 都是字串。L2 是 L1 子集，不相加。同池其他商家只計 L1。案例 C 是否要求另有直接委託由商家決定。只算 selected-outpoints，不代表全帳戶。`creationEpoch` 為建立期，`snapshotEpoch` 為生效期，`snapshotPoolId` 為該期池。pending、exited 不計，unknown 時 `totals:null`。無保證倒數。分拆後舊輸出已花、新輸出未生效時 L1 是否連續仍待討論。多錢包與 Google 身分尚未提供。
 
+**收益權腳本部位（候選）** 選取加入交易的 `joinHash#0`，不選收據或找零。核對原始 Registry、開放中的生命週期引用、方案門檻、池、本人 base 地址資金來源、收據鑄造、現行唯一狀態及重新計算的腳本雜湊。公開 GET 和本機 observeSelected 均為 `ownershipVerified:false`，正式身分仍需付款與質押雙簽。
+
+`terminal:true` 時商家不再享有收益，L2 不計。尚未退出且同池快照已生效的本金仍計入 assigned 與 L1 池權重，不改列直接委託，也不自動授予福利。缺少證據不授權。epoch 335 唯讀核對 ALFA 4 tADA 為 pending，可領 0。腳本生效、終止與退出僅模擬，未實測跨期分帳或 Go 對接。
+
 [Partner v1](../../website/PARTNER-MEMBERSHIP-API.md)另用伺服器 bearer，不帶瀏覽器 Origin。依序 POST `/api/partner/v1/challenge`（subject、address）、`/api/partner/v1/verify`（subject、challenge、signature）、`/api/partner/v1/check`（subject、session）。session 留在後端。核對同一主體、active、eligible 為 true、validUntil 未過期及 accessBasis 白名單。snapshot 表示快照條件，activation-paid 已付啟用費，instant-waived 為免付即時權益。高價值權益排除免付，未知、缺值或失敗拒絕授權。後兩者都不能視為快照收益。
 
 ## 真實驗收界線
@@ -223,4 +227,4 @@ npm test 使用模擬資料走原 SDK、路由及建構器，解碼未簽署註�
 
 observeSelected 使用[共同請求格式](../../website/membership-evidence.schema.json)與鏈上 Registry ID，回傳 ownershipVerified:false。沒有目錄對照的舊商家歸屬維持 unknown。正式驗證須自行提供 evidenceApi 的來源綁定、挑戰封裝、單次 nonce 原子消耗與兩份 CIP-8 驗證。套件不含舊私有目錄、Partner 權限或全帳戶搜尋。
 
-Go 端讀取[七組向量](../../portable/vectors.json)，每案用 refs 指向 positions，取代範例 request.outpoints 的交易雜湊及索引。模擬列只供測試，不接受客戶端自報金額。相同會員雙憑證下先依 outpoint 去重，同池同 Set epoch 才認列，使用任意精度整數比較 expected。原一萬拆五千與原五千再加五千皆為一級一萬、二級五千。直接委託別池時兩級各五千。pending、exited 不計，unknown 或有效期別矛盾時 totals 為 null。其他商家的同池部位只進第一級。詳見[移植分工](../../website/PROTOCOL-PORTABILITY.md#go-interoperability-checklist)。
+Go 端讀取[九組向量](../../portable/vectors.json)，每案用 refs 指向 positions，取代範例 request.outpoints 的交易雜湊及索引。模擬列只供測試，不接受客戶端自報金額。相同會員雙憑證下先依 outpoint 去重，同池同 Set epoch 才認列，使用任意精度整數比較 expected。原一萬拆五千與原五千再加五千皆為一級一萬、二級五千。直接委託別池時兩級各五千。pending、exited 不計，unknown 或有效期別矛盾時 totals 為 null。其他商家的同池部位只進第一級。詳見[移植分工](../../website/PROTOCOL-PORTABILITY.md#go-interoperability-checklist)。

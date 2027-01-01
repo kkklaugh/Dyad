@@ -39,6 +39,7 @@
       "properties":{
         "kind":{"enum":["direct","assigned"]},"status":{"enum":["active","pending","exited","unknown"]},
         "principalLovelace":{"$ref":"#/$defs/amount"},"merchantId":{"$ref":"#/$defs/merchant"},
+        "terminal":{"type":"boolean"},"poolId":{"$ref":"#/$defs/pool"},
         "stakeCredential":{"$ref":"#/$defs/credential"},"creationEpoch":{"type":"integer"},"confirmedBlock":{"type":"integer"},
         "snapshotEpoch":{"type":["integer","null"]},"snapshotPoolId":{"anyOf":[{"$ref":"#/$defs/pool"},{"type":"null"}]}
       },

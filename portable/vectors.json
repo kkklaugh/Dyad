@@ -122,6 +122,36 @@
       "snapshotEpoch": 335,
       "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
       "merchantId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "terminal": {
+      "txHash": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "outputIndex": 0,
+      "status": "active",
+      "kind": "assigned",
+      "principalLovelace": "4000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 501,
+      "snapshotEpoch": 335,
+      "snapshotPoolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v",
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab",
+      "terminal": true,
+      "poolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v"
+    },
+    "exited": {
+      "txHash": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "outputIndex": 0,
+      "status": "exited",
+      "kind": "assigned",
+      "principalLovelace": "4000000",
+      "stakeCredential": "33333333333333333333333333333333333333333333333333333333",
+      "creationEpoch": 330,
+      "confirmedBlock": 501,
+      "snapshotEpoch": null,
+      "snapshotPoolId": null,
+      "merchantId": "9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a9993abababababababababababababababababababababababababababababababab",
+      "terminal": true,
+      "poolId": "pool13la5erny3srx9u4fz9tujtl2490350f89r4w4qjhk0vdjmuv78v"
     }
   },
   "cases": [
@@ -225,6 +255,38 @@
           "assignedLovelace": "10000000000",
           "level1Lovelace": "10000000000",
           "level2Lovelace": "5000000000"
+        }
+      }
+    },
+    {
+      "name": "reward terminal",
+      "refs": [
+        "terminal",
+        "terminal"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "0",
+          "assignedLovelace": "4000000",
+          "level1Lovelace": "4000000",
+          "level2Lovelace": "0"
+        }
+      }
+    },
+    {
+      "name": "reward exited",
+      "refs": [
+        "exited",
+        "exited"
+      ],
+      "expected": {
+        "status": "verified",
+        "totals": {
+          "directLovelace": "0",
+          "assignedLovelace": "0",
+          "level1Lovelace": "0",
+          "level2Lovelace": "0"
         }
       }
     }

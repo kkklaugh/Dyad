@@ -15,6 +15,18 @@ if(online){
 const registryId = '9cdbcb9d2582090880706cf7ecea061b9687c53c237a0f32e51a99931f810d565424b15d1b2735809589525ba59b973458a97ac750392386e229c5d3'
 const joinHash = '7b4a89f8f3704f8803bec365e1e45bea6258a27f593fc2895a229268a46cfc25'
 const e = await readRewards(registryId, joinHash, origin)
+const enrollmentRef={txHash:joinHash,outputIndex:0};
+const observed=await observeSelected({network:'preprod',address:'00'+e.member+e.baseStake,poolId:e.poolId,
+  merchantId:registryId,outpoints:[enrollmentRef,enrollmentRef]});
+assert.equal(observed.ownershipVerified,false);
+assert.equal(observed.positions.length,1);
+const [reward]=observed.positions;
+assert.equal(reward.status,e.stakeStatus);
+assert.equal(reward.terminal,e.terminal);
+assert.equal(reward.merchantId,registryId);
+assert.equal(reward.offerId,e.offerId);
+assert.equal(reward.principalLovelace,e.position.principalLovelace);
+assert.equal(reward.snapshotEpoch,e.snapshotEpoch);
 const txHash='d21740ef43425db056df2129a2177e83fab240324a7f674077c50fbf7298cc4a';
 const tx=(await evergreenChain().txInfo([txHash],true)).get(txHash);
 const {Cardano}=createRequire(import.meta.url)('@cardano-sdk/core');
@@ -30,6 +42,7 @@ assert.equal(history.totals.level2Lovelace,'0');
 const {entry}=await readRegistry(origin,registryId);
 const pos=await publicPosition('c211bab8e08eacee8e06feb4c054307299e2e807dfa66b8151f2c06c288b7a6c',0);
 assert.equal(pos?.lovelace,'10000000');
+assert.equal(pos.live,true);
 assert.equal(e.position.principalLovelace,'4000000');
 console.log({history:history.positions[0].status,revision:entry.state.revision,legacyLive:pos.live,stakeStatus:e.stakeStatus,
   epoch:e.epoch,terminal:e.terminal,available:e.availableLovelace,receipt:e.receipt.unit});
@@ -81,4 +94,70 @@ const menu=await registryMenu('Lab',[{offerId:'ef'.repeat(16),name:'Club',minimu
 const q=await quoteRegistry(wallet,{action:'register',...menu},origin);
 assert.equal(Serialization.Transaction.fromCbor(q.unsignedCbor).getId(),q.txHash);
 console.log(cases.length,'evidence vectors and unsigned Registry SDK quote OK');
+
+// Script stake, synthetic keys and ledger rows only. Exercise the same reader as v1.
+const {registryDatum,registryPolicy,registryAddress}=await import('./scripts/merchant-registry.mjs');
+const {default:scripts}=await import('./scripts/reward-blueprint.mjs');
+const {mConStr0:C,mConStr1:T,serializeData}=mesh;
+const member='56'.repeat(28),baseStake='78'.repeat(28),address='00'+member+baseStake;
+const seed='ab'.repeat(32),name='bc'.repeat(32),offerId='ef'.repeat(16),join='de'.repeat(32);
+const life=scripts.find(v=>v.title==='terminal.lifecycle.mint').hash;
+const terms=C([name,offerId,1,'23'.repeat(28),3000000,admin.hash,admin.hash,300,'88'.repeat(28)]);
+const base=C([baseStake]),input=C([seed,0]);
+const route=mesh.applyParamsToScript(scripts.find(v=>v.title==='terminal.routing.publish').compiledCode,[C([terms,member,base,input])]);
+const h=mesh.resolveScriptHash(route,'V3'),addr=x=>Cardano.Address.fromBytes(x).toBech32();
+const json=d=>typeof d==='string'?{bytes:d}:typeof d==='number'?{int:d}:{constructor:d.alternative,fields:d.fields.map(json)};
+const at=u=>({...u,payment_addr:{bech32:u.address}});
+const tag=(id,n,d,hash)=>at({...row(addr('70'+id),3000000,hash,1),
+  asset_list:[{asset_name:n,policy_id:id,quantity:'1'}],inline_datum:{bytes:serializeData(d),value:json(d)}});
+const receipt=tag(h,h,C([1,1,input,h,member,member,base,2000000]),join);
+const pos=at({...row(addr('20'+member+h),4000000,join),epoch_no:9});
+const state=closed=>tag(life,name,C([terms,closed?T([]):C([])]),closed?'77'.repeat(32):name);
+const shop=at({...row(registryAddress,2500000,name),asset_list:[{policy_id:registryPolicy,asset_name:name,quantity:'1'}],
+  inline_datum:{bytes:serializeData(registryDatum({admin:admin.hash,payment:admin.hash,stake:stake.hash,pool:'23'.repeat(28),
+    rulesVersion:1,metadataHash:seed,active:true,revision:0,offers:[{offerId,minimumLovelace:'3000000',enabled:true}]}))}});
+const fund=at(row(addr(address),10000000,seed));
+const tx={tx_hash:join,epoch_no:9,block_height:490,tx_timestamp:now-100,block_hash:seed,inputs:[fund],
+  outputs:[pos,receipt],assets_minted:receipt.asset_list,reference_inputs:[shop,state(false)]};
+const account=addr('f0'+h);
+const data={tip:[head],tx_info:[tx],utxo_info:[pos,receipt],asset_utxos:[state(false),receipt],
+  account_info:[{stake_address:account,status:'registered',delegated_pool:pool,rewards_available:'0'}],
+  'epoch_info?_epoch_no=10':[{epoch_no:10,start_time:now-50,end_time:now-1}],
+  'blocks?epoch_no=eq.11&order=block_height.asc&limit=1':[{epoch_no:11,block_height:498,hash:seed}],
+  account_history:[{stake_address:account,history:[{epoch_no:11,active_stake:'4000000',pool_id:pool}]}]};
+fixture=async (url,init)=>Response.json(url.endsWith('utxo_info')&&!JSON.parse(init.body)._extended?[pos]:data[url.split('/').at(-1)]);
+const ref={txHash:join,outputIndex:0};
+const observe=(a=address)=>observeSelected({network:'preprod',address:a,poolId:pool,merchantId:registryPolicy+name,outpoints:[ref,ref]});
+assert.equal((await observe()).positions[0].status,'pending');
+assert.equal((await observe('00'+stake.hash+baseStake)).totals,null);
+assert.equal((await observe('00'+member+stake.hash)).totals,null);
+fund.tx_index=1;
+assert.equal((await observe()).totals,null);
+fund.tx_index=0;
+data.asset_utxos[1]={...receipt,inline_datum:{...receipt.inline_datum,bytes:'00'}};
+assert.equal((await observe()).totals,null);
+data.asset_utxos[1]=receipt;
+head.epoch_no=11;
+tx.tx_timestamp=now-30;
+assert.equal((await observe()).totals,null);
+tx.tx_timestamp=now-100;
+data.account_history[0].history[0].active_stake='3999999';
+assert.equal((await observe()).totals,null);
+data.account_history[0].history[0].active_stake='4000000';
+assert.equal((await observe()).totals.level2Lovelace,'4000000');
+data.asset_utxos[0]=state(true);
+const {createProtocolApi}=await import('./scripts/protocol-api.mjs');
+const get=createProtocolApi({chain:evergreenChain()});
+const {position}=await (await get(new Request(origin+'/api/protocol/v1/positions/'+join+'/0'))).json();
+assert.equal(position.ownershipVerified,false);
+assert.equal(position.terminal,true);
+assert.equal(position.rewardStatus,'snapshot-verified');
+assert.equal(position.merchantId,registryPolicy+name);
+const closed=await observe();
+assert.equal(closed.totals.level1Lovelace,'4000000');
+assert.equal(closed.totals.level2Lovelace,'0');
+pos.is_spent=true;
+assert.equal((await observe()).positions[0].status,'exited');
+assert.equal((await observe()).totals.level1Lovelace,'0');
+console.log('Enrollment evidence OK');
 }

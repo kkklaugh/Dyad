@@ -20,11 +20,7 @@ export function assignedRegistry(tx,index,member){
      tx.plutus_contracts?.length||tx.collateral_inputs?.length||!tx.inputs.length)return null;
   const registryId=registryPolicy+msg[3];
   if(!/^[a-f0-9]{120}$/.test(registryId))return null;
-  const {state}=readState({input:{txHash:r.tx_hash,outputIndex:r.tx_index},output:{
-    address:r.payment_addr.bech32,scriptRef:r.reference_script,plutusData:r.inline_datum.bytes,
-    amount:[{unit:'lovelace',quantity:r.value},...r.asset_list.map(a=>({unit:a.policy_id+a.asset_name,quantity:a.quantity}))]}},
-    registryAddress,registryId);
-  const entry={registryId,state,txHash:r.tx_hash,outputIndex:r.tx_index};
+  const entry=registryReference(r,registryId),{state}=entry;
   const offer=state.offers.find(o=>o.enabled&&o.offerId===msg[8]);
   const amount=msg[10],address=cst.serializeAddress({pubKeyHash:member.payment,stakeCredentialHash:state.stake},0);
   const outs=tx.outputs.filter(o=>o.payment_addr.bech32===address),o=outs[0];
@@ -40,4 +36,12 @@ export function assignedRegistry(tx,index,member){
   return {registry:binding(entry),owner:{payment:state.payment,stake:state.stake},tier:offer.offerId,
     minimumLovelace:offer.minimumLovelace,lovelace:amount,epoch:tx.epoch_no,createdAt:tx.tx_timestamp,block:tx.block_height};
  }catch{return null}
+}
+
+export function registryReference(r,registryId){
+  const {state}=readState({input:{txHash:r.tx_hash,outputIndex:r.tx_index},output:{
+    address:r.payment_addr.bech32,scriptRef:r.reference_script,plutusData:r.inline_datum.bytes,
+    amount:[{unit:'lovelace',quantity:r.value},...r.asset_list.map(a=>({unit:a.policy_id+a.asset_name,quantity:a.quantity}))]}},
+    registryAddress,registryId);
+  return {registryId,state,txHash:r.tx_hash,outputIndex:r.tx_index};
 }

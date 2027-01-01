@@ -2,6 +2,7 @@
 import {Cardano,Serialization} from '@cardano-sdk/core';
 import {TxBuilder,cst,applyParamsToScript,resolveScriptHash,mConStr0 as C,mConStr1 as T,
  serializeData,spend,guard,withdrawal,referenceInput,output,validity,collateral,collateralReturn,minCoin} from '@meshsdk/core';
+import {binding,registryReference} from './registry-position.mjs';
 import scripts from './reward-blueprint.mjs';
 import {registryPolicy} from './merchant-registry.mjs';
 import {record,verifiedJoinInputs,createKoiosPreprodReads} from '../worker-beta/unsigned-preprod.ts';
@@ -65,14 +66,18 @@ export async function enrollment({registryId,joinHash},chain,head){
    terminal,position:{...ref(pos),address:pos.address,spent:pos.is_spent,principalLovelace:pos.value},
    creationEpoch:pos.epoch_no,epoch:head.epoch,snapshotEpoch:null,snapshotPoolId:null,
    stakeStatus:pos.is_spent?'exited':'unknown',availableLovelace:null};
- return {evidence,life,route,datum,state};
+ return {evidence,life,route,datum,state,seed:{txHash:seed[0].bytes,outputIndex:seed[1].int}};
 }
 
-export async function balances(e,chain){
+async function rewardAccount(e,chain){
  const args={_stake_addresses:[e.account]};
  const rows=await chain.query('account_info',args),[a]=rows;
  check(rows.length===1&&a.stake_address===e.account&&a.status==='registered'&&a.delegated_pool===e.poolId&&decimal(a.rewards_available));
- e.availableLovelace=a.rewards_available;
+ return a;
+}
+export async function balances(e,chain){
+ const args={_stake_addresses:[e.account]};
+ e.availableLovelace=(await rewardAccount(e,chain)).rewards_available;
  if(e.position.spent)return e;
  if(e.creationEpoch>=e.epoch-1)e.stakeStatus='pending';
  else {
@@ -84,6 +89,48 @@ export async function balances(e,chain){
    }
  }
  return e;
+}
+
+// An enrollment is a mint, never a legacy hybrid. Bind the original CIP-31
+// references and funding input to the live receipt before looking at Set stake.
+export async function rewardPosition(tx,out,chain,head,member){
+ const [fund]=tx.inputs;
+ check(tx.inputs.length===1&&tx.reference_inputs.length===2&&tx.assets_minted.length===1&&
+   tx.valid_contract!==false&&out.tx_index===0&&out.tx_hash===tx.tx_hash&&tx.block_height<=head.height&&
+   tx.epoch_no<=head.epoch&&!out.inline_datum&&!out.datum_hash&&!out.reference_script&&!out.asset_list.length);
+ const shop=tx.reference_inputs.find(r=>r.asset_list.some(a=>a.policy_id===registryPolicy));
+ const registryId=registryPolicy+shop.asset_list.find(a=>a.policy_id===registryPolicy).asset_name;
+ const entry=registryReference(shop,registryId),s=entry.state;
+ const {evidence:e,datum,seed}=await enrollment({registryId,joinHash:tx.tx_hash},chain,head);
+ const h=e.receipt.unit.slice(0,56),proof=tx.outputs.find(o=>o.tx_index===1);
+ const token=a=>a.policy_id===h&&a.asset_name===h&&a.quantity==='1';
+ const life=tx.reference_inputs.find(r=>r!==shop);
+ check(life.payment_addr.bech32===addr('70'+policy)&&life.inline_datum.bytes===serializeData(datum(false))&&
+   life.asset_list.length===1&&life.asset_list[0].policy_id+life.asset_list[0].asset_name===e.lifecycle.unit&&
+   life.asset_list[0].quantity==='1'&&s.active&&s.admin===e.admin&&s.payment===e.merchant&&
+   Cardano.PoolId.fromKeyHash(s.pool)===e.poolId&&s.offers.some(o=>o.enabled&&o.offerId===e.offerId&&o.minimumLovelace===e.minimumLovelace));
+ check((!member||member.payment===e.member&&member.stake===e.baseStake)&&
+   !fund.asset_list.length&&!fund.datum_hash&&!fund.inline_datum&&!fund.reference_script&&
+   fund.payment_addr.bech32===addr('00'+e.member+e.baseStake)&&fund.tx_hash===seed.txHash&&fund.tx_index===seed.outputIndex&&
+   token(tx.assets_minted[0])&&proof.tx_hash===tx.tx_hash&&proof.asset_list.length===1&&token(proof.asset_list[0])&&
+   proof.payment_addr.bech32===addr('70'+h)&&proof.inline_datum.bytes===e.receipt.datum&&
+   e.position.address===out.payment_addr.bech32&&e.position.principalLovelace===out.value&&e.creationEpoch===tx.epoch_no);
+ if(!e.position.spent){
+   const account=await rewardAccount(e,chain);
+   if(head.height-tx.block_height<2||e.creationEpoch>=head.epoch-1)e.stakeStatus='pending';
+   else{
+     const position={epoch:e.creationEpoch,createdAt:tx.tx_timestamp};
+     const dist=await chain.snapshot({scriptAccount:e.account},[position],head,account.delegated_pool);
+     if(dist.rewardWindow&&dist.activeEpoch===head.epoch&&dist.activePool===e.poolId&&
+        position.confirmed!==false&&BigInt(dist.activeStake)>=BigInt(out.value)){
+       e.stakeStatus='active';e.snapshotEpoch=head.epoch;e.snapshotPoolId=e.poolId;
+     }
+   }
+ }
+ return {txHash:tx.tx_hash,outputIndex:0,kind:'assigned',registry:binding(entry),offerId:e.offerId,
+   minimumLovelace:e.minimumLovelace,stakeCredential:h,principalLovelace:out.value,creationEpoch:e.creationEpoch,
+   confirmedBlock:tx.block_height,terminal:e.terminal,poolId:e.poolId,
+   status:e.stakeStatus,snapshotEpoch:e.snapshotEpoch,snapshotPoolId:e.snapshotPoolId};
 }
 
 export async function buildReward(i,chain,head,payer,expires,parameters){

@@ -260,6 +260,16 @@ Successful example, totals only, in decimal Lovelace strings:
   At least one input must use the proved base address. Other inputs may
   use only that address or its payment key's enterprise address. No whole-account balance is
   added. This excludes rewards, other addresses and omitted outputs.
+- For a script-stake enrollment select `joinHash#0`, never the receipt or change.
+  The adapter verifies the original Registry and open lifecycle references, selected
+  offer, pool, exact base-address seed, receipt mint and current unique assets,
+  then reconstructs the routing script. The signed flow binds both credentials.
+  Public GET and portable observation always return `ownershipVerified:false`.
+  A positive reward balance is neither required nor sufficient for Set evidence.
+- For this enrollment `terminal:true` ends the merchant's share immediately.
+  Active unspent stake still contributes to assigned and level 1 pool weight,
+  never level 2 after closure. This does not grant a benefit or reclassify it
+  as direct delegation. Missing canonical proof must not authorize access.
 - `active` requires an unspent outpoint with at least two blocks of depth,
   created before the start of epoch E−1, where E is the current active
   Set epoch. The adapter checks that the current pool matches that Set,
@@ -450,6 +460,14 @@ The merchant and subscriptions views use these same two identifiers. Supply a CI
 See [evidence and failure semantics](../spec/reward-settlement.md#settlement-adapter). Never use this flow for legacy key-key positions.
 
 ## Daily changelog
+
+### 2027-01-01 · Script-stake evidence candidate
+
+The existing position GET and selected evidence readers now recognize reward
+enrollments. Read-only ALFA observation at epoch 335 matched the hosted rewards
+API (4 tADA pending, zero available). Active, terminal and spent script cases
+use synthetic rows. No live dual signature, settlement, exit or Go integration.
+
 
 ### 2027-01-01 · Portable v1 candidate
 

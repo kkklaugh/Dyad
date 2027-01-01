@@ -1,3 +1,4 @@
+import {rewardPosition} from './reward-tx.mjs';
 import {assignedRegistry} from './registry-position.mjs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {cst,deserializeAddress,TxBuilder,certificate,validity} from '@meshsdk/core';
@@ -16,6 +17,8 @@ const merchantPoolCaches=new WeakMap();
 const marker = (owner,tier) => [version,network,owner.payment,owner.stake,tier];
 const pool = /^pool1[0-9a-z]{51}$/;
 const reference = (hash,txIndex) => hash+'#'+txIndex;
+const rewardOutput=(tx,out)=>out?.tx_index===0&&tx.assets_minted?.length===1&&
+  out.payment_addr?.bech32?.startsWith('addr_test1y'); // CIP-19 header 0x20, checked in enrollment
 const plain = row => !row.datum_hash && !row.inline_datum && !row.reference_script &&
   Array.isArray(row.asset_list) && row.asset_list.length===0;
 const paymentAt = address => {
@@ -181,7 +184,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     // The current active distribution is the set snapshot; its boundary was one epoch before.
     const boundaryEpoch = head.epoch-1;
     if (boundaryEpoch<0 || !positions.some(p=>p.epoch<boundaryEpoch)) return {};
-    const reward = stakeAddress(owner.stake);
+    const reward = owner.scriptAccount??stakeAddress(owner.stake);
     const [active,epochs,blocks,currentPool] = await Promise.all([
       query('account_history',{_stake_addresses:[reward],_epoch_no:head.epoch}),
       query('epoch_info?_epoch_no='+boundaryEpoch),
@@ -226,12 +229,18 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
     }
     const groups=new Map(),baseAddress=hybridAddress(member.payment,member.stake);
     const enterprise=cst.serializeAddress({pubKeyHash:member.payment},0);
-    const positions=refs.map(({txHash,outputIndex},i)=>{
+    const positions=await Promise.all(refs.map(async({txHash,outputIndex},i)=>{
       const tx=txs.get(txHash),out=tx?.outputs?.find(o=>o.tx_index===outputIndex);
       const unknown={txHash,outputIndex,status:'unknown'};
       if(!spent.has(keys[i])||!out||out.tx_hash!==txHash||tx.block_height>head.height||
          tx.epoch_no>head.epoch||tx.valid_contract===false||!plain(out)||typeof out.value!=='string'||
          !decimal.test(out.value)||out.value==='0')return unknown;
+      if(rewardOutput(tx,out)&&tx.inputs?.[0]?.payment_addr?.bech32===baseAddress){
+        try{
+          const row=await rewardPosition(tx,out,{query,snapshot},head,member);
+          return (row.status==='exited')===spent.get(keys[i])?row:unknown;
+        }catch{return unknown}
+      }
       const direct=out.payment_addr?.bech32===baseAddress;
       const p=direct?{epoch:tx.epoch_no,createdAt:tx.tx_timestamp}:assignedRegistry(tx,outputIndex,member)??parsePosition(tx,outputIndex,member);
       const mark=tx.metadata?.['674']?.msg;
@@ -251,7 +260,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
         groups.get(stake).push({p,row});
       }
       return row;
-    });
+    }));
     await Promise.all([...groups].map(async([stake,items])=>{
       const dist=await snapshot({stake},items.map(x=>x.p),head);
       const sum=items.reduce((n,x)=>n+BigInt(x.row.principalLovelace),0n);
@@ -414,6 +423,17 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       const [before,txs]=await Promise.all([tip(),txInfo([hash],true)]);
       const tx=txs.get(hash);
       if(!tx)return null;
+      const out=tx.outputs?.find(o=>o.tx_index===outputIndex);
+      if(rewardOutput(tx,out)){
+        const r=await rewardPosition(tx,out,{query,snapshot},before);
+        const after=await tip();
+        if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
+        return {txHash:hash,outputIndex,registry:r.registry,tier:r.offerId,minimumLovelace:r.minimumLovelace,
+          lovelace:r.principalLovelace,creationEpoch:r.creationEpoch,confirmedBlock:r.confirmedBlock,
+          observedTipBlock:before.height,currentEpoch:before.epoch,confirmations:before.height-r.confirmedBlock,
+          live:r.status!=='exited',poolId:r.poolId,snapshotEpoch:r.snapshotEpoch,snapshotPoolId:r.snapshotPoolId,
+          terminal:r.terminal,rewardStatus:({active:'snapshot-verified',pending:'pending',exited:'spent'})[r.status]??'unverified'};
+      }
       // The output's payment key must match the spending keys in the original
       // transaction; parsePosition verifies the metadata and hybrid address.
       // This proves a ledger position, not control of that member's wallet.

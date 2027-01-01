@@ -40,7 +40,7 @@ const { merchant } = await read('/merchants/' + merchants[0].merchantId);
 
 ## Unified field definitions
 
-- `merchantId`: existing Dyad 32-character lowercase hexadecimal ID, stable within the current registry. **Registry is off-chain**, not an on-chain identity certificate. The future registry must provide a versioned migration/explicit mapping.
+- `merchantId`: existing Dyad 32-character lowercase hexadecimal ID, stable within the current registry. This legacy catalog is off-chain. Chain-bound positions use the 120-hex Registry unit instead.
 - `poolId`: currently observed bech32 pool ID for the merchant's stake credential, or null if not known/currently delegated. This is not a reward/stake address. `registrySource: "dyad-catalog"`, `onChainRegistry: false` distinguish catalog registration from chain evidence.
 - Candidate offers expose `offerId` (32 lowercase hex or legacy sPlus/sPro/sUltra), optional display `name`, decimal-string `minimumLovelace` and possibly empty `perks`. Key by merchant and ID.
 - `activationFeeEnabled`: current shop policy, not a transaction quote.
@@ -54,11 +54,18 @@ const { merchant } = await read('/merchants/' + merchants[0].merchantId);
 - `evidenceSource: "cardano-ledger"` means a structurally verified STP transaction and exact output, checked against the indexer. Minting transactions and self-staked inputs belonging to the merchant's own stake credential are rejected as `404`. A matching marker is not a merchant registration certificate or proof of who currently controls a wallet. `ownershipVerified:false` is deliberate.
 - `observedAt`: UTC ISO timestamp when the response was generated. Merchant pool lookups may reuse a result for 5 seconds before HTTP caching. This timestamp does not date the underlying provider observation. Dynamic observations may change as new blocks or epochs arrive. `snapshot-verified` is not a payment receipt, payout guarantee, or proof of a user's identity.
 
+For a [reward enrollment](API-GUIDE.md#two-level-evidence), query join output 0.
+The verified historical Registry unit and offer come from the reference inputs
+and committed terms. The only permitted mint here is the verified script receipt.
+`terminal` describes permanent closure independently of spent and snapshot status.
+A public observation never proves control. The following marker rules apply to
+ordinary key-key positions only.
+
 The output uses the same existing STP hybrid-address and marker checks as the ordinary wallet path. For independent verification, read the transaction on Preprod, check metadata label 674, match the output value and payment/stake credentials, verify no input uses the merchant's stake credential or mints assets, then check the output is unspent and the merchant stake delegation. The public interface does not publish member addresses, merchant credential mappings beyond a supplied public outpoint, account balances, secrets or authentication tokens.
 
 ## Errors and compatibility
 
-400 malformed identifier or unsupported query; 404 no published merchant or no structurally verifiable STP position at the given reference; 405 not GET or OPTIONS; 503 temporary catalog/indexer failure. A 404 on a just-submitted transaction can mean it is not indexed yet. A 503 must not be interpreted as inactive, and a pending result must not trigger repeat submission. The same mint and merchant stake input exclusions apply to membership observations.
+400 malformed identifier or unsupported query; 404 no published merchant or no structurally verifiable STP position at the given reference; 405 not GET or OPTIONS; 503 temporary catalog/indexer failure. A 404 on a just-submitted transaction can mean it is not indexed yet. A 503 must not be interpreted as inactive, and a pending result must not trigger repeat submission. The same exclusions apply to ordinary key-key membership observations.
 
 ## Future two-layer integration (not an implemented response)
 
