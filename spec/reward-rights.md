@@ -143,7 +143,7 @@ proof or live refund capability exists here. Keep close disabled.
 
 ## Permanent closure remains experimental
 
-[Option A](reward-settlement.md) is Yu-Shao's first-release proposal pending
+[Option A](reward-settlement.md) is Jim's first-release proposal pending
 joint agreement. Keep ordinary unlisting reversible. A permanent tombstone
 must freeze merchant withdrawals without member signatures. Only previously
 settled balances keep their original split. All unpaid or delayed credits

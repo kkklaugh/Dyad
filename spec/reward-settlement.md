@@ -6,7 +6,7 @@ Preprod experiment. See the [candidate adapter](#settlement-adapter) and confirm
 [economics](reward-economics.md), [API scope](../website/API-GUIDE.md)
 and [portable components](../website/PROTOCOL-PORTABILITY.md).
 
-**Proposed first release: A.** Yu-Shao's proposal awaits Leo and Martin's
+**Proposed first release: A.** Jim's proposal awaits Leo and Martin's
 agreement. C is future research. B is an optional dispute mechanism only.
 Per-member countersigning does not scale. No change to existing contracts.
 
