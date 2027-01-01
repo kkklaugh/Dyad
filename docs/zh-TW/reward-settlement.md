@@ -2,7 +2,7 @@
 
 [中文入口](README.md) · [英文規格與固定版本原始碼](../../spec/reward-settlement.md#what-the-ledger-proves) · [收益權](reward-rights.md) · [經濟試算](reward-economics.md)
 
-**祐韶提議首版採 A，待 Leo、Martin 共同確認。** C 留作後續研究，B 僅供自願處理爭議。逐會員取得雙方簽名難以擴大規模。已完成 Preprod 加入，結算僅本機驗證，不追溯修改舊訂閱。
+**Jim 提議首版採 A，待 Leo、Martin 共同確認。** C 留作後續研究，B 僅供自願處理爭議。逐會員取得雙方簽名難以擴大規模。已完成 Preprod 加入，結算僅本機驗證，不追溯修改舊訂閱。
 
 ## A｜先約定結算截止點
 
