@@ -46,10 +46,23 @@ export async function enrollment({registryId,joinHash},chain,head){
  const state=tagged(assets,policy,name),receipt=tagged(assets,h,h);
  check(original.asset_list.length===1&&original.asset_list[0].policy_id===h&&original.asset_list[0].asset_name===h&&
    original.asset_list[0].quantity==='1'&&original.inline_datum.bytes===receipt.inline_datum.bytes);
+ const {offer,minimum,admin,merchant,vault,terminal,datum,base,route,poolId}=decodeBinding(state,receipt,name,h,member,pos.value);
+ const evidence={network:'preprod',registryId,joinHash,account,poolId,member,baseStake:base,admin:admin.bytes,
+   merchant:merchant.bytes,vault:vault.bytes,bps:300,offerId:offer.bytes,minimumLovelace:String(minimum.int),
+   lifecycle:{...ref(state),unit:policy+name,lovelace:state.value,datum:state.inline_datum.bytes},
+   receipt:{...ref(receipt),unit:h+h,lovelace:receipt.value,datum:receipt.inline_datum.bytes},
+   terminal,position:{...ref(pos),address:pos.address,spent:pos.is_spent,principalLovelace:pos.value},
+   creationEpoch:pos.epoch_no,epoch:head.epoch,snapshotEpoch:null,snapshotPoolId:null,
+   stakeStatus:pos.is_spent?'exited':'unknown',availableLovelace:null};
+ return {evidence,life,route,datum,state};
+}
+
+// Same canonical datums and script hash for the original and current outputs.
+function decodeBinding(state,receipt,name,h,member,value){
  const [terms,flag]=state.inline_datum.value.fields;
  const [,offer,version,pool,minimum,admin,merchant,bps,vault]=terms.fields;
  const terminal=flag.constructor===1;
- check(version.int===1&&bps.int===300&&Number.isSafeInteger(minimum.int)&&BigInt(pos.value)>=BigInt(minimum.int));
+ check(version.int===1&&bps.int===300&&Number.isSafeInteger(minimum.int)&&BigInt(value)>=BigInt(minimum.int));
  const data=C([name,offer.bytes,1,pool.bytes,minimum.int,admin.bytes,merchant.bytes,300,vault.bytes]);
  const datum=closed=>C([data,closed?T([]):C([])]);
  check(serializeData(datum(terminal))===state.inline_datum.bytes);
@@ -59,14 +72,7 @@ export async function enrollment({registryId,joinHash},chain,head){
  const route=script('routing.publish',[C([data,member,C([base]),input])]);
  check(hash(route)===h);
  const poolId=Cardano.PoolId.fromKeyHash(pool.bytes);
- const evidence={network:'preprod',registryId,joinHash,account,poolId,member,baseStake:base,admin:admin.bytes,
-   merchant:merchant.bytes,vault:vault.bytes,bps:300,offerId:offer.bytes,minimumLovelace:String(minimum.int),
-   lifecycle:{...ref(state),unit:policy+name,lovelace:state.value,datum:state.inline_datum.bytes},
-   receipt:{...ref(receipt),unit:h+h,lovelace:receipt.value,datum:receipt.inline_datum.bytes},
-   terminal,position:{...ref(pos),address:pos.address,spent:pos.is_spent,principalLovelace:pos.value},
-   creationEpoch:pos.epoch_no,epoch:head.epoch,snapshotEpoch:null,snapshotPoolId:null,
-   stakeStatus:pos.is_spent?'exited':'unknown',availableLovelace:null};
- return {evidence,life,route,datum,state,seed:{txHash:seed[0].bytes,outputIndex:seed[1].int}};
+ return {offer,minimum,admin,merchant,vault,terminal,datum,base,route,poolId,seed};
 }
 
 async function rewardAccount(e,chain){
@@ -93,28 +99,44 @@ export async function balances(e,chain){
 
 // An enrollment is a mint, never a legacy hybrid. Bind the original CIP-31
 // references and funding input to the live receipt before looking at Set stake.
-export async function rewardPosition(tx,out,chain,head,member){
- const [fund]=tx.inputs;
- check(tx.inputs.length===1&&tx.reference_inputs.length===2&&tx.assets_minted.length===1&&
-   tx.valid_contract!==false&&out.tx_index===0&&out.tx_hash===tx.tx_hash&&tx.block_height<=head.height&&
-   tx.epoch_no<=head.epoch&&!out.inline_datum&&!out.datum_hash&&!out.reference_script&&!out.asset_list.length);
- const shop=tx.reference_inputs.find(r=>r.asset_list.some(a=>a.policy_id===registryPolicy));
- const registryId=registryPolicy+shop.asset_list.find(a=>a.policy_id===registryPolicy).asset_name;
- const entry=registryReference(shop,registryId),s=entry.state;
- const {evidence:e,datum,seed}=await enrollment({registryId,joinHash:tx.tx_hash},chain,head);
- const h=e.receipt.unit.slice(0,56),proof=tx.outputs.find(o=>o.tx_index===1);
+function enrollmentReference(tx,out,member){
+ const [fund]=tx.inputs??[],refs=tx.reference_inputs;
+ if(!fund||tx.inputs.length!==1||refs?.length!==2||tx.assets_minted?.length!==1||
+    tx.valid_contract===false||out.tx_index!==0||out.tx_hash!==tx.tx_hash||
+    out.inline_datum||out.datum_hash||out.reference_script||out.asset_list?.length!==0)return null;
+ const shop=refs.find(r=>r?.asset_list?.some(a=>a.policy_id===registryPolicy));
+ const life=refs.find(r=>r!==shop),proof=tx.outputs.find(o=>o.tx_index===1);
+ if(!shop||!life||life.reference_script||!proof||proof.reference_script)return null;
+ const name=shop.asset_list.find(a=>a.policy_id===registryPolicy).asset_name;
+ const entry=registryReference(shop,registryPolicy+name),s=entry.state;
+ const raw=Cardano.Address.fromBech32(out.payment_addr.bech32).toBytes();
+ if(!/^20[a-f0-9]{112}$/.test(raw))return null;
+ const payment=raw.slice(2,58),h=raw.slice(58);
  const token=a=>a.policy_id===h&&a.asset_name===h&&a.quantity==='1';
- const life=tx.reference_inputs.find(r=>r!==shop);
- check(life.payment_addr.bech32===addr('70'+policy)&&life.inline_datum.bytes===serializeData(datum(false))&&
-   life.asset_list.length===1&&life.asset_list[0].policy_id+life.asset_list[0].asset_name===e.lifecycle.unit&&
-   life.asset_list[0].quantity==='1'&&s.active&&s.admin===e.admin&&s.payment===e.merchant&&
-   Cardano.PoolId.fromKeyHash(s.pool)===e.poolId&&s.offers.some(o=>o.enabled&&o.offerId===e.offerId&&o.minimumLovelace===e.minimumLovelace));
- check((!member||member.payment===e.member&&member.stake===e.baseStake)&&
+ if(!token(tx.assets_minted[0])||proof.tx_hash!==tx.tx_hash||proof.asset_list.length!==1||
+    !token(proof.asset_list[0])||proof.payment_addr.bech32!==addr('70'+h)||
+    life.payment_addr.bech32!==addr('70'+policy)||life.asset_list.length!==1||
+    life.asset_list[0].policy_id+life.asset_list[0].asset_name!==policy+name||
+    life.asset_list[0].quantity!=='1'||!s.active)return null;
+ const t=decodeBinding(life,proof,name,h,payment,out.value);
+ check(!t.terminal&&s.admin===t.admin.bytes&&s.payment===t.merchant.bytes&&
+   Cardano.PoolId.fromKeyHash(s.pool)===t.poolId&&s.offers.some(o=>o.enabled&&o.offerId===t.offer.bytes&&o.minimumLovelace===String(t.minimum.int)));
+ check((!member||member.payment===payment&&member.stake===t.base)&&
    !fund.asset_list.length&&!fund.datum_hash&&!fund.inline_datum&&!fund.reference_script&&
-   fund.payment_addr.bech32===addr('00'+e.member+e.baseStake)&&fund.tx_hash===seed.txHash&&fund.tx_index===seed.outputIndex&&
-   token(tx.assets_minted[0])&&proof.tx_hash===tx.tx_hash&&proof.asset_list.length===1&&token(proof.asset_list[0])&&
-   proof.payment_addr.bech32===addr('70'+h)&&proof.inline_datum.bytes===e.receipt.datum&&
-   e.position.address===out.payment_addr.bech32&&e.position.principalLovelace===out.value&&e.creationEpoch===tx.epoch_no);
+   fund.payment_addr.bech32===addr('00'+payment+t.base)&&fund.tx_hash===t.seed[0].bytes&&fund.tx_index===t.seed[1].int);
+ return {entry,h,proof};
+}
+
+export async function rewardPosition(tx,out,chain,head,member){
+ // Only failures in the local structural check are non-matches. Never swallow provider errors.
+ let match;
+ try{match=enrollmentReference(tx,out,member)}catch{return null}
+ if(!match)return null;
+ if(tx.block_height>head.height||tx.epoch_no>head.epoch)throw Error('chain changed');
+ const {entry,h,proof}=match;
+ const {evidence:e}=await enrollment({registryId:entry.registryId,joinHash:tx.tx_hash},chain,head);
+ check(proof.inline_datum.bytes===e.receipt.datum&&e.position.address===out.payment_addr.bech32&&
+   e.position.principalLovelace===out.value&&e.creationEpoch===tx.epoch_no);
  if(!e.position.spent){
    const account=await rewardAccount(e,chain);
    if(head.height-tx.block_height<2||e.creationEpoch>=head.epoch-1)e.stakeStatus='pending';

@@ -148,7 +148,26 @@ assert.equal((await observe()).totals.level2Lovelace,'4000000');
 data.asset_utxos[0]=state(true);
 const {createProtocolApi}=await import('./scripts/protocol-api.mjs');
 const get=createProtocolApi({chain:evergreenChain()});
-const {position}=await (await get(new Request(origin+'/api/protocol/v1/positions/'+join+'/0'))).json();
+const readPosition=()=>get(new Request(origin+'/api/protocol/v1/positions/'+join+'/0'));
+const provider=fixture;
+let extraReads=0;
+fixture=async(url,init)=>{
+  if(/\/(utxo_info|asset_utxos)$/.test(url)){extraReads++;return new Response(null,{status:503})}
+  return provider(url,init);
+};
+for(const refs of [[],[shop,shop],[shop,{...state(false),reference_script:{}}]]){
+  tx.reference_inputs=refs;
+  const absent=await readPosition();
+  assert.equal(absent.status,404);
+  assert.equal((await absent.json()).code,'position-not-found');
+}
+assert.equal(extraReads,0);
+tx.reference_inputs=[shop,state(false)];
+const unavailable=await readPosition();
+assert.equal(unavailable.status,503);
+assert.equal((await unavailable.json()).code,'read-unavailable');
+fixture=provider;
+const {position}=await (await readPosition()).json();
 assert.equal(position.ownershipVerified,false);
 assert.equal(position.terminal,true);
 assert.equal(position.rewardStatus,'snapshot-verified');

@@ -238,7 +238,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       if(rewardOutput(tx,out)&&tx.inputs?.[0]?.payment_addr?.bech32===baseAddress){
         try{
           const row=await rewardPosition(tx,out,{query,snapshot},head,member);
-          return (row.status==='exited')===spent.get(keys[i])?row:unknown;
+          return row&&(row.status==='exited')===spent.get(keys[i])?row:unknown;
         }catch{return unknown}
       }
       const direct=out.payment_addr?.bech32===baseAddress;
@@ -426,6 +426,7 @@ export function evergreenChain(fetcher=fetch, clock=Date.now, secret=null) {
       const out=tx.outputs?.find(o=>o.tx_index===outputIndex);
       if(rewardOutput(tx,out)){
         const r=await rewardPosition(tx,out,{query,snapshot},before);
+        if(!r)return null;
         const after=await tip();
         if(after.epoch!==before.epoch||after.height<before.height)throw Error('chain changed');
         return {txHash:hash,outputIndex,registry:r.registry,tier:r.offerId,minimumLovelace:r.minimumLovelace,
